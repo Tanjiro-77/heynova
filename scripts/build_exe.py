@@ -19,14 +19,16 @@ DIST_OUT = ROOT / "dist" / "HeyNova"
 
 
 def ensure_logo_ico() -> Path:
-    """Convert assets/logo.png (or first .png in assets/) into multi-res assets/logo.ico."""
+    """Convert logo.png (or assets/logo.png) into multi-res assets/logo.ico and sync assets/logo.png."""
     ASSETS.mkdir(parents=True, exist_ok=True)
     ico_path = ASSETS / "logo.ico"
-    if ico_path.exists():
-        return ico_path
-
-    png_candidates = [ASSETS / "logo.png"] + sorted(ASSETS.glob("*.png"))
+    png_candidates = [ROOT / "logo.png", ASSETS / "logo.png"] + sorted(ASSETS.glob("*.png"))
     src_png = next((p for p in png_candidates if p.exists()), None)
+
+    if src_png is not None and not (ASSETS / "logo.png").exists():
+        shutil.copy2(src_png, ASSETS / "logo.png")
+    if ico_path.exists() and (src_png is None or ico_path.stat().st_mtime >= src_png.stat().st_mtime):
+        return ico_path
 
     if src_png is None:
         src_png = ASSETS / "logo.png"
