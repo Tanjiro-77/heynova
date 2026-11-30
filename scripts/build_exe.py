@@ -11,11 +11,22 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from vc_runtime import (  # noqa: E402
+    find_official_vc_redist_crt_dir,
+    format_missing_vc_redist_error,
+    validate_runtime_compatibility,
+)
+
+ROOT = SCRIPTS_DIR.parent
 ASSETS = ROOT / "assets"
 MODELS = ROOT / "models"
 DOCS = ROOT / "docs"
 DIST_OUT = ROOT / "dist" / "HeyNova"
+VC_REDIST_PLUGIN = SCRIPTS_DIR / "nuitka_vc_redist_plugin.py"
 
 
 def ensure_logo_ico() -> Path:
@@ -53,6 +64,30 @@ def ensure_logo_ico() -> Path:
 
 def _build_nuitka(ico_path: Path) -> int:
     """Compile the entire Python codebase directly into native x64 C/C++ machine code via Nuitka."""
+    for required_dir, label in ((ASSETS, "assets"), (DOCS, "docs")):
+        if not required_dir.is_dir():
+            print(f"ERROR: Required directory '{label}' not found at '{required_dir}'.", file=sys.stderr)
+            return 1
+    if not ico_path.is_file():
+        print(f"ERROR: Application icon not found at '{ico_path}'.", file=sys.stderr)
+        return 1
+    if not VC_REDIST_PLUGIN.is_file():
+        print(f"ERROR: Nuitka VC redist plugin not found at '{VC_REDIST_PLUGIN}'.", file=sys.stderr)
+        return 1
+
+    env = dict(os.environ)
+    if os.name == "nt":
+        crt_dir, searched = find_official_vc_redist_crt_dir()
+        if crt_dir is None:
+            print(format_missing_vc_redist_error(searched), file=sys.stderr)
+            return 1
+        try:
+            validate_runtime_compatibility(crt_dir)
+        except Exception as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        env["HEYNOVA_VC_REDIST_CRT_DIR"] = str(crt_dir)
+
     DIST_OUT.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,
@@ -62,6 +97,8 @@ def _build_nuitka(ico_path: Path) -> int:
         "--assume-yes-for-downloads",
         "--windows-console-mode=disable",
         "--enable-plugin=pyside6",
+        "--include-windows-runtime-dlls=yes",
+        f"--user-plugin={VC_REDIST_PLUGIN}",
         f"--windows-icon-from-ico={ico_path}",
         f"--output-dir={DIST_OUT}",
         "--output-filename=HeyNova.exe",
@@ -76,9 +113,13 @@ def _build_nuitka(ico_path: Path) -> int:
         cmd.append(f"--include-data-dir={MODELS}=models")
 
     print("Running Nuitka native C++ compilation (maximum protection)...")
-    res = subprocess.run(cmd, cwd=str(ROOT))
+    res = subprocess.run(cmd, cwd=str(ROOT), env=env)
     if res.returncode == 0:
-        print(f"\nNative build complete! Output: {DIST_OUT / 'HeyNova.exe'}")
+        out_exe = DIST_OUT / "HeyNova.exe"
+        if not out_exe.is_file() or out_exe.stat().st_size == 0:
+            print(f"ERROR: Expected Nuitka output executable missing or empty: '{out_exe}'.", file=sys.stderr)
+            return 1
+        print(f"\nNative build complete! Output: {out_exe} ({out_exe.stat().st_size:,} bytes)")
     return res.returncode
 
 

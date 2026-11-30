@@ -16,6 +16,14 @@ if (-not (Test-Path $Py)) {
     $Py = "python"
 }
 
+if ($Native) {
+    Write-Host "[0/3] Validating official Microsoft VC++ Redistributable CRT files..." -ForegroundColor Cyan
+    & $Py (Join-Path $Root "scripts\vc_runtime.py")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Missing official Microsoft VC++ Redistributable CRT files required for portable native builds."
+    }
+}
+
 Write-Host "[1/3] Installing dependencies & packager..." -ForegroundColor Cyan
 & $Py -m pip install --upgrade pip
 & $Py -m pip install -r (Join-Path $Root "requirements.txt")
@@ -31,6 +39,11 @@ if ($Native) {
 
 if ($LASTEXITCODE -ne 0) {
     throw "Executable build failed."
+}
+
+$BuiltExe = Join-Path $Root "dist\HeyNova\HeyNova.exe"
+if (-not (Test-Path $BuiltExe)) {
+    throw "Build completed without producing expected executable: $BuiltExe"
 }
 
 Write-Host "[3/3] Building Windows Installer (HeyNova-Setup-1.2.3.exe)..." -ForegroundColor Cyan
