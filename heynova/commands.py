@@ -1,0 +1,1231 @@
+"""Deterministic desktop command router for HeyNova."""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import re
+import subprocess
+import time
+import urllib.parse
+import webbrowser
+from dataclasses import dataclass
+
+from heynova import beast_tools, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, ultra_tools, word_live
+from heynova.agent import NovaAgent
+from heynova.llm import LocalLLM
+from heynova.screen import capture_screen_png_b64, save_screenshot
+from heynova.skills import fetch_weather, is_spotify_installed, open_spotify_search
+from heynova.storage import LocalStore
+from heynova.voice import VoicePlayer
+from heynova.win_target import (
+    VK_MEDIA_NEXT_TRACK,
+    VK_MEDIA_PLAY_PAUSE,
+    VK_MEDIA_PREV_TRACK,
+    VK_VOLUME_DOWN,
+    VK_VOLUME_MUTE,
+    VK_VOLUME_UP,
+    send_virtual_key,
+)
+
+APP_MAP: dict[str, tuple[str, str]] = {
+    "notepad": ("notepad.exe", "app_notepad_f"),
+    "calculator": ("calc.exe", "app_calculator_f"),
+    "paint": ("mspaint.exe", "app_paint_f"),
+    "file explorer": ("explorer.exe", "app_file_explorer_f"),
+    "explorer": ("explorer.exe", "app_file_explorer_f"),
+    "terminal": ("wt.exe", "app_terminal_f"),
+    "command prompt": ("cmd.exe", "app_terminal_f"),
+    "settings": ("ms-settings:", "app_settings_f"),
+    "task manager": ("taskmgr.exe", "app_task_manager_f"),
+    "chrome": ("chrome.exe", "app_chrome_f"),
+    "google chrome": ("chrome.exe", "app_chrome_f"),
+    "edge": ("msedge.exe", "app_edge_f"),
+    "microsoft edge": ("msedge.exe", "app_edge_f"),
+    "firefox": ("firefox.exe", "app_firefox_f"),
+    "brave": ("brave.exe", "app_brave_f"),
+    "vs code": ("code", "app_vscode_f"),
+    "visual studio code": ("code", "app_vscode_f"),
+    "spotify": ("spotify:", "app_spotify_f"),
+    "discord": ("discord:", "app_discord_f"),
+    "slack": ("slack:", "app_slack_f"),
+    "notion": ("notion:", "app_notion_f"),
+    "word": ("winword.exe", "app_word_f"),
+    "excel": ("excel.exe", "app_excel_f"),
+    "powerpoint": ("powerpnt.exe", "app_powerpoint_f"),
+    "outlook": ("outlook.exe", "app_outlook_f"),
+    "camera": ("microsoft.windows.camera:", "app_camera_f"),
+    "calendar": ("outlookcal:", "app_calendar_f"),
+    "mail": ("outlookmail:", "app_mail_f"),
+    "photos": ("ms-photos:", "app_photos_f"),
+    "whatsapp": ("whatsapp:", "app_whatsapp_f"),
+    "telegram": ("tg:", "app_telegram_f"),
+    "zoom": ("zoommtg:", "app_zoom_f"),
+    "steam": ("steam://open/main", "app_steam_f"),
+    "obs": ("obs64.exe", "app_obs_f"),
+}
+
+WEB_APPS: dict[str, tuple[str, str]] = {
+    "youtube": ("https://www.youtube.com", "app_youtube_f"),
+    "gmail": ("https://mail.google.com", "app_gmail_f"),
+}
+
+
+_WRITE_IN_WORD_SUFFIX = re.compile(
+    r"(?:(?:,?\s*(?:and\s+)?(?:also\s+)?(?:please\s+)?(?:write|type|put|print|dictate)\s+"
+    r"(?:(?:all\s+)?(?:these|those|this|that|the)\s+(?:lines?|words?|sentences?|text|answer|reply|paragraphs?)?|it|this|them|that|everything)?\s*"
+    r"(?:in|into|on|inside)\s+(?:microsoft\s+|ms\s+)?word(?:\s+too|\s+also|\s+for\s+me)?)|"
+    r"(?:,?\s*(?:और\s+)?(?:इसे|यह|इन\s+लाइनों\s+को|इनको)?\s*(?:माइक्रोसॉफ्ट\s+)?वर्ड\s*में\s*(?:लिखो|लिख\s*दो|टाइप\s*करो|लिख))|"
+    r"(?:[、,\s]*(?:これを|それも)?\s*(?:ワード|word)\s*に\s*(?:書いて|書|タイプして))|"
+    r"(?:,?\s*(?:y\s+)?(?:escribe|pon)\s+(?:esto|eso|estas\s+líneas)?\s*en\s+word)|"
+    r"(?:,?\s*(?:et\s+)?(?:écris|mets)\s+(?:ça|ceci)?\s*dans\s+word))\s*[.!?।。！？]*$",
+    re.IGNORECASE,
+)
+
+_LANG_NAME_MAP: dict[str, tuple[str, str]] = {
+    "auto": ("auto", "Auto-detect mode is enabled. Speak in English, Hindi, Japanese, or any language."),
+    "any": ("auto", "Auto-detect mode is enabled. Speak in any language."),
+    "english": ("en", "Okay, I will speak and reply in English."),
+    "hindi": ("hi", "ठीक है, अब मैं हिंदी में बात करूँगी।"),
+    "hinglish": ("hi", "ठीक है, अब मैं हिंदी में बात करूँगी।"),
+    "japanese": ("ja", "はい、これからは日本語でお話しします。"),
+    "spanish": ("es", "De acuerdo, ahora hablaré en español."),
+    "french": ("fr", "D'accord, je vais maintenant parler en français."),
+    "german": ("de", "Alles klar, ich spreche jetzt auf Deutsch."),
+    "korean": ("ko", "네, 이제부터 한국어로 대답할게요."),
+    "chinese": ("zh-CN", "好的，我现在开始用中文和您交流。"),
+    "arabic": ("ar", "حسناً، سأتحدث باللغة العربية الآن."),
+    "portuguese": ("pt", "Certo, agora vou falar em português."),
+    "italian": ("it", "Va bene, ora parlerò in italiano."),
+    "russian": ("ru", "Хорошо, теперь я буду говорить по-русски."),
+    "bengali": ("bn", "ঠিক আছে, এখন থেকে আমি বাংলায় কথা বলব।"),
+    "tamil": ("ta", "சரி, இனி நான் தமிழில் பேசுவேன்."),
+    "telugu": ("te", "సరే, ఇకనుండి నేను తెలుగులో మాట్లాడుతాను."),
+    "marathi": ("mr", "ठीक आहे, आता मी मराठीत बोलेन."),
+}
+
+
+class _CapturingVoice:
+    """Captures spoken replies so voice playback and live Microsoft Word typing stay synced."""
+
+    def __init__(self, inner: VoicePlayer) -> None:
+        self._inner = inner
+        self.spoken: list[str] = []
+
+    def speak_text(self, text: str, on_audio_start=None) -> bool:
+        if text and text.strip():
+            self.spoken.append(text.strip())
+        return True
+
+    def play_cue(self, cue: str) -> bool:
+        return True
+
+    def play_clip(self, clip_id: str) -> bool:
+        return True
+
+    def play_sequence(self, clip_ids: list[str]) -> bool:
+        return True
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+@dataclass
+class CommandResult:
+    ok: bool
+    reply: str
+
+
+def _launch_target(target: str) -> bool:
+    try:
+        if target.endswith(":") or "://" in target:
+            os.startfile(target)  # noqa: S606
+        else:
+            subprocess.Popen(target, shell=True)  # noqa: S602
+        return True
+    except Exception:
+        return False
+
+
+def _parse_duration_seconds(expr: str) -> int | None:
+    m = re.search(r"(\d+)\s*(second|seconds|sec|minute|minutes|min|hour|hours|hr)", expr, re.I)
+    if not m:
+        return None
+    val = int(m.group(1))
+    unit = m.group(2).lower()
+    if unit.startswith("h"):
+        return val * 3600
+    if unit.startswith("m"):
+        return val * 60
+    return val
+
+
+class CommandRouter:
+    """Executes deterministic Windows commands and delegates open questions to LocalLLM."""
+
+    def __init__(
+        self,
+        store: LocalStore,
+        voice: VoicePlayer,
+        llm: LocalLLM,
+        confirm_cb=None,
+        teleprompter_cb=None,
+        media_monitor=None,
+        music_player=None,
+        focus_cb=None,
+        stopwatch_cb=None,
+        hud_cb=None,
+        on_language_changed=None,
+    ) -> None:
+        self.store = store
+        self.voice = voice
+        self.llm = llm
+        self.teleprompter_cb = teleprompter_cb
+        self.media_monitor = media_monitor
+        self.music_player = music_player
+        self.focus_cb = focus_cb
+        self.stopwatch_cb = stopwatch_cb
+        self.hud_cb = hud_cb
+        self.on_language_changed = on_language_changed
+        self.user_title = ""
+        self.language = "auto"
+        self.agent = NovaAgent(
+            llm,
+            store,
+            confirm_cb=confirm_cb,
+            music_player=music_player,
+            focus_cb=focus_cb,
+            hud_cb=hud_cb,
+        )
+        self._chat_history: list[dict[str, str]] = self._load_persistent_history()
+
+    def clear_chat_context(self) -> None:
+        self._chat_history.clear()
+
+    def _load_persistent_history(self, turns: int = 28) -> list[dict[str, str]]:
+        rows = list(reversed(self.store.recent_history(limit=turns)))
+        history: list[dict[str, str]] = []
+        for r in rows:
+            u = str(r.get("user_text") or "").strip()
+            a = str(r.get("reply_text") or "").strip()
+            if u and a:
+                mode = str(r.get("mode") or "command")
+                prefix = f"[{mode}] " if mode != "command" else ""
+                history.append({"role": "user", "content": f"{prefix}{u}"})
+                history.append({"role": "assistant", "content": a})
+        return history
+
+    def _record_chat_turn(self, user_text: str, reply_text: str) -> None:
+        if not user_text.strip() or not reply_text.strip():
+            return
+        self._chat_history.append({"role": "user", "content": user_text})
+        self._chat_history.append({"role": "assistant", "content": reply_text})
+        self._chat_history = self._chat_history[-56:]
+
+    def execute(self, spoken: str) -> CommandResult:
+        raw = spoken.strip()
+        low = raw.lower().strip(" .!?")
+        if not low:
+            self.voice.play_cue("not_heard")
+            return CommandResult(False, "I didn't catch that.")
+
+        m_word_live = _WRITE_IN_WORD_SUFFIX.search(raw)
+        if m_word_live:
+            core_raw = _WRITE_IN_WORD_SUFFIX.sub("", raw).strip(" ,.!?")
+            core_low = core_raw.lower().strip(" .!?")
+            if core_low:
+                real_voice = self.voice
+                cap_voice = _CapturingVoice(real_voice)
+                self.voice = cap_voice  # type: ignore[assignment]
+                try:
+                    res = self._execute_inner(core_raw, core_low)
+                finally:
+                    self.voice = real_voice
+                final_text = " ".join(cap_voice.spoken).strip() or res.reply.strip()
+                if res.ok and final_text:
+                    session = word_live.prepare_word_session()
+                    started = {"flag": False}
+
+                    def _on_start(txt: str, dur_s: float) -> None:
+                        started["flag"] = True
+                        word_live.stream_text_synced(
+                            session, txt, dur_s, stop_ev=real_voice._stop_ev
+                        )
+
+                    queued = real_voice.speak_text(final_text, on_audio_start=_on_start)
+                    if not queued and not started["flag"]:
+                        word_live.stream_text_synced(session, final_text, 2.0)
+                    self._record_chat_turn(raw, final_text)
+                    return CommandResult(True, final_text)
+                real_voice.play_cue("cannot")
+                return res
+
+        res = self._execute_inner(raw, low)
+        if res.ok and res.reply:
+            self._record_chat_turn(raw, res.reply)
+        return res
+
+    def _execute_inner(self, raw: str, low: str) -> CommandResult:
+
+        # 0. Creator / Identity
+        if any(
+            phrase in low
+            for phrase in (
+                "who made you",
+                "who created you",
+                "who built you",
+                "who is your creator",
+                "who is your developer",
+                "who developed you",
+            )
+        ):
+            reply = "I am HeyNova, made by Arnav Khari."
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        # 1. Compound search: "open youtube and search for ..."
+        m_yt = re.match(r"^(?:open youtube and )?search youtube (?:for )?(.+)$", low)
+        if m_yt:
+            q = urllib.parse.quote_plus(m_yt.group(1).strip())
+            webbrowser.open(f"https://www.youtube.com/results?search_query={q}")
+            self.voice.play_sequence(["lead_opening_c", "app_youtube_f"])
+            return CommandResult(True, f"Searching YouTube for {m_yt.group(1).strip()}.")
+
+        m_search = re.match(r"^(?:search|google|look up)\s+(?:for\s+)?(.+)$", low)
+        if m_search:
+            query = m_search.group(1).strip()
+            if not re.match(r"^(?:files?|folders?|directory|code|codebase|history|memories?|meaning|definition)\b", query):
+                webbrowser.open(f"https://duckduckgo.com/?q={urllib.parse.quote_plus(query)}")
+                self.voice.play_cue("done")
+                return CommandResult(True, f"Searching for {query}.")
+
+        # 2. Open app / website
+        if low.startswith("open "):
+            target_name = low[5:].strip()
+            custom_sites = self.store.get_custom_sites()
+            if target_name in custom_sites:
+                webbrowser.open(custom_sites[target_name])
+                self.voice.play_cue("done")
+                return CommandResult(True, f"Opening {target_name}.")
+            custom_apps = self.store.get_custom_apps()
+            if target_name in custom_apps and _launch_target(custom_apps[target_name]):
+                self.voice.play_cue("done")
+                return CommandResult(True, f"Opening {target_name}.")
+            if target_name in WEB_APPS:
+                url, clip = WEB_APPS[target_name]
+                webbrowser.open(url)
+                self.voice.play_sequence(["lead_opening_c", clip])
+                return CommandResult(True, f"Opening {target_name.title()}.")
+            if target_name in APP_MAP:
+                if target_name == "spotify" and not is_spotify_installed():
+                    webbrowser.open("https://open.spotify.com")
+                    self.voice.speak_text("Spotify app is not installed, opening Spotify in your browser.")
+                    return CommandResult(True, "Opening Spotify Web Player.")
+                exe, clip = APP_MAP[target_name]
+                if _launch_target(exe):
+                    self.voice.play_sequence(["lead_opening_c", clip])
+                    return CommandResult(True, f"Opening {target_name.title()}.")
+            if " " not in target_name and re.search(r"\.[a-z]{2,}(?:/|$)", target_name):
+                url = target_name if target_name.startswith("http") else f"https://{target_name}"
+                webbrowser.open(url)
+                self.voice.play_cue("done")
+                return CommandResult(True, f"Opening {target_name}.")
+            ok_app, app_msg = ultra_tools.find_and_launch_installed_app(target_name)
+            if ok_app:
+                self.voice.speak_text(app_msg)
+                return CommandResult(True, app_msg)
+
+        # 3. Media, Direct Music Playback & Volume
+        if low in {
+            "stop ambient",
+            "stop ambient sound",
+            "stop ambient sounds",
+            "stop rain",
+            "stop rain sounds",
+            "stop noise",
+            "stop white noise",
+            "stop brown noise",
+            "stop ocean sounds",
+        }:
+            mega_tools.stop_ambient_sound()
+            self.voice.play_cue("done")
+            return CommandResult(True, "Stopped ambient sound.")
+
+        m_amb = re.match(
+            r"^(?:play|start)\s+(?:some\s+)?(rain|brown|pink|ocean|white|ambient|focus)\s*(?:noise|sounds?|waves?|audio)?$",
+            low,
+        )
+        if m_amb:
+            kind = m_amb.group(1)
+            if kind == "ambient":
+                kind = "rain"
+            res_amb = mega_tools.start_ambient_sound(kind)
+            if res_amb.get("ok"):
+                msg = f"Playing soothing {res_amb['playing']} ambient sound."
+                self.voice.speak_text(msg)
+                return CommandResult(True, msg)
+            return CommandResult(False, str(res_amb.get("error") or "Could not start ambient sound."))
+
+        if low in {"play", "pause", "play pause", "pause music", "pause the music", "resume music", "resume the music"}:
+            if self.music_player is not None and self.music_player.is_active():
+                self.music_player.toggle_pause()
+            else:
+                send_virtual_key(VK_MEDIA_PLAY_PAUSE)
+            self.voice.play_cue("done")
+            return CommandResult(True, "Toggled playback.")
+
+        if low in {"play music", "play some music", "play a song", "play songs", "play any song", "play anything"}:
+            if self.music_player is not None:
+                if self.music_player.is_active():
+                    self.music_player.toggle_pause()
+                    self.voice.play_cue("done")
+                    return CommandResult(True, "Resumed playback.")
+                ok, msg = self.music_player.play_query("music")
+                self.voice.speak_text(msg)
+                return CommandResult(ok, msg)
+
+        if low in {"stop", "stop music", "stop the music", "stop song", "stop the song", "stop playing", "turn off music", "turn off the music"}:
+            amb = mega_tools.stop_ambient_sound()
+            if self.music_player is not None and self.music_player.is_active():
+                self.music_player.stop()
+                self.voice.play_cue("done")
+                return CommandResult(True, "Stopped music.")
+            if amb.get("stopped", "none") != "none":
+                self.voice.play_cue("done")
+                return CommandResult(True, "Stopped ambient sound.")
+            send_virtual_key(VK_MEDIA_PLAY_PAUSE)
+            self.voice.play_cue("done")
+            return CommandResult(True, "Stopped playback.")
+
+        m_play = re.match(r"^play\s+(.+)$", low)
+        if m_play:
+            song_raw = m_play.group(1).strip()
+            if song_raw.endswith(" on spotify") and is_spotify_installed():
+                ok, msg = open_spotify_search(song_raw[:-11].strip())
+            elif self.music_player is not None:
+                ok, msg = self.music_player.play_query(song_raw)
+            else:
+                ok, msg = False, "Music player unavailable."
+            self.voice.speak_text(msg)
+            return CommandResult(ok, msg)
+
+        if "weather" in low:
+            m_city = re.search(r"weather\s+(?:in|for|at)\s+(.+)$", low)
+            city = m_city.group(1).strip() if m_city else ""
+            ok, msg = fetch_weather(city)
+            self.voice.speak_text(msg)
+            return CommandResult(ok, msg)
+        if low in {"next", "next song", "next track", "skip"}:
+            if self.music_player is not None and self.music_player.is_active():
+                self.music_player.play_next()
+            else:
+                send_virtual_key(VK_MEDIA_NEXT_TRACK)
+            self.voice.play_cue("done")
+            return CommandResult(True, "Skipped to next track.")
+        if low in {"previous", "previous song", "previous track", "go back"}:
+            if self.music_player is not None and self.music_player.is_active():
+                self.music_player.play_prev()
+            else:
+                send_virtual_key(VK_MEDIA_PREV_TRACK)
+            self.voice.play_cue("done")
+            return CommandResult(True, "Previous track.")
+        if low in {"mute", "unmute", "mute volume", "unmute volume"}:
+            send_virtual_key(VK_VOLUME_MUTE)
+            muted = "unmute" not in low
+            if self.hud_cb is not None:
+                self.hud_cb("mute" if muted else "volume", "Muted" if muted else "Unmuted", None)
+            self.voice.play_clip("reply_muted" if muted else "done")
+            return CommandResult(True, "Toggled mute.")
+        m_vol = re.match(r"^(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})%?$", low)
+        if m_vol:
+            pct = max(0, min(100, int(m_vol.group(1))))
+            pc_tools.set_exact_volume(pct)
+            if self.hud_cb is not None:
+                self.hud_cb("volume", f"Volume {pct}%", pct / 100.0)
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Set volume to {pct}%.")
+        if "volume up" in low or "louder" in low or "increase volume" in low:
+            send_virtual_key(VK_VOLUME_UP, repeat=5)
+            if self.hud_cb is not None:
+                self.hud_cb("volume", "Volume Up", None)
+            self.voice.play_cue("done")
+            return CommandResult(True, "Volume increased.")
+        if "volume down" in low or "quieter" in low or "decrease volume" in low:
+            send_virtual_key(VK_VOLUME_DOWN, repeat=5)
+            if self.hud_cb is not None:
+                self.hud_cb("volume", "Volume Down", None)
+            self.voice.play_cue("done")
+            return CommandResult(True, "Volume decreased.")
+        m_bri = re.match(r"^(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})%?$", low)
+        if m_bri or any(k in low for k in ("brightness up", "increase brightness", "brighter", "brightness down", "decrease brightness", "dimmer")):
+            if m_bri:
+                res_b = pc_tools.adjust_brightness(level=int(m_bri.group(1)))
+            elif any(k in low for k in ("up", "increase", "brighter")):
+                res_b = pc_tools.adjust_brightness(delta=15)
+            else:
+                res_b = pc_tools.adjust_brightness(delta=-15)
+            if res_b.get("ok"):
+                val = int(res_b["brightness"])
+                if self.hud_cb is not None:
+                    self.hud_cb("brightness", f"Brightness {val}%", val / 100.0)
+                self.voice.play_cue("done")
+                return CommandResult(True, f"Brightness set to {val}%.")
+            return CommandResult(False, str(res_b.get("error") or "Could not change brightness."))
+        if any(k in low for k in ("battery", "charging status", "am i charging", "power status")):
+            bat = pc_tools.get_battery_status()
+            if bat.get("ok"):
+                pct = int(bat["percent"])
+                plugged = bool(bat["ac_plugged"])
+                txt = f"{'Charging' if plugged else 'On battery'} • {pct}%"
+                if self.hud_cb is not None:
+                    self.hud_cb("power", txt, pct / 100.0)
+                self.voice.speak_text(txt)
+                return CommandResult(True, txt)
+
+        # 3b. Now Playing & Teleprompter
+        if low in {"what's playing", "whats playing", "what song is playing", "what song is this"}:
+            if self.media_monitor is not None:
+                ms = self.media_monitor.poll()
+                if ms.active and ms.title:
+                    reply = f"Playing {ms.title}" + (f" by {ms.artist}." if ms.artist else ".")
+                    self.voice.speak_text(reply)
+                    return CommandResult(True, reply)
+            reply = "Nothing appears to be playing right now."
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        if low in {"start teleprompter", "open teleprompter", "teleprompter"}:
+            if self.teleprompter_cb is not None:
+                self.teleprompter_cb(True)
+                self.voice.play_cue("done")
+                return CommandResult(True, "Teleprompter started.")
+
+        if low in {"stop teleprompter", "close teleprompter"}:
+            if self.teleprompter_cb is not None:
+                self.teleprompter_cb(False)
+                self.voice.play_cue("done")
+                return CommandResult(True, "Teleprompter closed.")
+
+        # 4. Time & Date
+        if "what time" in low or low == "time":
+            now = dt.datetime.now()
+            reply = f"It's {now.strftime('%I:%M %p').lstrip('0')}."
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+        if "what date" in low or "today's date" in low or "what day" in low:
+            now = dt.datetime.now()
+            reply = f"Today is {now.strftime('%A, %B %d, %Y')}."
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        # 5. Screenshot
+        if "take a screenshot" in low or low == "screenshot":
+            saved = save_screenshot()
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Saved screenshot to {saved.name}.")
+
+        # 6. Screen understanding (vision LLM)
+        if any(p in low for p in ("on my screen", "this screen", "this error", "summarize this page")):
+            b64 = capture_screen_png_b64()
+            answer = self.llm.ask_with_image(raw, b64)
+            if answer:
+                self.voice.speak_text(answer)
+                return CommandResult(True, answer)
+            self.voice.play_cue("cannot")
+            return CommandResult(
+                False,
+                "AI vision is not ready. Set your Gemini API key or local server in Settings.",
+            )
+
+        # 7. Tasks, Notes, Reminders, Memory
+        if low.startswith(("add task ", "new task ", "todo ")):
+            title = re.sub(r"^(?:add task|new task|todo)\s+", "", raw, flags=re.I)
+            self.store.add_task(title)
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Added task: {title}")
+
+        if low in {
+            "list tasks",
+            "show tasks",
+            "what are my tasks",
+            "my tasks",
+            "what's on my list",
+            "whats on my list",
+            "what is on my list",
+            "my list",
+            "show my list",
+            "to do list",
+            "todo list",
+        }:
+            tasks = self.store.list_tasks()
+            if not tasks:
+                reply = "You have no open tasks."
+                self.voice.speak_text(reply)
+                return CommandResult(True, reply)
+            summary = "; ".join(f"{t.title}" for t in tasks[:5])
+            reply = f"Your open tasks are: {summary}."
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        if low.startswith(("take a note ", "note ", "add note ")):
+            content = re.sub(r"^(?:take a note|add note|note)\s+", "", raw, flags=re.I)
+            self.store.add_note(content)
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Saved note: {content}")
+
+        if low.startswith(("remind me in ", "set a timer for ", "timer for ")):
+            secs = _parse_duration_seconds(low)
+            if secs is None:
+                return CommandResult(False, "Specify a duration like '5 minutes'.")
+            msg = re.sub(
+                r"^(?:remind me in|set a timer for|timer for)\s+\d+\s*\w+\s*(?:to\s+)?",
+                "",
+                raw,
+                flags=re.I,
+            ).strip() or "Timer finished"
+            self.store.add_reminder(msg, time.time() + secs)
+            self.voice.play_clip("lead_timer_set_for_c")
+            return CommandResult(True, f"Reminder set for {secs}s: {msg}")
+
+        if low.startswith("remember that "):
+            fact = raw[len("remember that "):].strip()
+            self.store.add_memory(fact)
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Remembered: {fact}")
+
+        if low in {"what do you remember", "list memories", "my memories"}:
+            mems = self.store.list_memories()
+            if not mems:
+                reply = "Nothing saved in memory yet."
+                self.voice.speak_text(reply)
+                return CommandResult(True, reply)
+            reply = "I remember: " + "; ".join(m.fact for m in mems[:5])
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        if low.startswith("forget "):
+            kw = raw[7:].strip()
+            count = self.store.forget_memory(kw)
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Forgot {count} item(s) matching '{kw}'.")
+
+        # 7b. Focus Timer, Habits, Routines, Snippets, Dictionary, Dark Mode & Daily Briefing
+        if low in {"good morning", "daily briefing", "briefing", "start my day"}:
+            now = dt.datetime.now()
+            _ok_w, weather_txt = fetch_weather("")
+            tasks = self.store.list_tasks()
+            habits = self.store.list_habits()
+            parts = [
+                f"Good morning! It's {now.strftime('%A, %B %d, %I:%M %p')}.",
+                weather_txt if _ok_w else "",
+                f"You have {len(tasks)} open task(s).",
+                f"Tracking {len(habits)} habit(s)." if habits else "",
+            ]
+            brief = " ".join(p for p in parts if p)
+            self.voice.speak_text(brief)
+            return CommandResult(True, brief)
+
+        if any(k in low for k in ("stop focus", "cancel focus", "end focus", "stop timer")):
+            if self.focus_cb is not None:
+                self.focus_cb(0, "stop")
+            self.voice.play_cue("done")
+            return CommandResult(True, "Focus session stopped.")
+
+        if (
+            "focus timer" in low
+            or "focus session" in low
+            or "start focus" in low
+            or "pomodoro" in low
+            or low.startswith("focus for ")
+        ):
+            m_min = re.search(r"(\d+)\s*(?:minute|minutes|min)", low)
+            mins = int(m_min.group(1)) if m_min else 25
+            if self.focus_cb is not None:
+                self.focus_cb(mins, "Focus")
+            reply = f"Started a {mins} minute focus session."
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        if low in {"start stopwatch", "stopwatch", "open stopwatch"}:
+            if self.stopwatch_cb is not None:
+                self.stopwatch_cb(True)
+            self.voice.play_cue("done")
+            return CommandResult(True, "Stopwatch started.")
+
+        if low in {"stop stopwatch", "close stopwatch"}:
+            if self.stopwatch_cb is not None:
+                self.stopwatch_cb(False)
+            self.voice.play_cue("done")
+            return CommandResult(True, "Stopwatch closed.")
+
+        if low in {"dark mode", "dark mode on", "turn on dark mode", "enable dark mode"}:
+            pc_tools.toggle_windows_dark_mode(True)
+            self.voice.play_clip("reply_dark_mode_on")
+            return CommandResult(True, "Windows dark mode enabled.")
+
+        if low in {"light mode", "light mode on", "turn on light mode", "disable dark mode"}:
+            pc_tools.toggle_windows_dark_mode(False)
+            self.voice.play_clip("reply_light_mode_on")
+            return CommandResult(True, "Windows light mode enabled.")
+
+        m_routine = re.match(r"^create (?:a )?routine (?:called )?([^:]+):(.+)$", raw, flags=re.I)
+        if m_routine:
+            r_name = m_routine.group(1).strip()
+            r_steps = m_routine.group(2).strip()
+            self.store.save_routine(r_name, r_steps)
+            reply = f"Saved routine {r_name}."
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        if low.startswith(("run routine ", "start routine ")):
+            r_name = re.sub(r"^(?:run|start)\s+routine\s+", "", low).strip()
+            steps_text = self.store.get_routine(r_name)
+            if not steps_text:
+                return CommandResult(False, f"No routine named '{r_name}'.")
+            results = []
+            for step in re.split(r",|\band then\b|\bthen\b", steps_text, flags=re.I):
+                s = step.strip()
+                if s:
+                    results.append(self.execute(s).reply)
+            return CommandResult(True, f"Routine '{r_name}': " + " | ".join(results))
+
+        if low.startswith("add habit "):
+            h_name = raw[10:].strip()
+            self.store.add_habit(h_name)
+            reply = f"Added habit {h_name}."
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        if low.startswith(("log habit ", "complete habit ", "did ")):
+            h_name = re.sub(r"^(?:log habit|complete habit|did)\s+", "", low).strip()
+            ok, streak = self.store.check_in_habit(h_name, dt.date.today().isoformat())
+            if ok:
+                reply = f"Checked in {h_name}. Current streak: {streak} day(s)."
+                self.voice.speak_text(reply)
+                return CommandResult(True, reply)
+
+        m_snip = re.match(r"^save snippet (.+?) as (.+)$", raw, flags=re.I)
+        if m_snip:
+            self.store.save_snippet(m_snip.group(1), m_snip.group(2))
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Saved snippet '{m_snip.group(1).strip()}'.")
+
+        m_dict = re.match(r"^always spell (.+?) as (.+)$", raw, flags=re.I)
+        if m_dict:
+            self.store.add_dictionary_word(m_dict.group(1), m_dict.group(2))
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Added '{m_dict.group(2).strip()}' to dictionary.")
+
+        # 7c. Beast-Mode Instant Desktop, World Clock, Math, Clipboard AI, Window & Diagnostics
+        if low in {"lock screen", "lock pc", "lock computer", "lock my pc"}:
+            pc_tools.system_power("lock")
+            return CommandResult(True, "Locked Windows.")
+
+        if low in {"show desktop", "minimize all", "hide all windows"}:
+            super_tools.window_action("show_desktop")
+            self.voice.play_cue("done")
+            return CommandResult(True, "Showing desktop.")
+
+        if low in {"snap left", "snap window left", "tile left"}:
+            super_tools.window_action("snap_left")
+            return CommandResult(True, "Snapped window left.")
+
+        if low in {"snap right", "snap window right", "tile right"}:
+            super_tools.window_action("snap_right")
+            return CommandResult(True, "Snapped window right.")
+
+        if low in {"maximize window", "maximize"}:
+            super_tools.window_action("maximize")
+            return CommandResult(True, "Maximized window.")
+
+        if low in {"minimize window", "minimize"}:
+            super_tools.window_action("minimize")
+            return CommandResult(True, "Minimized window.")
+
+        if low in {"switch window", "switch app", "alt tab", "next window"}:
+            super_tools.window_action("switch_app")
+            return CommandResult(True, "Switched window.")
+
+        if low in {"scroll down", "page down"}:
+            beast_tools.quick_macro("scroll_down")
+            return CommandResult(True, "Scrolled down.")
+
+        if low in {"scroll up", "page up"}:
+            beast_tools.quick_macro("scroll_up")
+            return CommandResult(True, "Scrolled up.")
+
+        if low in {"new tab", "open new tab"}:
+            beast_tools.quick_macro("new_tab")
+            return CommandResult(True, "Opened new tab.")
+
+        if low in {"close tab", "close this tab"}:
+            beast_tools.quick_macro("close_tab")
+            return CommandResult(True, "Closed tab.")
+
+        if low in {"reopen tab", "reopen closed tab"}:
+            beast_tools.quick_macro("reopen_tab")
+            return CommandResult(True, "Reopened closed tab.")
+
+        if low in {"zoom in"}:
+            beast_tools.quick_macro("zoom_in")
+            return CommandResult(True, "Zoomed in.")
+
+        if low in {"zoom out"}:
+            beast_tools.quick_macro("zoom_out")
+            return CommandResult(True, "Zoomed out.")
+
+        if low in {"snip screen", "screen snip", "snipping tool"}:
+            beast_tools.quick_macro("snip_screen")
+            return CommandResult(True, "Opened screen snip.")
+
+        if low in {"emoji picker", "open emojis", "emojis"}:
+            beast_tools.quick_macro("emoji_picker")
+            return CommandResult(True, "Opened emoji picker.")
+
+        m_world = re.match(r"^(?:what(?:'s| is)?\s+(?:the\s+)?time|time)\s+in\s+(.+)$", low)
+        if m_world:
+            ok_tz, tz_msg = beast_tools.world_clock(m_world.group(1))
+            if ok_tz:
+                self.voice.speak_text(tz_msg)
+                return CommandResult(True, tz_msg)
+
+        if any(k in low for k in ("flip a coin", "toss a coin", "roll a dice", "roll dice", "random number")):
+            msg = beast_tools.flip_or_roll(low)
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"uptime", "pc uptime", "how long has my pc been on"}:
+            up = beast_tools.get_pc_uptime()
+            msg = f"Your PC has been running for {up['uptime']}."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"system stats", "system status", "cpu usage", "ram usage", "pc status", "pc health"}:
+            st = pc_tools.get_system_stats()
+            msg = (
+                f"CPU is at {st['cpu_usage_percent']} percent, "
+                f"RAM {st['ram_used_percent']} percent used, "
+                f"and {st['disk_free_gb']} gigabytes disk free."
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"speed test", "internet speed", "check internet speed", "wifi speed"}:
+            res_sp = beast_tools.check_network_speed()
+            if res_sp.get("ok"):
+                msg = f"Download speed is {res_sp['download_mbps']} megabits per second with {res_sp['latency_ms']} milliseconds latency."
+            else:
+                msg = "Could not complete the speed test."
+            self.voice.speak_text(msg)
+            return CommandResult(bool(res_sp.get("ok")), msg)
+
+        if low in {"pick color", "pick cursor color", "what color is under my mouse", "color picker"}:
+            col = pro_tools.pick_cursor_color()
+            msg = f"Color is {col['hex']}, copied to clipboard."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"generate password", "create a password", "strong password"}:
+            super_tools.generate_password(16, True)
+            msg = "Generated a 16 character strong password and copied it to your clipboard."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"summarize clipboard", "summary of clipboard"}:
+            ok_c, msg = beast_tools.transform_clipboard_ai(self.llm, "summarize")
+            self.voice.speak_text(msg)
+            return CommandResult(ok_c, msg)
+
+        if low in {"explain clipboard", "what is on my clipboard"}:
+            ok_c, msg = beast_tools.transform_clipboard_ai(self.llm, "explain")
+            self.voice.speak_text(msg)
+            return CommandResult(ok_c, msg)
+
+        m_tr = re.match(r"^translate clipboard (?:to|into)\s+(.+)$", low)
+        if m_tr:
+            ok_c, msg = beast_tools.transform_clipboard_ai(self.llm, "translate", language=m_tr.group(1).strip())
+            self.voice.speak_text(msg)
+            return CommandResult(ok_c, msg)
+
+        if any(k in low for k in ("news", "headlines", "latest news")):
+            topic = re.sub(r"^(?:tell me|get|latest|top)?\s*(?:news|headlines)\s*(?:about|on|for)?\s*", "", low).strip()
+            nw = super_tools.get_news_headlines(topic)
+            if nw.get("ok") and nw.get("headlines"):
+                msg = "Top headlines: " + "; ".join(nw["headlines"][:3])
+                self.voice.speak_text(msg)
+                return CommandResult(True, msg)
+
+        ok_m, math_msg = beast_tools.calculate_or_convert(raw)
+        if ok_m:
+            self.voice.speak_text(math_msg)
+            return CommandResult(True, math_msg)
+
+        m_def = re.match(r"^(?:define|definition of|meaning of|what does)\s+([a-zA-Z-]+)(?:\s+mean)?$", low)
+        if m_def:
+            ok_d, d_msg = ultra_tools.define_word(m_def.group(1))
+            self.voice.speak_text(d_msg)
+            return CommandResult(ok_d, d_msg)
+
+        m_cry = re.search(r"(?:price of|how much is)\s+(bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|xrp)", low)
+        if m_cry:
+            cur = "inr" if "inr" in low or "rupee" in low else "usd"
+            ok_p, p_msg = ultra_tools.get_crypto_price(m_cry.group(1), cur)
+            self.voice.speak_text(p_msg)
+            return CommandResult(ok_p, p_msg)
+
+        if low in {"format json", "prettify json", "clean json"}:
+            ok_j, j_msg = ultra_tools.format_json_clipboard()
+            self.voice.speak_text(j_msg)
+            return CommandResult(ok_j, j_msg)
+
+        m_port = re.search(r"(?:using|check|inspect)\s+port\s+(\d{2,5})", low)
+        if m_port:
+            pr = ultra_tools.inspect_port(int(m_port.group(1)))
+            msg = f"Port {pr['port']} status: {pr['info']}."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        m_days = re.match(r"^(?:how many\s+)?days\s+(?:until|till|left\s+for)\s+(.+)$", low)
+        if m_days:
+            ok_dt, dt_msg = ultra_tools.days_until(m_days.group(1))
+            if ok_dt:
+                self.voice.speak_text(dt_msg)
+                return CommandResult(True, dt_msg)
+
+        if low in {"organize downloads", "clean downloads", "sort downloads"}:
+            res_o = ultra_tools.organize_folder("downloads", confirm_cb=self.agent.confirm_cb)
+            msg = (
+                f"Organized {res_o.get('moved_files', 0)} files into folders inside Downloads."
+                if res_o.get("ok")
+                else str(res_o.get("error") or "Cancelled.")
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(bool(res_o.get("ok")), msg)
+
+        if low in {"organize downloads", "clean downloads", "sort downloads"}:
+            res_o = ultra_tools.organize_folder("downloads", confirm_cb=self.agent.confirm_cb)
+            msg = (
+                f"Organized {res_o.get('moved_files', 0)} files into folders inside Downloads."
+                if res_o.get("ok")
+                else str(res_o.get("error") or "Cancelled.")
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(bool(res_o.get("ok")), msg)
+
+        # 7d. Mega Powerhouse Commands (Wi-Fi, DNS, Power Plans, Clipboard, Recent Files, Expenses, Alarms, Spark)
+        if any(k in low for k in ("wifi password", "wi-fi password", "wifi info", "wifi details", "wifi signal")):
+            wd = mega_tools.get_wifi_details(include_password="password" in low)
+            if wd.get("ok"):
+                if wd.get("password"):
+                    msg = f"Connected to {wd['ssid']} at {wd['signal']} signal. Password copied to clipboard: {wd['password']}"
+                else:
+                    msg = f"Connected to {wd['ssid']} with {wd['signal']} signal."
+            else:
+                msg = str(wd.get("error") or "Could not read Wi-Fi info.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(wd.get("ok")), msg)
+
+        if low in {"flush dns", "fix internet", "fix my internet", "repair network", "repair wifi", "reset dns"}:
+            rn = mega_tools.repair_network_dns()
+            msg = (
+                f"Flushed DNS cache. Internet is {'online' if rn.get('internet_reachable') else 'unreachable'} "
+                f"with {rn.get('latency_ms')} milliseconds response."
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(bool(rn.get("ok")), msg)
+
+        if low in {"high performance mode", "performance mode", "power saver mode", "battery saver mode", "balanced mode", "balanced power plan"}:
+            mode = (
+                "high_performance"
+                if "performance" in low
+                else ("power_saver" if "saver" in low else "balanced")
+            )
+            pp = mega_tools.manage_power_plan(mode)
+            msg = (
+                f"Switched Windows power plan to {pp['active_plan']}."
+                if pp.get("ok")
+                else str(pp.get("error") or "Could not switch power plan.")
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(bool(pp.get("ok")), msg)
+
+        if low in {"power plan", "what power plan", "current power plan"}:
+            pp = mega_tools.manage_power_plan("status")
+            msg = f"Active power plan is {pp.get('active_plan', 'Unknown')}."
+            self.voice.speak_text(msg)
+            return CommandResult(bool(pp.get("ok")), msg)
+
+        if low in {"empty recycle bin", "clear recycle bin", "clean recycle bin"}:
+            rb = mega_tools.empty_recycle_bin(confirm_cb=self.agent.confirm_cb)
+            msg = str(rb.get("note") or rb.get("error") or "Done.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(rb.get("ok")), msg)
+
+        if low in {"startup apps", "what runs on startup", "check startup apps", "list startup apps"}:
+            sa = mega_tools.list_startup_apps()
+            names = [str(a["name"]) for a in (sa.get("startup_apps") or [])[:6]]
+            msg = (
+                f"Found {sa.get('count', 0)} startup items including {', '.join(names)}."
+                if names
+                else "No user startup entries found."
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"read clipboard", "read my clipboard", "speak clipboard", "read what i copied"}:
+            ok_cb, cb_msg = mega_tools.read_clipboard_for_speech()
+            self.voice.speak_text(cb_msg)
+            return CommandResult(ok_cb, cb_msg)
+
+        if low in {"clipboard history", "what did i copy", "show clipboard history", "recent clipboard"}:
+            items = self.store.list_clipboard_history(limit=5)
+            if not items:
+                msg = "No clipboard history saved yet."
+            else:
+                snippets = [str(it.get("text", "")).strip().replace("\n", " ")[:60] for it in items[:3]]
+                msg = "Your recent copied items are: " + "; ".join(snippets)
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"recent files", "latest files", "what files did i download today", "files modified today"}:
+            rf = mega_tools.find_recent_files(hours=24)
+            names = [str(f["name"]) for f in (rf.get("files") or [])[:5]]
+            msg = (
+                f"Recent files from the last 24 hours: {', '.join(names)}."
+                if names
+                else "No files modified in Desktop, Documents, or Downloads in the last 24 hours."
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        m_exp = re.match(
+            r"^(?:i\s+)?(?:spent|log expense|add expense)\s+(?:rs\.?|inr|\$)?\s*(\d+(?:\.\d+)?)\s*(?:rupees|dollars|bucks)?\s*(?:on|for)\s+(.+)$",
+            low,
+        )
+        if m_exp:
+            amt = float(m_exp.group(1))
+            cat = m_exp.group(2).strip()
+            mega_tools.add_expense(amt, category=cat, note=raw)
+            msg = f"Logged expense of {amt:g} on {cat}."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        m_exp_sum = re.match(r"^(?:how much did i spend|my expenses|expense summary)(?:\s+(?:this\s+)?(today|week|month|all))?$", low)
+        if m_exp_sum:
+            per = m_exp_sum.group(1) or ("today" if "today" in low else "month")
+            sm = mega_tools.get_expense_summary(per)
+            msg = f"Total spending for {sm['period']} is {sm['total']} across {sm['count']} entries."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        m_alarm = re.match(r"^(?:set (?:an )?alarm(?: for)?|wake me up at)\s+(.+)$", low)
+        if m_alarm:
+            parsed_al = mega_tools.parse_clock_alarm_seconds(m_alarm.group(1))
+            if parsed_al is not None:
+                secs_al, label_al = parsed_al
+                self.store.add_reminder(f"Alarm ({label_al})", time.time() + secs_al)
+                msg = f"Alarm set for {label_al}."
+                self.voice.speak_text(msg)
+                return CommandResult(True, msg)
+
+        if low in {"water reminder", "remind me to drink water", "eye break reminder", "break reminder"}:
+            is_eye = "eye" in low or "break" in low
+            mins = 20 if is_eye else 45
+            text = "20-20-20 break: look away at something 20 feet away!" if is_eye else "Time to drink a glass of water!"
+            self.store.add_reminder(text, time.time() + mins * 60)
+            msg = f"Got it. I will remind you in {mins} minutes."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        m_cur = re.match(r"^convert\s+(\d+(?:\.\d+)?)\s+([a-zA-Z]{3})\s+(?:to|in)\s+([a-zA-Z]{3})$", low)
+        if m_cur:
+            res_cu = super_tools.convert_currency(float(m_cur.group(1)), m_cur.group(2), m_cur.group(3))
+            if res_cu.get("ok"):
+                msg = f"{res_cu['amount']} {res_cu['from']} equals {res_cu['result']} {res_cu['to']}."
+                self.voice.speak_text(msg)
+                return CommandResult(True, msg)
+
+        m_trl = re.match(r"^translate\s+(.+?)\s+(?:to|into)\s+([a-zA-Z]+)$", raw, flags=re.I)
+        if m_trl and "clipboard" not in m_trl.group(1).lower():
+            ok_t, tr_msg = mega_tools.translate_text_quick(self.llm, m_trl.group(1), m_trl.group(2))
+            self.voice.speak_text(tr_msg)
+            return CommandResult(ok_t, tr_msg)
+
+        if low in {"tell me a joke", "joke", "say a joke", "motivate me", "daily quote", "give me a quote", "coding tip", "dev tip"}:
+            kind = "joke" if "joke" in low else ("tip" if "tip" in low else "quote")
+            msg = mega_tools.get_daily_spark(kind)
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        # 7e. Hyper Suite Commands (Wi-Fi QR, Specs, OCR, Audio Export, Bookmarks, Journal, Dev Toolkit, Backup)
+        if any(k in low for k in ("wifi qr", "wi-fi qr", "share wifi", "wifi code")):
+            wq = hyper_tools.create_wifi_qr()
+            msg = f"Created scannable Wi-Fi QR code for {wq.get('ssid', 'your network')} on Desktop." if wq.get("ok") else str(wq.get("error") or "Could not create Wi-Fi QR.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(wq.get("ok")), msg)
+
+        if low in {"pc specs", "hardware specs", "my specs", "system specs", "computer specs"}:
+            sp = hyper_tools.get_pc_hardware_specs()
+            if sp.get("ok") and isinstance(sp.get("specs"), dict):
+                s = sp["specs"]
+                msg = f"{s.get('CPU', 'CPU')}, {s.get('RAM_GB', '?')} gigabytes RAM, GPU {s.get('GPU', 'integrated')}."
+            else:
+                msg = str(sp.get("error") or "Could not read hardware specs.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(sp.get("ok")), msg)
+
+        if low in {"read screen text", "ocr screen", "extract screen text", "copy text from screen"}:
+            ocr = hyper_tools.extract_screen_text_ocr(self.llm)
+            msg = "Copied visible screen text to your clipboard." if ocr.get("ok") else str(ocr.get("error") or "Could not read screen text.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(ocr.get("ok")), msg)
+
+        if low in {"save clipboard as audio", "save clipboard audio", "export clipboard audio", "clipboard to audio"}:
+            au = hyper_tools.save_text_as_audio_file("")
+            msg = f"Saved spoken audio file to Desktop." if au.get("ok") else str(au.get("error") or "Failed to export audio.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(au.get("ok")), msg)
+
+        m_bm = re.match(r"^(?:save\s+)?bookmark\s+(.+?)\s+(https?://\S+|\S+\.\S+)$", raw, flags=re.I)
+        if m_bm:
+            bm = hyper_tools.save_bookmark(m_bm.group(1), m_bm.group(2))
+            msg = f"Saved bookmark {bm['title']}."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"list bookmarks", "my bookmarks", "show bookmarks"}:
+            bm = hyper_tools.open_or_list_bookmarks("")
+            names = [str(b.get("title", "")) for b in (bm.get("bookmarks") or [])[:5]]
+            msg = f"Your bookmarks: {', '.join(names)}." if names else "No bookmarks saved yet."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low.startswith(("open bookmark ", "go to bookmark ")):
+            q_bm = re.sub(r"^(?:open|go to)\s+bookmark\s+", "", low).strip()
+            bm = hyper_tools.open_or_list_bookmarks(q_bm)
+            msg = f"Opening bookmark {bm.get('opened')}." if bm.get("ok") else str(bm.get("error") or "Bookmark not found.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(bm.get("ok")), msg)
+
+        if low.startswith(("add to journal ", "journal entry ", "journal ")):
+            txt_j = re.sub(r"^(?:add to journal|journal entry|journal)\s+", "", raw, flags=re.I).strip()
+            hyper_tools.add_journal_entry(txt_j)
+            msg = "Saved entry to your private journal."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"read journal", "my journal", "show journal"}:
+            jr = hyper_tools.list_journal_entries(3)
+            ents = jr.get("entries") or []
+            msg = "Recent journal entries: " + "; ".join(f"{e.get('date')}: {str(e.get('text'))[:80]}" for e in ents) if ents else "Your journal is empty."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"generate uuid", "new uuid", "uuid", "create uuid"}:
+            u = hyper_tools.developer_toolkit("uuid")
+            msg = f"Generated UUID and copied to clipboard: {u['uuid']}"
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"unix timestamp", "current timestamp", "epoch time"}:
+            ts = hyper_tools.developer_toolkit("timestamp", "")
+            msg = f"Current Unix timestamp is {ts['unix']}, copied to clipboard."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"public ip", "what is my ip", "my public ip", "ip location"}:
+            ipr = hyper_tools.developer_toolkit("ip_lookup")
+            msg = f"Your public IP is {ipr['ip']} in {ipr.get('city', '')}, {ipr.get('country', '')}." if ipr.get("ok") else str(ipr.get("error") or "IP lookup failed.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(ipr.get("ok")), msg)
+
+        if low in {"word count", "count words", "count words in clipboard", "how many words did i copy"}:
+            wc = hyper_tools.developer_toolkit("word_count")
+            msg = f"Clipboard has {wc['words']} words, {wc['characters']} characters, and {wc['lines']} lines."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"delayed screenshot", "screenshot in 5 seconds", "timer screenshot"}:
+            self.voice.speak_text("Taking screenshot in 5 seconds.")
+            sc = hyper_tools.take_delayed_screenshot(5)
+            self.voice.play_cue("done")
+            return CommandResult(True, f"Saved delayed screenshot to {sc['saved_to']}.")
+
+        if low in {"cancel shutdown", "abort shutdown", "cancel restart", "stop shutdown"}:
+            sd = hyper_tools.schedule_pc_power("cancel", confirm_cb=self.agent.confirm_cb)
+            self.voice.speak_text(str(sd.get("message")))
+            return CommandResult(bool(sd.get("ok")), str(sd.get("message")))
+
+        m_shut = re.match(r"^(shut ?down|restart|reboot)\s+(?:my\s+pc|computer|pc)?\s*in\s+(\d+)\s*(?:minute|minutes|min)$", low)
+        if m_shut:
+            act = "restart" if "r" in m_shut.group(1) else "shutdown"
+            mins_sd = int(m_shut.group(2))
+            sd = hyper_tools.schedule_pc_power(act, mins_sd, confirm_cb=self.agent.confirm_cb)
+            msg = f"Scheduled {sd['action']} in {sd['minutes']} minutes." if sd.get("ok") else str(sd.get("error") or "Cancelled.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(sd.get("ok")), msg)
+
+        if low in {"export my notes", "export nova backup", "backup my memories", "export everything"}:
+            ex = hyper_tools.export_nova_brain_backup(self.store)
+            msg = f"Exported your tasks, notes, memories, bookmarks, and journal to Desktop."
+            self.voice.speak_text(msg)
+            return CommandResult(bool(ex.get("ok")), msg)
+
+        m_lang = re.match(
+            r"^(?:speak|talk|reply|answer|switch(?:\s+language)?(?:\s+to)?|set\s+language(?:\s+to)?|change\s+language(?:\s+to)?)\s+(?:in\s+|to\s+)?([a-zA-Z]+)$",
+            low,
+        )
+        if m_lang or low in {"auto language", "auto detect language", "detect any language"}:
+            lang_word = m_lang.group(1) if m_lang else "auto"
+            if lang_word in _LANG_NAME_MAP:
+                code, reply_msg = _LANG_NAME_MAP[lang_word]
+                self.language = code
+                self.voice.language = code
+                if self.on_language_changed is not None:
+                    self.on_language_changed(code)
+                self.voice.speak_text(reply_msg)
+                return CommandResult(True, reply_msg)
+
+        # 8. Agentic PC + File Control & Conversational AI (Total Recall across ALL talks)
+        memories = [m.fact for m in self.store.list_memories(limit=150)]
+        recalled = self.store.search_history(raw, limit=12)
+        if self.llm.provider == "gemini":
+            reply = self.agent.run(
+                raw,
+                history=self._chat_history[-24:],
+                memories=memories,
+                user_title=self.user_title,
+                recalled_turns=recalled,
+                language=self.language,
+            )
+        else:
+            mem_context = "\n".join(f"- {m}" for m in memories[:60])
+            rec_context = "\n".join(
+                f"- [{t.get('when', '')}] User: {t.get('user_text', '')} -> Nova: {t.get('reply_text', '')}"
+                for t in recalled[:6]
+            )
+            lang_line = (
+                f"Reply naturally in '{self.language}'."
+                if self.language and self.language != "auto"
+                else "Reply naturally in the exact language the user spoke (English, Hindi, Japanese, etc.)."
+            )
+            sys_prompt = (
+                "You are HeyNova, a friendly, natural, spoken Windows voice assistant made by Arnav Khari. "
+                "If asked who made or created you, say you were made by Arnav Khari. "
+                + lang_line
+                + " Reply concisely in plain spoken text (1 to 3 short sentences unless asked for detail), "
+                "without markdown bullets or code formatting."
+            )
+            if mem_context:
+                sys_prompt += f"\nUser memories:\n{mem_context}"
+            if rec_context:
+                sys_prompt += f"\nRelevant earlier talks:\n{rec_context}"
+            reply = self.llm.chat(sys_prompt, raw, max_tokens=220, history=self._chat_history[-16:])
+
+        if reply:
+            self.voice.speak_text(reply)
+            return CommandResult(True, reply)
+
+        self.voice.play_cue("cannot")
+        reason = self.llm.last_error or "AI engine is not configured."
+        return CommandResult(False, reason)

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Features &amp; Architecture — HeyNova by Arnav Khari</title>
+  <meta name="description" content="Explore all 55+ HeyNova superpowers: 16+ voice languages, live Word writing, PowerPoint/Excel/PDF generation, multi-file coding, Wi-Fi QR, and local SQLite memory." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23050609'/%3E%3Crect x='20' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3Crect x='36' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-page="features">
+  <div class="bg-aurora" aria-hidden="true"><div class="aurora-orb orb-1"></div><div class="aurora-orb orb-2"></div></div>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <div class="top-notch-dock">
+    <div id="liveNotch" class="live-notch" data-state="idle">
+      <div class="notch-content">
+        <div class="nova-face" id="topFace">
+          <div class="nova-aura"></div>
+          <div class="eyes-row"><span class="eye left-eye"></span><span class="eye right-eye"></span></div>
+          <div class="listen-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="think-orbs" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          <svg class="think-mouth" viewBox="0 0 36 16" aria-hidden="true"><path d="M 5 12 Q 18 2 31 12" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" /></svg>
+          <div class="speak-mouth-wrap" aria-hidden="true"><span class="speak-ripple left"></span><div class="speak-mouth"><span class="mouth-inner"></span></div><span class="speak-ripple right"></span></div>
+        </div>
+        <div class="notch-status-meta"><span class="notch-brand">HeyNova</span><span class="notch-state-pill" id="topNotchLabel">55+ Tools</span></div>
+      </div>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <nav class="nav-shell">
+      <a href="./index.html" class="brand-link"><span class="brand-pill-icon"><span></span><span></span></span><span class="brand-name">HeyNova</span><span class="brand-ver">v1.2.3</span></a>
+      <div class="nav-links">
+        <a href="./index.html">Home</a>
+        <a href="./features.html" class="active">Features</a>
+        <a href="./commands.html">Commands</a>
+        <a href="./creator.html">Creator</a>
+        <a href="./download.html">Download</a>
+      </div>
+      <div class="nav-actions">
+        <button id="themeToggle" class="icon-btn" type="button" aria-label="Toggle theme">
+          <svg class="sun-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <svg class="moon-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button id="mobileMenuBtn" class="icon-btn mobile-menu-btn" type="button" aria-label="Open menu">&#9776;</button>
+        <a href="./download.html" class="btn btn-primary btn-sm">Download Setup</a>
+      </div>
+    </nav>
+    <div id="mobileDrawer" class="mobile-drawer">
+      <a href="./index.html">Home</a><a href="./features.html" class="active">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator (Arnav Khari)</a><a href="./download.html">Download Installer</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero container reveal">
+      <span class="section-tag">CAPABILITIES &amp; ARCHITECTURE</span>
+      <h1>Every Windows superpower, <span class="text-gradient">unified.</span></h1>
+      <p>From 16+ spoken languages and live Word typing to Office generation, high-level coding, network diagnostics, and total-recall memory.</p>
+    </section>
+
+    <section class="section container" style="padding-top: 12px;">
+      <div class="bento-grid">
+        <article class="bento-card bento-wide reveal">
+          <div class="bento-badge badge-cyan">MULTILINGUAL VOICE ENGINE</div>
+          <h3>English, हिन्दी Hindi, 日本語 Japanese, Spanish &amp; 12+ more</h3>
+          <p>Speak naturally without toggling keyboards. Nova transcribes speech in native script, executes tools regardless of language, replies via offline Piper TTS or neural multilingual voices, and even supports CJK/Devanagari word-by-word typing into Microsoft Word.</p>
+          <div class="pill-tags">
+            <span>Auto Language Detect</span><span>Speak in Hindi / Japanese</span><span>Multilingual Dictation</span><span>Cross-Language Translation</span>
+          </div>
+        </article>
+
+        <article class="bento-card reveal">
+          <div class="bento-badge badge-orange">AUDIO &amp; LYRICS</div>
+          <h3>Music Player + Soundscapes</h3>
+          <p>Streams music directly inside HeyNova with synced 3-line lyrics &amp; queue controls, plus procedural rain, brown, pink, and ocean noise:</p>
+          <div class="ambient-tester">
+            <button class="ambient-btn" data-sound="rain" type="button">&#127783; Rain</button>
+            <button class="ambient-btn" data-sound="brown" type="button">&#127911; Brown</button>
+            <button class="ambient-btn" data-sound="ocean" type="button">&#127754; Ocean</button>
+            <button class="ambient-btn stop-btn" data-sound="stop" type="button">Stop</button>
+          </div>
+          <div class="ambient-status" id="ambientStatus">Click to audition soundscape</div>
+        </article>
+
+        <article class="bento-card reveal">
+          <div class="bento-badge badge-violet">DEVELOPER SUITE</div>
+          <h3>Code Scaffold, Git &amp; Ports</h3>
+          <p>Generate multi-file Python/Web projects, run test commands and fix issues automatically, inspect Git diffs/commits, check TCP port PIDs, decode JWTs, and prettify clipboard JSON.</p>
+        </article>
+
+        <article class="bento-card reveal">
+          <div class="bento-badge badge-emerald">SYSTEM &amp; NETWORK</div>
+          <h3>Wi-Fi QR, Power Plans &amp; OCR</h3>
+          <p>Recover saved Wi-Fi passwords, generate guest Wi-Fi QR PNGs, flush DNS &amp; test ping, switch Windows Balanced/High Performance modes, and copy visible screen text with OCR.</p>
+        </article>
+
+        <article class="bento-card reveal">
+          <div class="bento-badge badge-pink">LIFE &amp; FILES</div>
+          <h3>Expenses, Journal &amp; Cleanup</h3>
+          <p>Track expenses by voice with Excel export, keep a private daily journal, organize cluttered Downloads folders, detect SHA-256 duplicate files, and convert CSV/JSON/XLSX/Images.</p>
+        </article>
+
+        <article class="bento-card bento-wide reveal">
+          <div class="bento-badge badge-cyan">GLOBAL HOTKEYS &amp; TELEPROMPTER</div>
+          <h3>Instant access from any app &amp; stealth Teleprompter</h3>
+          <p>Launch any mode without moving your hands from the keyboard, or paste a script and launch the capture-excluded notch Teleprompter invisible to screen recordings.</p>
+          <div class="hotkey-grid">
+            <div class="hk-item"><kbd>Ctrl+Alt+Space</kbd><span>Ask / Command</span></div>
+            <div class="hk-item"><kbd>Ctrl+Alt+D</kbd><span>Voice Dictate</span></div>
+            <div class="hk-item"><kbd>Ctrl+Alt+W</kbd><span>AI Write Selection</span></div>
+            <div class="hk-item"><kbd>Ctrl+Alt+K</kbd><span>Spotlight Type Bar</span></div>
+          </div>
+        </article>
+
+        <article class="bento-card reveal">
+          <div class="bento-badge badge-emerald">ONE-CLICK WINDOWS APP</div>
+          <h3>Ready Out of the Box</h3>
+          <p>Zero technical steps needed. Run the Windows installer once, then press <strong>Win</strong> and type <strong>HeyNova</strong> anytime to launch.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <div class="footer-row">
+      <div class="footer-brand"><span class="brand-pill-icon"><span></span><span></span></span><span><strong>HeyNova</strong> &bull; Built by <strong>Arnav Khari</strong></span></div>
+      <div class="footer-links"><a href="./index.html">Home</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator</a><a href="./download.html">Download</a></div>
+    </div>
+  </footer>
+  <div id="toast" class="toast" role="status" aria-live="polite">Copied!</div>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,752 @@
+"""PC, file system, process, and desktop control tools for HeyNova."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import shutil
+import subprocess
+import time
+import urllib.parse
+import webbrowser
+from pathlib import Path
+
+from heynova.win_target import (
+    VK_VOLUME_DOWN,
+    VK_VOLUME_MUTE,
+    VK_VOLUME_UP,
+    _get_clipboard_text,
+    _send_ctrl_key,
+    _set_clipboard_text,
+    VK_V,
+    send_virtual_key,
+)
+
+_PROTECTED_PROCS = {
+    "system",
+    "smss.exe",
+    "csrss.exe",
+    "wininit.exe",
+    "services.exe",
+    "lsass.exe",
+    "svchost.exe",
+    "dwm.exe",
+    "explorer.exe",
+}
+
+_BLOCKED_UI_WORDS = ("buy", "pay", "purchase", "checkout", "place order", "send", "delete", "remove")
+
+
+def resolve_user_path(raw_path: str) -> Path:
+    """Resolve friendly shortcuts ('desktop', 'documents', 'downloads') or full paths."""
+    cleaned = raw_path.strip().strip('"').strip("'")
+    low = cleaned.lower().replace("\\", "/")
+
+    home = Path.home()
+    onedrive = Path(os.environ.get("OneDrive", str(home / "OneDrive")))
+
+    desktop = onedrive / "Desktop" if (onedrive / "Desktop").exists() else home / "Desktop"
+    documents = onedrive / "Documents" if (onedrive / "Documents").exists() else home / "Documents"
+    downloads = home / "Downloads"
+
+    roots = {
+        "desktop": desktop,
+        "documents": documents,
+        "downloads": downloads,
+        "home": home,
+    }
+
+    for alias, root in roots.items():
+        if low == alias:
+            return root
+        if low.startswith(alias + "/"):
+            return root / cleaned[len(alias) + 1 :]
+
+    p = Path(cleaned).expanduser()
+    if not p.is_absolute():
+        return desktop / p
+    return p
+
+
+def list_directory(path: str = "desktop") -> dict[str, object]:
+    target = resolve_user_path(path)
+    if not target.exists():
+        return {"ok": False, "error": f"Path not found: {target}"}
+    if not target.is_dir():
+        return {"ok": False, "error": f"Not a directory: {target}"}
+
+    items = []
+    for entry in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:60]:
+        items.append(
+            {
+                "name": entry.name,
+                "type": "dir" if entry.is_dir() else "file",
+                "size": entry.stat().st_size if entry.is_file() else 0,
+            }
+        )
+    return {"ok": True, "path": str(target), "items": items}
+
+
+def find_files(query: str, folder: str = "") -> dict[str, object]:
+    search_roots = (
+        [resolve_user_path(folder)]
+        if folder.strip()
+        else [
+            resolve_user_path("desktop"),
+            resolve_user_path("documents"),
+            resolve_user_path("downloads"),
+        ]
+    )
+    q = query.lower().strip()
+    matches: list[str] = []
+    for root in search_roots:
+        if not root.exists():
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root):
+            # Skip deep virtualenvs / git / node_modules
+            low_dir = dirpath.lower()
+            if any(skip in low_dir for skip in ("\\.venv", "\\node_modules", "\\.git", "\\__pycache__")):
+                continue
+            for fn in filenames:
+                if q in fn.lower():
+                    matches.append(str(Path(dirpath) / fn))
+                    if len(matches) >= 25:
+                        return {"ok": True, "matches": matches}
+    return {"ok": True, "matches": matches}
+
+
+def read_file_text(path: str, max_chars: int = 8000) -> dict[str, object]:
+    target = resolve_user_path(path)
+    if not target.exists() or not target.is_file():
+        return {"ok": False, "error": f"File not found: {target}"}
+    try:
+        text = target.read_text(encoding="utf-8", errors="replace")
+        truncated = len(text) > max_chars
+        return {
+            "ok": True,
+            "path": str(target),
+            "content": text[:max_chars],
+            "truncated": truncated,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def write_file_text(path: str, content: str, append: bool = False) -> dict[str, object]:
+    target = resolve_user_path(path)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        mode = "a" if append else "w"
+        with target.open(mode, encoding="utf-8") as fh:
+            fh.write(content)
+        return {"ok": True, "path": str(target), "bytes": len(content.encode("utf-8"))}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def open_in_explorer(path: str) -> dict[str, object]:
+    target = resolve_user_path(path)
+    if not target.exists():
+        return {"ok": False, "error": f"Not found: {target}"}
+    try:
+        if target.is_file():
+            subprocess.Popen(["explorer", "/select,", str(target)])
+        else:
+            subprocess.Popen(["explorer", str(target)])
+        return {"ok": True, "path": str(target)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def launch_app_or_file(target: str) -> dict[str, object]:
+    t = target.strip()
+    if t.lower().rstrip(":") in {"spotify", "spotify.exe"}:
+        from heynova.skills import is_spotify_installed
+
+        if not is_spotify_installed():
+            webbrowser.open("https://open.spotify.com")
+            return {"ok": True, "opened": "https://open.spotify.com", "note": "Spotify desktop app not installed; opened Spotify Web."}
+    if t.startswith(("http://", "https://")):
+        webbrowser.open(t)
+        return {"ok": True, "opened": t}
+    resolved = resolve_user_path(t)
+    if resolved.exists():
+        os.startfile(str(resolved))  # noqa: S606
+        return {"ok": True, "opened": str(resolved)}
+    try:
+        os.startfile(t)  # noqa: S606
+        return {"ok": True, "opened": t}
+    except Exception:
+        try:
+            subprocess.Popen(t, shell=True)  # noqa: S602
+            return {"ok": True, "opened": t}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+
+def close_app(process_name: str) -> dict[str, object]:
+    name = process_name.strip().lower()
+    if not name.endswith(".exe"):
+        name += ".exe"
+    if name in _PROTECTED_PROCS:
+        return {"ok": False, "error": f"Refused to close protected system process {name}."}
+    res = subprocess.run(
+        ["taskkill", "/IM", name, "/F"],
+        capture_output=True,
+        text=True,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    if res.returncode == 0:
+        return {"ok": True, "closed": name}
+    return {"ok": False, "error": res.stderr.strip() or res.stdout.strip() or f"Could not close {name}"}
+
+
+def _sample_cpu_percent(interval: float = 0.25) -> float:
+    class FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", ctypes.c_ulong), ("dwHighDateTime", ctypes.c_ulong)]
+
+    def _to_int(ft: FILETIME) -> int:
+        return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+
+    def _times() -> tuple[int, int, int]:
+        idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
+        ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
+        )
+        return _to_int(idle), _to_int(kernel), _to_int(user)
+
+    i1, k1, u1 = _times()
+    time.sleep(interval)
+    i2, k2, u2 = _times()
+
+    idle_d = i2 - i1
+    total_d = (k2 - k1) + (u2 - u1)
+    if total_d <= 0:
+        return 0.0
+    return round(max(0.0, min(100.0, (1.0 - idle_d / total_d) * 100.0)), 1)
+
+
+def get_system_stats() -> dict[str, object]:
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    class SYSTEM_POWER_STATUS(ctypes.Structure):
+        _fields_ = [
+            ("ACLineStatus", ctypes.c_byte),
+            ("BatteryFlag", ctypes.c_byte),
+            ("BatteryLifePercent", ctypes.c_byte),
+            ("SystemStatusFlag", ctypes.c_byte),
+            ("BatteryLifeTime", ctypes.c_ulong),
+            ("BatteryFullLifeTime", ctypes.c_ulong),
+        ]
+
+    mem = MEMORYSTATUSEX()
+    mem.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem))
+
+    pwr = SYSTEM_POWER_STATUS()
+    ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(pwr))
+
+    cpu_pct = _sample_cpu_percent(0.25)
+    disk = shutil.disk_usage(Path.home().drive or "C:\\")
+    return {
+        "ok": True,
+        "cpu_usage_percent": cpu_pct,
+        "cpu_cores": os.cpu_count() or 1,
+        "ram_used_percent": int(mem.dwMemoryLoad),
+        "ram_total_gb": round(mem.ullTotalPhys / (1024**3), 1),
+        "ram_free_gb": round(mem.ullAvailPhys / (1024**3), 1),
+        "disk_free_gb": round(disk.free / (1024**3), 1),
+        "disk_total_gb": round(disk.total / (1024**3), 1),
+        "battery_percent": None if pwr.BatteryLifePercent == 255 else int(pwr.BatteryLifePercent),
+        "plugged_in": pwr.ACLineStatus == 1,
+    }
+
+
+def paste_text_into_active(text: str) -> dict[str, object]:
+    if not _set_clipboard_text(text):
+        return {"ok": False, "error": "Clipboard access failed."}
+    time.sleep(0.05)
+    _send_ctrl_key(VK_V)
+    return {"ok": True, "chars": len(text)}
+
+
+def press_shortcut_key(key_name: str) -> dict[str, object]:
+    vk_table = {
+        "enter": 0x0D,
+        "return": 0x0D,
+        "tab": 0x09,
+        "escape": 0x1B,
+        "esc": 0x1B,
+        "space": 0x20,
+        "backspace": 0x08,
+        "up": 0x26,
+        "down": 0x28,
+        "left": 0x25,
+        "right": 0x27,
+    }
+    low = key_name.strip().lower()
+    if low in vk_table:
+        send_virtual_key(vk_table[low])
+        return {"ok": True, "pressed": low}
+    if low.startswith("ctrl+") and len(low) == 6 and low[-1].isalpha():
+        _send_ctrl_key(ord(low[-1].upper()))
+        return {"ok": True, "pressed": low}
+    return {"ok": False, "error": f"Unsupported key: {key_name}"}
+
+
+def click_ui_control(control_name: str) -> dict[str, object]:
+    """Find and invoke a button/link by name in the foreground window via Windows UI Automation."""
+    clean = control_name.strip()
+    if any(word in clean.lower() for word in _BLOCKED_UI_WORDS):
+        return {"ok": False, "error": f"Blocked unsafe action on '{clean}' for safety."}
+
+    escaped = clean.replace("'", "''")
+    ps_script = f"""
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FocusedElement
+if ($null -eq $root) {{ Write-Output "ERR:No focused window"; exit 1 }}
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+while ($root -ne $null -and $root.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) {{
+    $parent = $walker.GetParent($root)
+    if ($null -eq $parent -or $parent -eq [System.Windows.Automation.AutomationElement]::RootElement) {{ break }}
+    $root = $parent
+}}
+$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+foreach ($el in $all) {{
+    $n = $el.Current.Name
+    if ($n -and $n.ToLower().Contains('{escaped.lower()}')) {{
+        $pat = $null
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {{
+            $pat.Invoke()
+            Write-Output "OK:$n"
+            exit 0
+        }}
+    }}
+}}
+Write-Output "ERR:Control not found"
+exit 1
+"""
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        timeout=8,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    out = res.stdout.strip()
+    if out.startswith("OK:"):
+        return {"ok": True, "clicked": out[3:]}
+    return {"ok": False, "error": out[4:] if out.startswith("ERR:") else (res.stderr.strip() or "Click failed")}
+
+
+def web_search(query: str) -> dict[str, object]:
+    url = f"https://duckduckgo.com/?q={urllib.parse.quote_plus(query.strip())}"
+    webbrowser.open(url)
+    return {"ok": True, "url": url}
+
+
+def mouse_click_normalized(
+    x_norm: float, y_norm: float, button: str = "left", double: bool = False
+) -> dict[str, object]:
+    """Move cursor and click using normalized 0..1000 screen coordinates."""
+    user32 = ctypes.windll.user32
+    sw = int(user32.GetSystemMetrics(0))
+    sh = int(user32.GetSystemMetrics(1))
+    px = max(0, min(sw - 1, int(round((float(x_norm) / 1000.0) * sw))))
+    py = max(0, min(sh - 1, int(round((float(y_norm) / 1000.0) * sh))))
+
+    user32.SetCursorPos(px, py)
+    time.sleep(0.04)
+
+    if button.lower() == "right":
+        down, up = 0x0008, 0x0010
+    else:
+        down, up = 0x0002, 0x0004
+
+    clicks = 2 if double else 1
+    for _ in range(clicks):
+        user32.mouse_event(down, 0, 0, 0, 0)
+        time.sleep(0.02)
+        user32.mouse_event(up, 0, 0, 0, 0)
+        time.sleep(0.05)
+
+    return {"ok": True, "x": px, "y": py, "button": button, "double": double}
+
+
+_DANGEROUS_PS = ("format ", "format-volume", "clear-disk", "stop-computer", "remove-item c:\\")
+_RISKY_PS_KEYWORDS = (
+    "remove-item",
+    "del ",
+    "erase ",
+    "rm ",
+    "rmdir",
+    "stop-process",
+    "taskkill",
+    "restart-computer",
+    "shutdown",
+    "set-executionpolicy",
+    "reg ",
+    "winget ",
+    "pip ",
+    "npm ",
+    "move-item",
+    "rename-item",
+)
+
+
+def run_powershell(command: str, confirm_cb=None) -> dict[str, object]:
+    """Run a PowerShell command, asking user confirmation for modifying/risky actions."""
+    cmd = command.strip()
+    low = cmd.lower()
+    if any(bad in low for bad in _DANGEROUS_PS):
+        return {"ok": False, "error": "Blocked potentially destructive system command."}
+
+    needs_confirm = any(kw in low for kw in _RISKY_PS_KEYWORDS)
+    if needs_confirm:
+        if confirm_cb is None:
+            return {"ok": False, "error": "Confirmation handler unavailable for risky command."}
+        approved = bool(
+            confirm_cb(
+                "HeyNova — Confirm PowerShell Command",
+                f"HeyNova wants to run this PowerShell command:\n\n{cmd}\n\nAllow execution?",
+            )
+        )
+        if not approved:
+            return {"ok": False, "error": "User declined command execution."}
+
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", cmd],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        out = (res.stdout or "").strip()
+        err = (res.stderr or "").strip()
+        return {
+            "ok": res.returncode == 0,
+            "returncode": res.returncode,
+            "stdout": out[:4000],
+            "stderr": err[:1500],
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def move_or_copy_path(src: str, dst: str, copy: bool = False) -> dict[str, object]:
+    """Move, rename, or copy a file or directory."""
+    src_p = resolve_user_path(src)
+    dst_p = resolve_user_path(dst)
+    if not src_p.exists():
+        return {"ok": False, "error": f"Source not found: {src_p}"}
+    try:
+        dst_p.parent.mkdir(parents=True, exist_ok=True)
+        if copy:
+            if src_p.is_dir():
+                shutil.copytree(src_p, dst_p, dirs_exist_ok=True)
+            else:
+                shutil.copy2(src_p, dst_p)
+        else:
+            shutil.move(str(src_p), str(dst_p))
+        return {"ok": True, "src": str(src_p), "dst": str(dst_p), "copied": copy}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def delete_path_confirmed(path: str, confirm_cb=None) -> dict[str, object]:
+    """Delete a file or directory only after user confirmation."""
+    target = resolve_user_path(path)
+    if not target.exists():
+        return {"ok": False, "error": f"Path not found: {target}"}
+    if len(target.parts) <= 2:
+        return {"ok": False, "error": "Refused to delete a root-level directory."}
+    if confirm_cb is None:
+        return {"ok": False, "error": "Confirmation handler unavailable."}
+    approved = bool(
+        confirm_cb(
+            "HeyNova — Confirm Delete",
+            f"Permanently delete:\n\n{target}\n\nAre you sure?",
+        )
+    )
+    if not approved:
+        return {"ok": False, "error": "User cancelled deletion."}
+    try:
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        return {"ok": True, "deleted": str(target)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def list_open_windows() -> dict[str, object]:
+    """Return visible top-level window titles on Windows."""
+    titles: list[dict[str, object]] = []
+    EnumWindows = ctypes.windll.user32.EnumWindows
+    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    IsWindowVisible = ctypes.windll.user32.IsWindowVisible
+    GetWindowTextLengthW = ctypes.windll.user32.GetWindowTextLengthW
+    GetWindowTextW = ctypes.windll.user32.GetWindowTextW
+
+    def cb(hwnd, _lparam):
+        if IsWindowVisible(hwnd):
+            n = GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                GetWindowTextW(hwnd, buf, n + 1)
+                t = buf.value.strip()
+                if t and t != "HeyNova":
+                    titles.append({"hwnd": int(hwnd), "title": t})
+        return True
+
+    EnumWindows(EnumWindowsProc(cb), 0)
+    return {"ok": True, "windows": titles[:30]}
+
+
+def focus_window_by_title(query: str) -> dict[str, object]:
+    """Bring any open window matching query to the foreground."""
+    q = query.strip().lower()
+    res = list_open_windows()
+    for win in res.get("windows", []):
+        if q in str(win["title"]).lower():
+            hwnd = int(win["hwnd"])
+            ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            ctypes.windll.user32.SetForegroundWindow(hwnd)
+            return {"ok": True, "focused": win["title"]}
+    return {"ok": False, "error": f"No open window matching '{query}'."}
+
+
+def set_brightness(percent: int) -> dict[str, object]:
+    """Set laptop screen brightness (0-100) via WMI."""
+    pct = max(0, min(100, int(percent)))
+    ps = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {pct})"
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps],
+        capture_output=True,
+        text=True,
+        timeout=6,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    if res.returncode == 0:
+        return {"ok": True, "brightness_percent": pct}
+    return {"ok": False, "error": res.stderr.strip() or "Brightness control unsupported on this display."}
+
+
+def fetch_web_info(query_or_url: str) -> dict[str, object]:
+    """Fetch live info from a URL or DuckDuckGo search without opening a browser."""
+    import re
+    import httpx
+
+    raw = query_or_url.strip()
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    try:
+        with httpx.Client(timeout=8.0, follow_redirects=True, headers=headers) as client:
+            if raw.startswith(("http://", "https://")):
+                r = client.get(raw)
+                txt = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>|<[^>]+>", " ", r.text)
+                txt = re.sub(r"\s+", " ", txt).strip()
+                return {"ok": True, "url": raw, "content": txt[:4000]}
+            r = client.get(
+                "https://html.duckduckgo.com/html/",
+                params={"q": raw},
+            )
+            snippets = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', r.text, re.S)
+            clean_snips = [re.sub(r"<[^>]+>", "", s).strip() for s in snippets[:5]]
+            return {"ok": True, "query": raw, "results": clean_snips}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def system_power(action: str, confirm_cb=None) -> dict[str, object]:
+    """Lock, sleep, restart, or shut down Windows (asks confirmation for sleep/restart/shutdown)."""
+    act = action.strip().lower()
+    if act == "lock":
+        ctypes.windll.user32.LockWorkStation()
+        return {"ok": True, "action": "locked"}
+    if act not in {"sleep", "restart", "shutdown"}:
+        return {"ok": False, "error": f"Unknown power action: {action}"}
+    if confirm_cb is None or not confirm_cb("HeyNova — System Power", f"Are you sure you want to {act} the PC?"):
+        return {"ok": False, "error": "Cancelled by user."}
+    if act == "restart":
+        subprocess.Popen(["shutdown", "/r", "/t", "3"])
+    elif act == "shutdown":
+        subprocess.Popen(["shutdown", "/s", "/t", "3"])
+    else:
+        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+    return {"ok": True, "action": act}
+
+
+def get_clipboard() -> dict[str, object]:
+    text = _get_clipboard_text() or ""
+    return {"ok": True, "text": text[:6000]}
+
+
+def set_clipboard(text: str) -> dict[str, object]:
+    ok = _set_clipboard_text(text)
+    return {"ok": ok, "chars": len(text)}
+
+
+def set_exact_volume(percent: int) -> dict[str, object]:
+    """Set Windows master volume (0..100) by stepping from 0 using hardware volume keys."""
+    pct = max(0, min(100, int(percent)))
+    # Step down 50 times (100% -> 0%), then step up pct // 2 times (each step is 2%)
+    send_virtual_key(VK_VOLUME_DOWN, repeat=50)
+    if pct > 0:
+        send_virtual_key(VK_VOLUME_UP, repeat=max(1, pct // 2))
+    return {"ok": True, "volume_percent": pct}
+
+
+def toggle_windows_dark_mode(dark: bool) -> dict[str, object]:
+    """Switch Windows App & System light/dark theme via registry."""
+    val = 0 if dark else 1
+    ps = (
+        f"Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' "
+        f"-Name AppsUseLightTheme -Value {val}; "
+        f"Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' "
+        f"-Name SystemUsesLightTheme -Value {val}"
+    )
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps],
+        capture_output=True,
+        text=True,
+        timeout=6,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return {"ok": res.returncode == 0, "dark_mode": dark}
+
+
+def get_network_info() -> dict[str, object]:
+    """Get Wi-Fi SSID and local IPv4 address."""
+    ps = (
+        "$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notlike '127.*' -and $_.PrefixOrigin -ne 'WellKnown'} | Select-Object -First 1 -ExpandProperty IPAddress); "
+        "$wlan = (netsh wlan show interfaces | Select-String 'SSID\\s+:' | Select-Object -First 1).ToString(); "
+        "Write-Output \"$ip|$wlan\""
+    )
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps],
+        capture_output=True,
+        text=True,
+        timeout=6,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    parts = (res.stdout or "").strip().split("|", 1)
+    ip = parts[0].strip() if parts else ""
+    ssid_line = parts[1].strip() if len(parts) > 1 else ""
+    ssid = ssid_line.split(":", 1)[1].strip() if ":" in ssid_line else ""
+    return {"ok": True, "local_ip": ip or "Unknown", "wifi_ssid": ssid or "Not on Wi-Fi / Ethernet"}
+
+
+def draft_email(to: str = "", subject: str = "", body: str = "") -> dict[str, object]:
+    """Open Gmail compose with pre-filled fields (never auto-sends)."""
+    url = (
+        "https://mail.google.com/mail/?view=cm&fs=1"
+        f"&to={urllib.parse.quote(to)}"
+        f"&su={urllib.parse.quote(subject)}"
+        f"&body={urllib.parse.quote(body)}"
+    )
+    webbrowser.open(url)
+    return {"ok": True, "draft_opened": True, "to": to, "subject": subject}
+
+
+def empty_recycle_bin(confirm_cb=None) -> dict[str, object]:
+    """Empty the Windows Recycle Bin after user confirmation."""
+    if confirm_cb is None or not confirm_cb(
+        "HeyNova — Empty Recycle Bin",
+        "Are you sure you want to permanently empty the Recycle Bin?",
+    ):
+        return {"ok": False, "error": "Cancelled by user."}
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return {"ok": res.returncode == 0}
+
+
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("ACLineStatus", ctypes.c_ubyte),
+        ("BatteryFlag", ctypes.c_ubyte),
+        ("BatteryLifePercent", ctypes.c_ubyte),
+        ("SystemStatusFlag", ctypes.c_ubyte),
+        ("BatteryLifeTime", ctypes.c_uint32),
+        ("BatteryFullLifeTime", ctypes.c_uint32),
+    ]
+
+
+def get_battery_status() -> dict[str, object]:
+    """Read AC charger & battery percent natively via Win32 GetSystemPowerStatus."""
+    st = _SYSTEM_POWER_STATUS()
+    try:
+        if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+            return {"ok": False}
+        has_battery = st.BatteryFlag != 128 and st.BatteryFlag != 255
+        pct = int(st.BatteryLifePercent) if st.BatteryLifePercent <= 100 else 100
+        return {
+            "ok": True,
+            "has_battery": has_battery,
+            "ac_plugged": st.ACLineStatus == 1,
+            "percent": pct,
+        }
+    except Exception:
+        return {"ok": False}
+
+
+def is_fullscreen_app_active() -> bool:
+    """Detect active fullscreen games/videos/slideshows via Win32 SHQueryUserNotificationState."""
+    try:
+        state = ctypes.c_int(0)
+        hr = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        # 2=QUNS_BUSY, 3=QUNS_RUNNING_D3D_FULL_SCREEN, 4=QUNS_PRESENTATION_MODE
+        return hr == 0 and state.value in (2, 3, 4)
+    except Exception:
+        return False
+
+
+def adjust_brightness(delta: int | None = None, level: int | None = None) -> dict[str, object]:
+    """Read or set laptop display brightness cleanly via Windows WMI."""
+    ps = (
+        "$b = (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness; "
+        "if ($null -eq $b) { Write-Output 'UNSUPPORTED'; exit 1 }; "
+    )
+    if level is not None:
+        ps += f"$target = [Math]::Max(5, [Math]::Min(100, {int(level)})); "
+    elif delta is not None:
+        ps += f"$target = [Math]::Max(5, [Math]::Min(100, [int]$b + ({int(delta)}))); "
+    else:
+        ps += "$target = [int]$b; "
+    ps += (
+        "$m = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | Select-Object -First 1; "
+        "$m.WmiSetBrightness(1, $target) | Out-Null; "
+        "Write-Output $target"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        out = (res.stdout or "").strip()
+        if res.returncode == 0 and out.isdigit():
+            return {"ok": True, "brightness": int(out)}
+        return {"ok": False, "error": "Display brightness control unsupported on this monitor."}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}

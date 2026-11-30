@@ -1,0 +1,25 @@
+# Python & Virtual Environment
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Build & Installer Artifacts
+dist/
+build/
+*.spec
+Output/
+
+# Local User Data, Secrets & Logs
+.env
+*.env
+config.json
+*.db
+*.db-wal
+*.db-shm
+*.log
+.DS_Store
+Thumbs.db

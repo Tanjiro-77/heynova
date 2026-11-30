@@ -1,0 +1,778 @@
+{
+  "clips": {
+    "all_good_ready": {
+      "cue": "line",
+      "file": "clips/all_good_ready.wav",
+      "ms": 1718,
+      "text": "All good, ready when you are."
+    },
+    "all_set": {
+      "cue": "done",
+      "file": "clips/all_set.wav",
+      "ms": 801,
+      "text": "All set."
+    },
+    "done": {
+      "cue": "done",
+      "file": "clips/done.wav",
+      "ms": 488,
+      "text": "Done."
+    },
+    "go_ahead": {
+      "cue": "wake",
+      "file": "clips/go_ahead.wav",
+      "ms": 813,
+      "text": "Go ahead."
+    },
+    "listening": {
+      "cue": "wake",
+      "file": "clips/listening.wav",
+      "ms": 743,
+      "text": "Listening."
+    },
+    "on_it": {
+      "cue": "working",
+      "file": "clips/on_it.wav",
+      "ms": 580,
+      "text": "On it."
+    },
+    "one_moment": {
+      "cue": "working",
+      "file": "clips/one_moment.wav",
+      "ms": 720,
+      "text": "One moment."
+    },
+    "will_do": {
+      "cue": "working",
+      "file": "clips/will_do.wav",
+      "ms": 778,
+      "text": "Will do."
+    },
+    "got_it": {
+      "cue": "ack",
+      "file": "clips/got_it.wav",
+      "ms": 557,
+      "text": "Got it."
+    },
+    "cancelled": {
+      "cue": "cancel",
+      "file": "clips/cancelled.wav",
+      "ms": 731,
+      "text": "Cancelled."
+    },
+    "didnt_catch": {
+      "cue": "not_heard",
+      "file": "clips/didnt_catch.wav",
+      "ms": 1846,
+      "text": "Sorry, I didn't catch that."
+    },
+    "say_that_again": {
+      "cue": "not_heard",
+      "file": "clips/say_that_again.wav",
+      "ms": 1533,
+      "text": "Could you say that again?"
+    },
+    "couldnt_do_that": {
+      "cue": "cannot",
+      "file": "clips/couldnt_do_that.wav",
+      "ms": 1115,
+      "text": "I couldn't do that."
+    },
+    "something_went_wrong": {
+      "cue": "cannot",
+      "file": "clips/something_went_wrong.wav",
+      "ms": 1254,
+      "text": "Something went wrong."
+    },
+    "no_target_focused": {
+      "cue": "error",
+      "file": "clips/no_target_focused.wav",
+      "ms": 1591,
+      "text": "Click a text field first."
+    },
+    "reminder": {
+      "cue": "reminder",
+      "file": "clips/reminder.wav",
+      "ms": 731,
+      "text": "Reminder."
+    },
+    "timer_up": {
+      "cue": "timer",
+      "file": "clips/timer_up.wav",
+      "ms": 1091,
+      "text": "Your timer is up."
+    },
+    "my_pleasure": {
+      "cue": "thanks",
+      "file": "clips/my_pleasure.wav",
+      "ms": 824,
+      "text": "My pleasure."
+    },
+    "too_kind": {
+      "cue": "set_list",
+      "file": "clips/too_kind.wav",
+      "ms": 917,
+      "text": "You're too kind."
+    },
+    "good_morning": {
+      "cue": "greet_morning",
+      "file": "clips/good_morning.wav",
+      "ms": 766,
+      "text": "Good morning."
+    },
+    "good_afternoon": {
+      "cue": "greet_afternoon",
+      "file": "clips/good_afternoon.wav",
+      "ms": 1057,
+      "text": "Good afternoon."
+    },
+    "good_evening": {
+      "cue": "greet_evening",
+      "file": "clips/good_evening.wav",
+      "ms": 731,
+      "text": "Good evening."
+    },
+    "goodnight": {
+      "cue": "farewell",
+      "file": "clips/goodnight.wav",
+      "ms": 662,
+      "text": "Goodnight."
+    },
+    "have_a_good_night": {
+      "cue": "farewell",
+      "file": "clips/have_a_good_night.wav",
+      "ms": 824,
+      "text": "Have a good night."
+    },
+    "reply_dark_mode_on": {
+      "cue": "reply",
+      "file": "clips/reply_dark_mode_on.wav",
+      "ms": 929,
+      "text": "Dark mode on."
+    },
+    "reply_light_mode_on": {
+      "cue": "reply",
+      "file": "clips/reply_light_mode_on.wav",
+      "ms": 1068,
+      "text": "Light mode on."
+    },
+    "reply_muted": {
+      "cue": "reply",
+      "file": "clips/reply_muted.wav",
+      "ms": 697,
+      "text": "Muted."
+    },
+    "reply_unmuted": {
+      "cue": "reply",
+      "file": "clips/reply_unmuted.wav",
+      "ms": 801,
+      "text": "Unmuted."
+    },
+    "reply_timer_cancelled": {
+      "cue": "reply",
+      "file": "clips/reply_timer_cancelled.wav",
+      "ms": 987,
+      "text": "Timer cancelled."
+    },
+    "reply_yes": {
+      "cue": "reply",
+      "file": "clips/reply_yes.wav",
+      "ms": 720,
+      "text": "Yes."
+    },
+    "reply_no": {
+      "cue": "reply",
+      "file": "clips/reply_no.wav",
+      "ms": 615,
+      "text": "No."
+    },
+    "lead_closing_c": {
+      "cue": "bank",
+      "file": "clips/lead_closing_c.wav",
+      "ms": 627,
+      "text": "Closing,"
+    },
+    "lead_its_c": {
+      "cue": "bank",
+      "file": "clips/lead_its_c.wav",
+      "ms": 522,
+      "text": "It's,"
+    },
+    "lead_opening_c": {
+      "cue": "bank",
+      "file": "clips/lead_opening_c.wav",
+      "ms": 708,
+      "text": "Opening,"
+    },
+    "lead_reminder_set_for_c": {
+      "cue": "bank",
+      "file": "clips/lead_reminder_set_for_c.wav",
+      "ms": 1254,
+      "text": "Reminder set for,"
+    },
+    "lead_timer_set_for_c": {
+      "cue": "bank",
+      "file": "clips/lead_timer_set_for_c.wav",
+      "ms": 1057,
+      "text": "Timer set for,"
+    },
+    "lead_today_is_c": {
+      "cue": "bank",
+      "file": "clips/lead_today_is_c.wav",
+      "ms": 975,
+      "text": "Today is,"
+    },
+    "lead_volume_at_c": {
+      "cue": "bank",
+      "file": "clips/lead_volume_at_c.wav",
+      "ms": 824,
+      "text": "Volume at,"
+    },
+    "app_brave_f": {
+      "cue": "bank",
+      "file": "clips/app_brave_f.wav",
+      "ms": 778,
+      "text": "Brave."
+    },
+    "app_calculator_f": {
+      "cue": "bank",
+      "file": "clips/app_calculator_f.wav",
+      "ms": 882,
+      "text": "Calculator."
+    },
+    "app_calendar_f": {
+      "cue": "bank",
+      "file": "clips/app_calendar_f.wav",
+      "ms": 639,
+      "text": "Calendar."
+    },
+    "app_camera_f": {
+      "cue": "bank",
+      "file": "clips/app_camera_f.wav",
+      "ms": 615,
+      "text": "Camera."
+    },
+    "app_chrome_f": {
+      "cue": "bank",
+      "file": "clips/app_chrome_f.wav",
+      "ms": 592,
+      "text": "Chrome."
+    },
+    "app_discord_f": {
+      "cue": "bank",
+      "file": "clips/app_discord_f.wav",
+      "ms": 813,
+      "text": "Discord."
+    },
+    "app_edge_f": {
+      "cue": "bank",
+      "file": "clips/app_edge_f.wav",
+      "ms": 627,
+      "text": "Edge."
+    },
+    "app_excel_f": {
+      "cue": "bank",
+      "file": "clips/app_excel_f.wav",
+      "ms": 662,
+      "text": "Excel."
+    },
+    "app_file_explorer_f": {
+      "cue": "bank",
+      "file": "clips/app_file_explorer_f.wav",
+      "ms": 975,
+      "text": "File Explorer."
+    },
+    "app_firefox_f": {
+      "cue": "bank",
+      "file": "clips/app_firefox_f.wav",
+      "ms": 778,
+      "text": "Firefox."
+    },
+    "app_gmail_f": {
+      "cue": "bank",
+      "file": "clips/app_gmail_f.wav",
+      "ms": 801,
+      "text": "Gmail."
+    },
+    "app_mail_f": {
+      "cue": "bank",
+      "file": "clips/app_mail_f.wav",
+      "ms": 580,
+      "text": "Mail."
+    },
+    "app_notepad_f": {
+      "cue": "bank",
+      "file": "clips/app_notepad_f.wav",
+      "ms": 789,
+      "text": "Notepad."
+    },
+    "app_notion_f": {
+      "cue": "bank",
+      "file": "clips/app_notion_f.wav",
+      "ms": 650,
+      "text": "Notion."
+    },
+    "app_obs_f": {
+      "cue": "bank",
+      "file": "clips/app_obs_f.wav",
+      "ms": 952,
+      "text": "O B S."
+    },
+    "app_outlook_f": {
+      "cue": "bank",
+      "file": "clips/app_outlook_f.wav",
+      "ms": 592,
+      "text": "Outlook."
+    },
+    "app_paint_f": {
+      "cue": "bank",
+      "file": "clips/app_paint_f.wav",
+      "ms": 522,
+      "text": "Paint."
+    },
+    "app_photos_f": {
+      "cue": "bank",
+      "file": "clips/app_photos_f.wav",
+      "ms": 720,
+      "text": "Photos."
+    },
+    "app_powerpoint_f": {
+      "cue": "bank",
+      "file": "clips/app_powerpoint_f.wav",
+      "ms": 848,
+      "text": "PowerPoint."
+    },
+    "app_settings_f": {
+      "cue": "bank",
+      "file": "clips/app_settings_f.wav",
+      "ms": 662,
+      "text": "Settings."
+    },
+    "app_slack_f": {
+      "cue": "bank",
+      "file": "clips/app_slack_f.wav",
+      "ms": 522,
+      "text": "Slack."
+    },
+    "app_spotify_f": {
+      "cue": "bank",
+      "file": "clips/app_spotify_f.wav",
+      "ms": 1103,
+      "text": "Spotify."
+    },
+    "app_steam_f": {
+      "cue": "bank",
+      "file": "clips/app_steam_f.wav",
+      "ms": 476,
+      "text": "Steam."
+    },
+    "app_task_manager_f": {
+      "cue": "bank",
+      "file": "clips/app_task_manager_f.wav",
+      "ms": 975,
+      "text": "Task Manager."
+    },
+    "app_teams_f": {
+      "cue": "bank",
+      "file": "clips/app_teams_f.wav",
+      "ms": 673,
+      "text": "Teams."
+    },
+    "app_telegram_f": {
+      "cue": "bank",
+      "file": "clips/app_telegram_f.wav",
+      "ms": 766,
+      "text": "Telegram."
+    },
+    "app_terminal_f": {
+      "cue": "bank",
+      "file": "clips/app_terminal_f.wav",
+      "ms": 511,
+      "text": "Terminal."
+    },
+    "app_vscode_f": {
+      "cue": "bank",
+      "file": "clips/app_vscode_f.wav",
+      "ms": 1579,
+      "text": "Visual Studio Code."
+    },
+    "app_whatsapp_f": {
+      "cue": "bank",
+      "file": "clips/app_whatsapp_f.wav",
+      "ms": 650,
+      "text": "WhatsApp."
+    },
+    "app_word_f": {
+      "cue": "bank",
+      "file": "clips/app_word_f.wav",
+      "ms": 627,
+      "text": "Word."
+    },
+    "app_youtube_f": {
+      "cue": "bank",
+      "file": "clips/app_youtube_f.wav",
+      "ms": 697,
+      "text": "YouTube."
+    },
+    "app_zoom_f": {
+      "cue": "bank",
+      "file": "clips/app_zoom_f.wav",
+      "ms": 592,
+      "text": "Zoom."
+    },
+    "day_monday_c": {
+      "cue": "bank",
+      "file": "clips/day_monday_c.wav",
+      "ms": 836,
+      "text": "Monday,"
+    },
+    "day_tuesday_c": {
+      "cue": "bank",
+      "file": "clips/day_tuesday_c.wav",
+      "ms": 662,
+      "text": "Tuesday,"
+    },
+    "day_wednesday_c": {
+      "cue": "bank",
+      "file": "clips/day_wednesday_c.wav",
+      "ms": 859,
+      "text": "Wednesday,"
+    },
+    "day_thursday_c": {
+      "cue": "bank",
+      "file": "clips/day_thursday_c.wav",
+      "ms": 778,
+      "text": "Thursday,"
+    },
+    "day_friday_c": {
+      "cue": "bank",
+      "file": "clips/day_friday_c.wav",
+      "ms": 639,
+      "text": "Friday,"
+    },
+    "day_saturday_c": {
+      "cue": "bank",
+      "file": "clips/day_saturday_c.wav",
+      "ms": 755,
+      "text": "Saturday,"
+    },
+    "day_sunday_c": {
+      "cue": "bank",
+      "file": "clips/day_sunday_c.wav",
+      "ms": 824,
+      "text": "Sunday,"
+    },
+    "month_january_c": {
+      "cue": "bank",
+      "file": "clips/month_january_c.wav",
+      "ms": 952,
+      "text": "January,"
+    },
+    "month_february_c": {
+      "cue": "bank",
+      "file": "clips/month_february_c.wav",
+      "ms": 755,
+      "text": "February,"
+    },
+    "month_march_c": {
+      "cue": "bank",
+      "file": "clips/month_march_c.wav",
+      "ms": 639,
+      "text": "March,"
+    },
+    "month_april_c": {
+      "cue": "bank",
+      "file": "clips/month_april_c.wav",
+      "ms": 720,
+      "text": "April,"
+    },
+    "month_may_c": {
+      "cue": "bank",
+      "file": "clips/month_may_c.wav",
+      "ms": 662,
+      "text": "May,"
+    },
+    "month_june_c": {
+      "cue": "bank",
+      "file": "clips/month_june_c.wav",
+      "ms": 650,
+      "text": "June,"
+    },
+    "month_july_c": {
+      "cue": "bank",
+      "file": "clips/month_july_c.wav",
+      "ms": 685,
+      "text": "July,"
+    },
+    "month_august_c": {
+      "cue": "bank",
+      "file": "clips/month_august_c.wav",
+      "ms": 789,
+      "text": "August,"
+    },
+    "month_september_c": {
+      "cue": "bank",
+      "file": "clips/month_september_c.wav",
+      "ms": 836,
+      "text": "September,"
+    },
+    "month_october_c": {
+      "cue": "bank",
+      "file": "clips/month_october_c.wav",
+      "ms": 882,
+      "text": "October,"
+    },
+    "month_november_c": {
+      "cue": "bank",
+      "file": "clips/month_november_c.wav",
+      "ms": 766,
+      "text": "November,"
+    },
+    "month_december_c": {
+      "cue": "bank",
+      "file": "clips/month_december_c.wav",
+      "ms": 697,
+      "text": "December,"
+    },
+    "unit_am": {
+      "cue": "bank",
+      "file": "clips/unit_am.wav",
+      "ms": 534,
+      "text": "A M."
+    },
+    "unit_pm": {
+      "cue": "bank",
+      "file": "clips/unit_pm.wav",
+      "ms": 627,
+      "text": "P M."
+    },
+    "unit_oclock": {
+      "cue": "bank",
+      "file": "clips/unit_oclock.wav",
+      "ms": 534,
+      "text": "o'clock."
+    },
+    "unit_noon": {
+      "cue": "bank",
+      "file": "clips/unit_noon.wav",
+      "ms": 569,
+      "text": "noon."
+    },
+    "unit_midnight": {
+      "cue": "bank",
+      "file": "clips/unit_midnight.wav",
+      "ms": 685,
+      "text": "midnight."
+    },
+    "unit_hour_f": {
+      "cue": "bank",
+      "file": "clips/unit_hour_f.wav",
+      "ms": 557,
+      "text": "hour."
+    },
+    "unit_hours_f": {
+      "cue": "bank",
+      "file": "clips/unit_hours_f.wav",
+      "ms": 708,
+      "text": "hours."
+    },
+    "unit_minute_f": {
+      "cue": "bank",
+      "file": "clips/unit_minute_f.wav",
+      "ms": 627,
+      "text": "minute."
+    },
+    "unit_minutes_f": {
+      "cue": "bank",
+      "file": "clips/unit_minutes_f.wav",
+      "ms": 731,
+      "text": "minutes."
+    },
+    "unit_seconds_f": {
+      "cue": "bank",
+      "file": "clips/unit_seconds_f.wav",
+      "ms": 673,
+      "text": "seconds."
+    },
+    "unit_percent_f": {
+      "cue": "bank",
+      "file": "clips/unit_percent_f.wav",
+      "ms": 557,
+      "text": "percent."
+    },
+    "num_zero_c": {
+      "cue": "bank",
+      "file": "clips/num_zero_c.wav",
+      "ms": 662,
+      "text": "zero,"
+    },
+    "num_one_f": {
+      "cue": "bank",
+      "file": "clips/num_one_f.wav",
+      "ms": 476,
+      "text": "one."
+    },
+    "num_two_f": {
+      "cue": "bank",
+      "file": "clips/num_two_f.wav",
+      "ms": 580,
+      "text": "two."
+    },
+    "num_three_f": {
+      "cue": "bank",
+      "file": "clips/num_three_f.wav",
+      "ms": 592,
+      "text": "three."
+    },
+    "num_four_f": {
+      "cue": "bank",
+      "file": "clips/num_four_f.wav",
+      "ms": 615,
+      "text": "four."
+    },
+    "num_five_f": {
+      "cue": "bank",
+      "file": "clips/num_five_f.wav",
+      "ms": 673,
+      "text": "five."
+    },
+    "num_six_f": {
+      "cue": "bank",
+      "file": "clips/num_six_f.wav",
+      "ms": 453,
+      "text": "six."
+    },
+    "num_seven_f": {
+      "cue": "bank",
+      "file": "clips/num_seven_f.wav",
+      "ms": 546,
+      "text": "seven."
+    },
+    "num_eight_f": {
+      "cue": "bank",
+      "file": "clips/num_eight_f.wav",
+      "ms": 522,
+      "text": "eight."
+    },
+    "num_nine_f": {
+      "cue": "bank",
+      "file": "clips/num_nine_f.wav",
+      "ms": 720,
+      "text": "nine."
+    },
+    "num_ten_f": {
+      "cue": "bank",
+      "file": "clips/num_ten_f.wav",
+      "ms": 522,
+      "text": "ten."
+    },
+    "num_eleven_f": {
+      "cue": "bank",
+      "file": "clips/num_eleven_f.wav",
+      "ms": 569,
+      "text": "eleven."
+    },
+    "num_twelve_f": {
+      "cue": "bank",
+      "file": "clips/num_twelve_f.wav",
+      "ms": 557,
+      "text": "twelve."
+    },
+    "num_thirteen_f": {
+      "cue": "bank",
+      "file": "clips/num_thirteen_f.wav",
+      "ms": 720,
+      "text": "thirteen."
+    },
+    "num_fourteen_f": {
+      "cue": "bank",
+      "file": "clips/num_fourteen_f.wav",
+      "ms": 755,
+      "text": "fourteen."
+    },
+    "num_fifteen_f": {
+      "cue": "bank",
+      "file": "clips/num_fifteen_f.wav",
+      "ms": 697,
+      "text": "fifteen."
+    },
+    "num_sixteen_f": {
+      "cue": "bank",
+      "file": "clips/num_sixteen_f.wav",
+      "ms": 801,
+      "text": "sixteen."
+    },
+    "num_seventeen_f": {
+      "cue": "bank",
+      "file": "clips/num_seventeen_f.wav",
+      "ms": 731,
+      "text": "seventeen."
+    },
+    "num_eighteen_f": {
+      "cue": "bank",
+      "file": "clips/num_eighteen_f.wav",
+      "ms": 720,
+      "text": "eighteen."
+    },
+    "num_nineteen_f": {
+      "cue": "bank",
+      "file": "clips/num_nineteen_f.wav",
+      "ms": 720,
+      "text": "nineteen."
+    },
+    "num_twenty_f": {
+      "cue": "bank",
+      "file": "clips/num_twenty_f.wav",
+      "ms": 685,
+      "text": "twenty."
+    },
+    "num_thirty_f": {
+      "cue": "bank",
+      "file": "clips/num_thirty_f.wav",
+      "ms": 534,
+      "text": "thirty."
+    },
+    "num_forty_f": {
+      "cue": "bank",
+      "file": "clips/num_forty_f.wav",
+      "ms": 615,
+      "text": "forty."
+    },
+    "num_fifty_f": {
+      "cue": "bank",
+      "file": "clips/num_fifty_f.wav",
+      "ms": 604,
+      "text": "fifty."
+    },
+    "num_sixty_f": {
+      "cue": "bank",
+      "file": "clips/num_sixty_f.wav",
+      "ms": 569,
+      "text": "sixty."
+    },
+    "num_seventy_f": {
+      "cue": "bank",
+      "file": "clips/num_seventy_f.wav",
+      "ms": 627,
+      "text": "seventy."
+    },
+    "num_eighty_f": {
+      "cue": "bank",
+      "file": "clips/num_eighty_f.wav",
+      "ms": 499,
+      "text": "eighty."
+    },
+    "num_ninety_f": {
+      "cue": "bank",
+      "file": "clips/num_ninety_f.wav",
+      "ms": 662,
+      "text": "ninety."
+    },
+    "num_hundred_c": {
+      "cue": "bank",
+      "file": "clips/num_hundred_c.wav",
+      "ms": 859,
+      "text": "one hundred,"
+    }
+  }
+}

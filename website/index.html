@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HeyNova — The AI That Lives in Your Windows Notch | By Arnav Khari</title>
+  <meta name="description" content="HeyNova is a free, multilingual, local-first Windows AI notch assistant built by Arnav Khari. Speaks 16+ languages, writes live into Microsoft Word, builds PowerPoint &amp; Excel files, and codes alongside you." />
+  <meta property="og:title" content="HeyNova — Windows AI Notch Assistant by Arnav Khari" />
+  <meta property="og:description" content="Dynamic Notch HUD, 16+ languages, voice-synced Word writing, PowerPoint/Excel studio, music + lyrics, and one-click Windows setup." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23050609'/%3E%3Crect x='20' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3Crect x='36' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-page="home">
+  <div class="bg-aurora" aria-hidden="true">
+    <div class="aurora-orb orb-1"></div>
+    <div class="aurora-orb orb-2"></div>
+    <div class="aurora-orb orb-3"></div>
+  </div>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <!-- Live Sticky Cursor-Tracking Top Dynamic Notch -->
+  <div class="top-notch-dock" aria-label="Interactive HeyNova Notch">
+    <div id="liveNotch" class="live-notch" data-state="idle" title="Click to cycle Nova states">
+      <div class="notch-content">
+        <div class="nova-face" id="topFace">
+          <div class="nova-aura"></div>
+          <div class="eyes-row"><span class="eye left-eye"></span><span class="eye right-eye"></span></div>
+          <div class="listen-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="think-orbs" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          <svg class="think-mouth" viewBox="0 0 36 16" aria-hidden="true"><path d="M 5 12 Q 18 2 31 12" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" /></svg>
+          <div class="speak-mouth-wrap" aria-hidden="true"><span class="speak-ripple left"></span><div class="speak-mouth"><span class="mouth-inner"></span></div><span class="speak-ripple right"></span></div>
+        </div>
+        <div class="notch-status-meta">
+          <span class="notch-brand">HeyNova</span>
+          <span class="notch-state-pill" id="topNotchLabel">Tracking Cursor</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Multi-Page Header -->
+  <header class="site-header">
+    <nav class="nav-shell">
+      <a href="./index.html" class="brand-link">
+        <span class="brand-pill-icon" aria-hidden="true"><span></span><span></span></span>
+        <span class="brand-name">HeyNova</span>
+        <span class="brand-ver">v1.2.3</span>
+      </a>
+
+      <div class="nav-links">
+        <a href="./index.html" class="active">Home</a>
+        <a href="./features.html">Features</a>
+        <a href="./commands.html">Commands</a>
+        <a href="./creator.html">Creator</a>
+        <a href="./download.html">Download</a>
+      </div>
+
+      <div class="nav-actions">
+        <button id="themeToggle" class="icon-btn" type="button" title="Toggle Dark / Light Theme" aria-label="Toggle theme">
+          <svg class="sun-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <svg class="moon-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button id="mobileMenuBtn" class="icon-btn mobile-menu-btn" type="button" aria-label="Open menu">&#9776;</button>
+        <a href="./download.html" class="btn btn-primary btn-sm">Download Setup</a>
+      </div>
+    </nav>
+    <div id="mobileDrawer" class="mobile-drawer">
+      <a href="./index.html" class="active">Home</a>
+      <a href="./features.html">Features</a>
+      <a href="./commands.html">Commands</a>
+      <a href="./creator.html">Creator (Arnav Khari)</a>
+      <a href="./download.html">Download Installer</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero container">
+      <div class="hero-copy reveal">
+        <div class="eyebrow-pill">
+          <span class="live-dot"></span>
+          Windows 10/11 &bull; 16+ Languages &bull; Built by Arnav Khari
+        </div>
+        <h1 class="hero-title">
+          The AI assistant that<br />
+          <span class="text-gradient">lives in your notch.</span>
+        </h1>
+        <p class="hero-subtitle">
+          Speak in English, Hindi, Japanese, or 16+ languages. HeyNova follows your cursor,
+          thinks &amp; speaks with expressive animations, writes live word-by-word inside Microsoft
+          Word as it talks, builds PowerPoint &amp; Excel files, and keeps all memories 100% locally.
+        </p>
+
+        <div class="hero-cta-row">
+          <a href="#demo" class="btn btn-primary btn-lg">
+            <span>Try Interactive Demo</span>
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h10M11 6l4 4-4 4"/></svg>
+          </a>
+          <a href="./download.html" class="btn btn-ghost btn-lg">Get Windows Installer</a>
+          <a href="./creator.html" class="btn btn-ghost btn-lg">Meet Arnav Khari</a>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="metric-item"><strong>16+</strong><span>Voice Languages</span></div>
+          <div class="metric-divider"></div>
+          <div class="metric-item"><strong>60 FPS</strong><span>Dynamic Island Morph</span></div>
+          <div class="metric-divider"></div>
+          <div class="metric-item"><strong>55+</strong><span>PC, Office &amp; Code Tools</span></div>
+          <div class="metric-divider"></div>
+          <div class="metric-item"><strong>1-Click</strong><span>Windows Search Launch</span></div>
+        </div>
+      </div>
+
+      <!-- Interactive Bloom Laptop Showcase -->
+      <div class="hero-showcase reveal" id="demo">
+        <!-- Language Live Preview Pills -->
+        <div class="lang-strip" aria-label="Multilingual voice simulator">
+          <button class="lang-chip active" data-lang="en" type="button">English</button>
+          <button class="lang-chip" data-lang="hi" type="button">&#2361;&#2367;&#2344;&#2381;&#2342;&#2368; Hindi</button>
+          <button class="lang-chip" data-lang="ja" type="button">&#26085;&#26412;&#35486; Japanese</button>
+          <button class="lang-chip" data-lang="es" type="button">Espa&ntilde;ol</button>
+          <button class="lang-chip" data-lang="fr" type="button">Fran&ccedil;ais</button>
+          <button class="lang-chip" data-lang="ko" type="button">&#54620;&#44397;&#50612; Korean</button>
+        </div>
+
+        <div class="laptop-frame">
+          <div class="laptop-lid-bar"><span class="camera-dot"></span></div>
+          <div class="laptop-screen bloom-wallpaper">
+            <div class="screen-notch" id="screenNotch" data-state="idle">
+              <div class="screen-notch-top">
+                <div class="screen-notch-icons">
+                  <span class="mini-chip active" title="Ask">&#9656;</span>
+                  <span class="mini-chip" title="Dictate">&#9679;</span>
+                  <span class="mini-chip" title="Write">&#9998;</span>
+                </div>
+                <span class="screen-notch-clock" id="mockClock">Mon 16:30</span>
+              </div>
+
+              <div class="screen-notch-body">
+                <div class="nova-face nova-face-lg" id="screenFace">
+                  <div class="nova-aura"></div>
+                  <div class="eyes-row"><span class="eye left-eye"></span><span class="eye right-eye"></span></div>
+                  <div class="listen-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+                  <div class="think-orbs" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+                  <svg class="think-mouth" viewBox="0 0 36 16" aria-hidden="true"><path d="M 5 12 Q 18 2 31 12" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" /></svg>
+                  <div class="speak-mouth-wrap" aria-hidden="true"><span class="speak-ripple left"></span><div class="speak-mouth"><span class="mouth-inner"></span></div><span class="speak-ripple right"></span></div>
+                </div>
+                <div class="screen-notch-text">
+                  <div class="screen-notch-title" id="screenTitle">HeyNova</div>
+                  <div class="screen-notch-sub" id="screenSub">Move your cursor &mdash; watch the eyes follow you.</div>
+                </div>
+              </div>
+
+              <div class="screen-music-card" id="screenMusicCard">
+                <div class="music-row">
+                  <div class="sunset-art"></div>
+                  <div class="music-meta">
+                    <div class="music-title">Golden Hour</div>
+                    <div class="music-artist">HeyNova Stream &bull; Synced Lyrics</div>
+                  </div>
+                  <div class="music-eq" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+                </div>
+                <div class="music-progress"><span></span></div>
+                <div class="music-lyrics">
+                  <span class="l-dim">The light comes in low</span>
+                  <span class="l-active">And everything slows right down</span>
+                  <span class="l-dim">We follow it home</span>
+                </div>
+              </div>
+
+              <div class="screen-focus-card" id="screenFocusCard">
+                <div class="focus-ring-svg"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" class="ring-bg"/><circle cx="22" cy="22" r="18" class="ring-fg"/></svg></div>
+                <div><div class="focus-time">24:58</div><div class="focus-lbl">Deep Work Session</div></div>
+                <span class="focus-badge">ACTIVE</span>
+              </div>
+            </div>
+
+            <!-- Live Word Simulator -->
+            <div class="word-window" id="wordSimulator">
+              <div class="word-titlebar">
+                <span class="word-app-badge">W</span>
+                <span class="word-doc-name">Document1 - Microsoft Word (Live Voice Sync)</span>
+                <span class="word-live-pill" id="wordSyncBadge">Ready</span>
+              </div>
+              <div class="word-ribbon"><span>Home</span><span>Insert</span><span>Design</span><span>Layout</span><span class="ribbon-sep"></span><span class="ribbon-chip">Calibri 12</span></div>
+              <div class="word-page">
+                <p id="wordOutput" class="word-typed-text">Click a language chip above or demo prompt below to watch HeyNova listen, think, speak, and type live into Microsoft Word.</p><span class="word-cursor"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="showcase-controls">
+          <div class="mode-pills" role="tablist">
+            <button class="mode-btn active" data-mode="idle" type="button">Idle + Cursor Eyes</button>
+            <button class="mode-btn" data-mode="listening" type="button">Listening Wave</button>
+            <button class="mode-btn" data-mode="thinking" type="button">Thinking Orbs</button>
+            <button class="mode-btn" data-mode="speaking" type="button">Speaking Mouth</button>
+            <button class="mode-btn" data-mode="music" type="button">Music + Lyrics</button>
+            <button class="mode-btn" data-mode="focus" type="button">Focus Ring</button>
+          </div>
+          <div class="word-demo-bar">
+            <span class="demo-bar-label">Try Voice &rarr; Word Live:</span>
+            <button class="demo-prompt-btn" data-prompt="ai" type="button">&ldquo;Explain AI &amp; write these lines in Word&rdquo;</button>
+            <button class="demo-prompt-btn" data-prompt="leave" type="button">&ldquo;Write a sick leave note in Word&rdquo;</button>
+            <button class="demo-prompt-btn" data-prompt="tips" type="button">&ldquo;5 focus tips &amp; type them in Word&rdquo;</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Highlights Bento -->
+    <section class="section container">
+      <div class="section-head reveal">
+        <span class="section-tag">EVERYTHING IN ONE NOTCH</span>
+        <h2>Built for desktop power, not browser tabs.</h2>
+        <p>Explore the full architecture on our <a href="./features.html" style="color: var(--accent-sky);">Features Page</a> or browse every prompt on <a href="./commands.html" style="color: var(--accent-sky);">Commands</a>.</p>
+      </div>
+
+      <div class="bento-grid">
+        <article class="bento-card bento-wide reveal">
+          <div class="bento-badge badge-orange">OFFICE &amp; VOICE-TO-WORD</div>
+          <h3>PowerPoint, Excel, Word &amp; Live Voice Sync</h3>
+          <p>Ask Nova to build styled 16:9 <code>.pptx</code> slides, multi-sheet <code>.xlsx</code> workbooks with real formulas, PDF reports, or speak an answer while watching words stream into Microsoft Word in real time.</p>
+          <div class="office-visual">
+            <div class="mini-doc ppt"><span class="doc-ext">PPTX</span><strong>2026 Slides</strong><div class="mini-bars"><span></span><span></span><span></span></div></div>
+            <div class="mini-doc xls"><span class="doc-ext">XLSX</span><strong>=SUM(B2:B12)</strong><div class="mini-grid"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+            <div class="mini-doc doc"><span class="doc-ext">DOCX</span><strong>Voice Sync</strong><div class="mini-bars"><span></span><span></span><span></span></div></div>
+          </div>
+        </article>
+
+        <article class="bento-card reveal">
+          <div class="bento-badge badge-cyan">TRY LIVE SOUND</div>
+          <h3>Procedural Focus Audio</h3>
+          <p>Zero-MP3 synthesized soundscapes for deep study &amp; sleep. Click to preview right now:</p>
+          <div class="ambient-tester">
+            <button class="ambient-btn" data-sound="rain" type="button">&#127783; Rain</button>
+            <button class="ambient-btn" data-sound="brown" type="button">&#127911; Brown</button>
+            <button class="ambient-btn" data-sound="ocean" type="button">&#127754; Ocean</button>
+            <button class="ambient-btn stop-btn" data-sound="stop" type="button">Stop</button>
+          </div>
+          <div class="ambient-status" id="ambientStatus">Sound off &bull; Click any style</div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Developer & Creator Spotlight -->
+    <section class="section container">
+      <div class="creator-card reveal">
+        <div class="creator-portrait-wrap">
+          <div class="creator-portrait-inner" id="homePortraitBox">
+            <img class="creator-photo" src="./assets/developer-photo.png" alt="Arnav Khari — Creator of HeyNova" data-fallback-target="homePortraitBox" />
+            <div class="creator-monogram">
+              <span class="monogram-letters">AK</span>
+              <span class="monogram-note">Arnav Khari</span>
+            </div>
+          </div>
+        </div>
+        <div class="creator-info">
+          <span class="creator-role">CREATOR &amp; LEAD DEVELOPER</span>
+          <h2>Arnav Khari</h2>
+          <p class="creator-quote">
+            &ldquo;I created HeyNova to give Windows a genuinely fast, private, expressive AI notch companion &mdash;
+            one that understands your language, controls your apps, builds real Office files, and keeps all your personal
+            memories safely on your own PC.&rdquo;
+          </p>
+          <div style="display:flex; flex-wrap:wrap; gap:10px;">
+            <a href="./creator.html" class="btn btn-primary btn-sm">Read Arnav's Story &rarr;</a>
+            <a href="./download.html" class="btn btn-ghost btn-sm">Download HeyNova</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <div class="footer-row">
+      <div class="footer-brand">
+        <span class="brand-pill-icon" aria-hidden="true"><span></span><span></span></span>
+        <span><strong>HeyNova</strong> &bull; Created by <strong>Arnav Khari</strong></span>
+      </div>
+      <div class="footer-links">
+        <a href="./index.html">Home</a>
+        <a href="./features.html">Features</a>
+        <a href="./commands.html">Commands</a>
+        <a href="./creator.html">Creator</a>
+        <a href="./download.html">Download</a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite">Copied!</div>
+  <script src="./app.js"></script>
+</body>
+</html>

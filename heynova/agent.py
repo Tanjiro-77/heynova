@@ -1,0 +1,1633 @@
+"""Multi-step Gemini tool-calling agent for full PC & file system control."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+from heynova import beast_tools, coding_tools, hyper_tools, mega_tools, office_tools, pc_tools, pro_tools, super_tools, ultra_tools
+from heynova.llm import LocalLLM
+from heynova.screen import capture_screen_png_b64
+from heynova.skills import fetch_weather, is_spotify_installed, open_spotify_search
+from heynova.storage import LocalStore
+
+TOOL_DECLARATIONS = [
+    {
+        "name": "list_directory",
+        "description": "List files and folders in a directory. Supports shortcuts 'desktop', 'documents', 'downloads', 'home', or full paths.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"path": {"type": "STRING"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "find_files",
+        "description": "Search for files by filename substring in Desktop, Documents, Downloads, or a specific folder.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {"type": "STRING"},
+                "folder": {"type": "STRING"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "read_file_text",
+        "description": "Read the text contents of a file on the PC (supports 'desktop/file.txt' or full path).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"path": {"type": "STRING"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "write_file_text",
+        "description": "Create, overwrite, or append text to a file on the PC (supports 'desktop/file.txt' or full path).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING"},
+                "content": {"type": "STRING"},
+                "append": {"type": "BOOLEAN"},
+            },
+            "required": ["path", "content"],
+        },
+    },
+    {
+        "name": "open_in_explorer",
+        "description": "Reveal a file or open a folder in Windows File Explorer.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"path": {"type": "STRING"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "launch_app_or_file",
+        "description": "Open an application, file, or URL on the PC.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"target": {"type": "STRING"}},
+            "required": ["target"],
+        },
+    },
+    {
+        "name": "close_app",
+        "description": "Close a running application by process name (e.g. 'notepad', 'chrome').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"process_name": {"type": "STRING"}},
+            "required": ["process_name"],
+        },
+    },
+    {
+        "name": "get_system_stats",
+        "description": "Get live PC CPU usage %, CPU cores, RAM usage, free disk space, and battery percentage.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "paste_text_into_active",
+        "description": "Type/paste text into the currently focused window.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"text": {"type": "STRING"}},
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "press_shortcut_key",
+        "description": "Press a key or shortcut like 'enter', 'tab', 'ctrl+s', 'ctrl+c', 'ctrl+a'.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"key_name": {"type": "STRING"}},
+            "required": ["key_name"],
+        },
+    },
+    {
+        "name": "click_ui_control",
+        "description": "Click a named button or link in the foreground Windows app using UI Automation (blocked for pay/buy/send/delete).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"control_name": {"type": "STRING"}},
+            "required": ["control_name"],
+        },
+    },
+    {
+        "name": "web_search",
+        "description": "Open a web search in the default browser.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"query": {"type": "STRING"}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "add_task",
+        "description": "Add a to-do task to HeyNova's local task list.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"title": {"type": "STRING"}},
+            "required": ["title"],
+        },
+    },
+    {
+        "name": "list_tasks",
+        "description": "List open tasks from HeyNova's local database.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "add_note",
+        "description": "Save a note in HeyNova's local database.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"content": {"type": "STRING"}},
+            "required": ["content"],
+        },
+    },
+    {
+        "name": "inspect_screen",
+        "description": "Take a screenshot and ask Vision AI what is on screen or where an element is located in normalized 0..1000 (x, y) coordinates.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"question": {"type": "STRING"}},
+            "required": ["question"],
+        },
+    },
+    {
+        "name": "mouse_click_normalized",
+        "description": "Move the mouse cursor to normalized 0..1000 (x_norm, y_norm) coordinates and click.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "x_norm": {"type": "NUMBER"},
+                "y_norm": {"type": "NUMBER"},
+                "button": {"type": "STRING"},
+                "double": {"type": "BOOLEAN"},
+            },
+            "required": ["x_norm", "y_norm"],
+        },
+    },
+    {
+        "name": "run_powershell",
+        "description": "Run a Windows PowerShell command (asks user confirmation automatically for modifying/risky commands).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"command": {"type": "STRING"}},
+            "required": ["command"],
+        },
+    },
+    {
+        "name": "play_music",
+        "description": "Play any song, music, artist, or genre directly inside HeyNova's built-in music player without opening Spotify or Chrome.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {"type": "STRING"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "control_music",
+        "description": "Pause, resume, or stop the currently playing music.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"action": {"type": "STRING"}},
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "get_weather",
+        "description": "Fetch live weather for a city (or current location if empty).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"location": {"type": "STRING"}},
+        },
+    },
+    {
+        "name": "move_or_copy_path",
+        "description": "Move, rename, or copy any file or folder.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "src": {"type": "STRING"},
+                "dst": {"type": "STRING"},
+                "copy": {"type": "BOOLEAN"},
+            },
+            "required": ["src", "dst"],
+        },
+    },
+    {
+        "name": "delete_path_confirmed",
+        "description": "Delete a file or folder (automatically prompts user confirmation).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"path": {"type": "STRING"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "list_open_windows",
+        "description": "List all currently open visible Windows applications/windows.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "focus_window_by_title",
+        "description": "Switch focus to an open window matching a title substring.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"query": {"type": "STRING"}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "set_brightness",
+        "description": "Set laptop screen brightness percentage (0 to 100).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"percent": {"type": "INTEGER"}},
+            "required": ["percent"],
+        },
+    },
+    {
+        "name": "fetch_web_info",
+        "description": "Fetch live answers from DuckDuckGo or read text from any URL without opening a browser.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"query_or_url": {"type": "STRING"}},
+            "required": ["query_or_url"],
+        },
+    },
+    {
+        "name": "system_power",
+        "description": "Lock, sleep, restart, or shut down Windows ('lock', 'sleep', 'restart', 'shutdown').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"action": {"type": "STRING"}},
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "get_clipboard",
+        "description": "Read the current text from the Windows clipboard.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "set_clipboard",
+        "description": "Copy text to the Windows clipboard.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"text": {"type": "STRING"}},
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "set_exact_volume",
+        "description": "Set Windows master speaker volume to an exact percentage (0 to 100).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"percent": {"type": "INTEGER"}},
+            "required": ["percent"],
+        },
+    },
+    {
+        "name": "toggle_windows_dark_mode",
+        "description": "Switch Windows 11/10 theme to Dark Mode (true) or Light Mode (false).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"dark": {"type": "BOOLEAN"}},
+            "required": ["dark"],
+        },
+    },
+    {
+        "name": "get_network_info",
+        "description": "Get current Wi-Fi network SSID and local IPv4 address.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "draft_email",
+        "description": "Open a pre-filled Gmail compose draft (never sends automatically).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "to": {"type": "STRING"},
+                "subject": {"type": "STRING"},
+                "body": {"type": "STRING"},
+            },
+        },
+    },
+    {
+        "name": "empty_recycle_bin",
+        "description": "Empty the Windows Recycle Bin safely after user confirmation.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "start_focus_timer",
+        "description": "Start a live Pomodoro/focus countdown timer on the HeyNova pill.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "minutes": {"type": "INTEGER"},
+                "label": {"type": "STRING"},
+            },
+        },
+    },
+    {
+        "name": "add_habit",
+        "description": "Create a daily habit tracker item.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"name": {"type": "STRING"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "check_in_habit",
+        "description": "Mark a habit as completed today and increment its streak.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"name": {"type": "STRING"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "save_snippet",
+        "description": "Save a voice dictation shortcut snippet (e.g. trigger 'my email' -> expansion).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "trigger": {"type": "STRING"},
+                "expansion": {"type": "STRING"},
+            },
+            "required": ["trigger", "expansion"],
+        },
+    },
+    {
+        "name": "save_memory",
+        "description": "Permanently save any personal fact, name, preference, relationship, project, or detail about the user onto their PC.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"fact": {"type": "STRING"}},
+            "required": ["fact"],
+        },
+    },
+    {
+        "name": "search_history",
+        "description": "Search past saved conversations on this PC by keyword.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"query": {"type": "STRING"}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "read_document_text",
+        "description": "Read text from .docx, .txt, .md, .py, .json, .csv, or .html files on the PC.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"path": {"type": "STRING"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "convert_currency",
+        "description": "Convert live currency amounts (e.g. 100 USD to INR, EUR, GBP).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "amount": {"type": "NUMBER"},
+                "from_curr": {"type": "STRING"},
+                "to_curr": {"type": "STRING"},
+            },
+            "required": ["amount", "from_curr", "to_curr"],
+        },
+    },
+    {
+        "name": "get_news_headlines",
+        "description": "Fetch live top news headlines (or headlines for a topic) without opening Chrome.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"topic": {"type": "STRING"}},
+        },
+    },
+    {
+        "name": "wiki_summary",
+        "description": "Look up a concise Wikipedia summary for any topic, person, or concept.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"topic": {"type": "STRING"}},
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "top_processes",
+        "description": "List the top RAM/CPU consuming apps and processes currently running on Windows.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "window_action",
+        "description": "Control desktop windows: 'show_desktop', 'minimize_all', 'snap_left', 'snap_right', 'maximize', 'minimize', 'switch_app'.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"action": {"type": "STRING"}},
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "open_windows_settings",
+        "description": "Open a Windows Settings page ('bluetooth', 'wifi', 'display', 'nightlight', 'sound', 'battery', 'update', 'microphone').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"panel": {"type": "STRING"}},
+            "required": ["panel"],
+        },
+    },
+    {
+        "name": "generate_password",
+        "description": "Generate a strong random password and copy it to the Windows clipboard.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"length": {"type": "INTEGER"}},
+        },
+    },
+    {
+        "name": "share_folder_wifi",
+        "description": "Start or stop a local Wi-Fi HTTP file-sharing server for a folder so your phone can download PC files.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "folder": {"type": "STRING"},
+                "start": {"type": "BOOLEAN"},
+            },
+        },
+    },
+    {
+        "name": "get_clipboard_history",
+        "description": "Retrieve recent copied items from HeyNova's local clipboard history.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "pick_cursor_color",
+        "description": "Read the RGB and HEX color under the current mouse cursor and copy the HEX code to clipboard.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "find_largest_files",
+        "description": "Find the largest space-hogging files in a folder ('downloads', 'desktop', 'documents').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "folder": {"type": "STRING"},
+                "count": {"type": "INTEGER"},
+            },
+        },
+    },
+    {
+        "name": "create_qr_code",
+        "description": "Generate a QR code PNG image on Desktop for any URL or text.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"text_or_url": {"type": "STRING"}},
+            "required": ["text_or_url"],
+        },
+    },
+    {
+        "name": "download_media",
+        "description": "Download an audio song (m4a) or video (mp4) from YouTube into Downloads.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query_or_url": {"type": "STRING"},
+                "audio_only": {"type": "BOOLEAN"},
+            },
+            "required": ["query_or_url"],
+        },
+    },
+    {
+        "name": "get_productivity_stats",
+        "description": "Get summary stats of completed/open tasks, notes, habit streaks, memories, and chats.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "calculate_or_convert",
+        "description": "Evaluate math expressions, percentages, or convert units (km/miles, kg/lbs, C/F, GB/MB).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"query": {"type": "STRING"}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "world_clock",
+        "description": "Get the exact current local time in any major city (Tokyo, London, New York, Dubai, etc.).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"city": {"type": "STRING"}},
+            "required": ["city"],
+        },
+    },
+    {
+        "name": "get_pc_uptime",
+        "description": "Get how long Windows has been running since last boot.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "check_network_speed",
+        "description": "Run a fast live internet download speed and latency check.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "clean_temp_files",
+        "description": "Clean Windows temporary junk files in %TEMP% (prompts user confirmation).",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "quick_macro",
+        "description": "Run quick desktop/browser macros: 'scroll_down', 'scroll_up', 'new_tab', 'close_tab', 'reopen_tab', 'zoom_in', 'zoom_out', 'emoji_picker', 'snip_screen', 'task_view', 'undo'.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"action": {"type": "STRING"}},
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "transform_clipboard_ai",
+        "description": "Summarize, explain, or translate the Windows clipboard contents.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "mode": {"type": "STRING"},
+                "language": {"type": "STRING"},
+            },
+            "required": ["mode"],
+        },
+    },
+    {
+        "name": "create_powerpoint",
+        "description": "Create a real styled widescreen PowerPoint (.pptx) presentation with title slide, content slides, bullets, and speaker notes, then open it automatically.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "subtitle": {"type": "STRING"},
+                "folder": {"type": "STRING"},
+                "filename": {"type": "STRING"},
+                "theme_mode": {"type": "STRING"},
+                "slides": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "title": {"type": "STRING"},
+                            "bullets": {"type": "ARRAY", "items": {"type": "STRING"}},
+                            "notes": {"type": "STRING"},
+                        },
+                        "required": ["title", "bullets"],
+                    },
+                },
+            },
+            "required": ["title", "slides"],
+        },
+    },
+    {
+        "name": "create_excel_workbook",
+        "description": "Create a real styled multi-sheet Excel (.xlsx) workbook populated with rich realistic rows/datasets, column headers, and Excel formulas like '=SUM(B2:B10)', then open it.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "folder": {"type": "STRING"},
+                "filename": {"type": "STRING"},
+                "sheets": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "name": {"type": "STRING"},
+                            "headers": {"type": "ARRAY", "items": {"type": "STRING"}},
+                            "rows": {
+                                "type": "ARRAY",
+                                "items": {
+                                    "type": "ARRAY",
+                                    "items": {"type": "STRING"},
+                                },
+                            },
+                        },
+                        "required": ["name", "headers", "rows"],
+                    },
+                },
+            },
+            "required": ["title", "sheets"],
+        },
+    },
+    {
+        "name": "scaffold_code_project",
+        "description": "Create a complete multi-file software engineering project (Python, FastAPI, HTML/CSS/JS, React, C++, etc.) under a folder and optionally open it in VS Code.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "folder": {"type": "STRING"},
+                "open_in_vscode": {"type": "BOOLEAN"},
+                "files": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "path": {"type": "STRING"},
+                            "content": {"type": "STRING"},
+                        },
+                        "required": ["path", "content"],
+                    },
+                },
+            },
+            "required": ["folder", "files"],
+        },
+    },
+    {
+        "name": "patch_code_file",
+        "description": "Surgically replace an exact target snippet inside an existing code file.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING"},
+                "target": {"type": "STRING"},
+                "replacement": {"type": "STRING"},
+            },
+            "required": ["path", "target", "replacement"],
+        },
+    },
+    {
+        "name": "inspect_code_tree",
+        "description": "List all source files in a project folder cleanly (ignoring .venv, node_modules, .git).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"folder": {"type": "STRING"}},
+            "required": ["folder"],
+        },
+    },
+    {
+        "name": "search_codebase",
+        "description": "Search source code files across a folder for a symbol, function, or regex pattern.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "folder": {"type": "STRING"},
+                "query": {"type": "STRING"},
+            },
+            "required": ["folder", "query"],
+        },
+    },
+    {
+        "name": "run_code_command",
+        "description": "Execute scripts, tests (pytest), linters, or builds inside a project folder and inspect stdout/stderr to verify code works cleanly.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "command": {"type": "STRING"},
+                "cwd": {"type": "STRING"},
+            },
+            "required": ["command"],
+        },
+    },
+    {
+        "name": "create_word_document",
+        "description": "Create a real styled Microsoft Word (.docx) document with title, headings, paragraphs, and bullets, then open it automatically.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "folder": {"type": "STRING"},
+                "filename": {"type": "STRING"},
+                "sections": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "heading": {"type": "STRING"},
+                            "body": {"type": "STRING"},
+                            "bullets": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        },
+                    },
+                },
+            },
+            "required": ["title", "sections"],
+        },
+    },
+    {
+        "name": "create_pdf_document",
+        "description": "Generate a clean multi-page PDF (.pdf) report, guide, or document and open it automatically.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "body_text": {"type": "STRING"},
+                "folder": {"type": "STRING"},
+                "filename": {"type": "STRING"},
+            },
+            "required": ["title", "body_text"],
+        },
+    },
+    {
+        "name": "convert_image_or_compress",
+        "description": "Convert image format (png/jpg/webp/ico/bmp) and/or compress or resize an image file.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING"},
+                "target_format": {"type": "STRING"},
+                "max_width": {"type": "INTEGER"},
+                "quality": {"type": "INTEGER"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "convert_data_file",
+        "description": "Convert datasets seamlessly between CSV, JSON, and Excel (.xlsx).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "src_path": {"type": "STRING"},
+                "target_format": {"type": "STRING"},
+            },
+            "required": ["src_path", "target_format"],
+        },
+    },
+    {
+        "name": "zip_or_unzip",
+        "description": "Compress any file/folder to .zip OR extract an existing .zip archive.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING"},
+                "extract": {"type": "BOOLEAN"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "organize_folder",
+        "description": "Sort messy files in a folder (e.g. downloads, desktop) into Images, Documents, Videos, Audio, Archives, Code (prompts confirmation).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"folder": {"type": "STRING"}},
+            "required": ["folder"],
+        },
+    },
+    {
+        "name": "find_duplicate_files",
+        "description": "Scan a folder using SHA-256 hashes to find exact duplicate files wasting space.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"folder": {"type": "STRING"}},
+            "required": ["folder"],
+        },
+    },
+    {
+        "name": "inspect_port",
+        "description": "Find which Windows PID and process name is occupying a given TCP port (e.g. 3000, 8000, 8080).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"port": {"type": "INTEGER"}},
+            "required": ["port"],
+        },
+    },
+    {
+        "name": "git_inspect",
+        "description": "Check git status, recent commits, diff stats, or branches in a repository folder.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "folder": {"type": "STRING"},
+                "action": {"type": "STRING"},
+            },
+            "required": ["folder"],
+        },
+    },
+    {
+        "name": "hash_or_base64",
+        "description": "Compute sha256/md5 hash or base64 encode/decode text and copy result to clipboard.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "text": {"type": "STRING"},
+                "mode": {"type": "STRING"},
+            },
+            "required": ["text", "mode"],
+        },
+    },
+    {
+        "name": "define_word",
+        "description": "Look up dictionary definition and part of speech for any English word.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"word": {"type": "STRING"}},
+            "required": ["word"],
+        },
+    },
+    {
+        "name": "get_crypto_price",
+        "description": "Fetch live cryptocurrency price (bitcoin, ethereum, solana, dogecoin, etc.) in USD or INR.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "coin": {"type": "STRING"},
+                "currency": {"type": "STRING"},
+            },
+            "required": ["coin"],
+        },
+    },
+    {
+        "name": "days_until",
+        "description": "Count days remaining until a date or holiday ('Christmas', 'New Year', '2026-12-31').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"date_expr": {"type": "STRING"}},
+            "required": ["date_expr"],
+        },
+    },
+    {
+        "name": "get_wifi_details",
+        "description": "Get active Wi-Fi SSID, signal strength, link speed, and optionally saved Wi-Fi password.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"include_password": {"type": "BOOLEAN"}},
+        },
+    },
+    {
+        "name": "repair_network_dns",
+        "description": "Flush Windows DNS cache and test internet connectivity latency.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "manage_power_plan",
+        "description": "Get current Windows power plan or switch mode: 'status', 'balanced', 'high_performance', 'power_saver'.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"mode": {"type": "STRING"}},
+            "required": ["mode"],
+        },
+    },
+    {
+        "name": "list_startup_apps",
+        "description": "List Windows applications configured to run at system startup.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "start_ambient_sound",
+        "description": "Play procedural soothing ambient focus audio ('rain', 'brown', 'pink', 'ocean', 'white').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"kind": {"type": "STRING"}},
+            "required": ["kind"],
+        },
+    },
+    {
+        "name": "stop_ambient_sound",
+        "description": "Stop any currently playing ambient focus audio.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "find_recent_files",
+        "description": "Find files created or modified in the last N hours in Desktop, Documents, or Downloads.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "hours": {"type": "INTEGER"},
+                "folder": {"type": "STRING"},
+            },
+        },
+    },
+    {
+        "name": "batch_rename_files",
+        "description": "Bulk rename files in a folder with a prefix, text replacement, or sequential numbering.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "folder": {"type": "STRING"},
+                "prefix": {"type": "STRING"},
+                "replace_from": {"type": "STRING"},
+                "replace_to": {"type": "STRING"},
+                "numbered": {"type": "BOOLEAN"},
+            },
+            "required": ["folder"],
+        },
+    },
+    {
+        "name": "add_expense",
+        "description": "Log a personal spending/expense entry locally with amount, category, and optional note.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "amount": {"type": "NUMBER"},
+                "category": {"type": "STRING"},
+                "note": {"type": "STRING"},
+            },
+            "required": ["amount"],
+        },
+    },
+    {
+        "name": "get_expense_summary",
+        "description": "Summarize tracked expenses ('today', 'week', 'month', 'all') and optionally export to Excel.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "period": {"type": "STRING"},
+                "export_excel": {"type": "BOOLEAN"},
+            },
+        },
+    },
+    {
+        "name": "draft_message",
+        "description": "Draft a polished email, WhatsApp message, cover letter, or post and copy it to the clipboard.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "kind": {"type": "STRING"},
+                "topic": {"type": "STRING"},
+                "tone": {"type": "STRING"},
+            },
+            "required": ["kind", "topic"],
+        },
+    },
+    {
+        "name": "generate_study_deck",
+        "description": "Generate study Q&A flashcards for any topic and optionally export them to an Excel deck.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "topic": {"type": "STRING"},
+                "count": {"type": "INTEGER"},
+                "save_excel": {"type": "BOOLEAN"},
+            },
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "translate_text_quick",
+        "description": "Translate any phrase into a target language and copy the translation to clipboard.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "text": {"type": "STRING"},
+                "target_lang": {"type": "STRING"},
+            },
+            "required": ["text", "target_lang"],
+        },
+    },
+    {
+        "name": "create_wifi_qr",
+        "description": "Generate a scannable Wi-Fi join QR code PNG on Desktop for the active Wi-Fi network.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "get_pc_hardware_specs",
+        "description": "Get detailed Windows hardware specifications: CPU model/cores, RAM size, GPU, OS build, and drives.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "extract_screen_text_ocr",
+        "description": "Capture the screen and transcribe all readable visible text onto the clipboard.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "save_text_as_audio_file",
+        "description": "Synthesize text or clipboard content into a spoken .wav audio file saved on Desktop.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "text": {"type": "STRING"},
+                "filename": {"type": "STRING"},
+            },
+        },
+    },
+    {
+        "name": "save_bookmark",
+        "description": "Save a named URL bookmark locally for fast recall.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "url": {"type": "STRING"},
+                "tag": {"type": "STRING"},
+            },
+            "required": ["title", "url"],
+        },
+    },
+    {
+        "name": "open_or_list_bookmarks",
+        "description": "Open a saved bookmark by name/tag, or pass empty query to list saved bookmarks.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"query": {"type": "STRING"}},
+        },
+    },
+    {
+        "name": "add_journal_entry",
+        "description": "Save a private dated personal journal entry with optional mood tag.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "text": {"type": "STRING"},
+                "mood": {"type": "STRING"},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "list_journal_entries",
+        "description": "Read the user's most recent private journal entries.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"limit": {"type": "INTEGER"}},
+        },
+    },
+    {
+        "name": "developer_toolkit",
+        "description": "Developer utilities: 'uuid', 'timestamp', 'jwt_decode', 'word_count', 'lorem', 'ip_lookup', 'regex_test'.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "mode": {"type": "STRING"},
+                "value": {"type": "STRING"},
+            },
+            "required": ["mode"],
+        },
+    },
+    {
+        "name": "schedule_pc_power",
+        "description": "Schedule a delayed Windows shutdown/restart in minutes, or pass action='cancel' to abort.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING"},
+                "minutes": {"type": "INTEGER"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "set_desktop_wallpaper",
+        "description": "Set the Windows desktop wallpaper to an image file path.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"image_path": {"type": "STRING"}},
+            "required": ["image_path"],
+        },
+    },
+    {
+        "name": "create_calendar_ics_event",
+        "description": "Create a standard .ics calendar invite file on Desktop and open it in the calendar app.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "date_time_iso": {"type": "STRING"},
+                "duration_minutes": {"type": "INTEGER"},
+                "location": {"type": "STRING"},
+            },
+            "required": ["title", "date_time_iso"],
+        },
+    },
+    {
+        "name": "summarize_webpage_url",
+        "description": "Fetch a webpage URL, read its text cleanly without opening Chrome, and summarize it.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"url": {"type": "STRING"}},
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "export_nova_brain_backup",
+        "description": "Export all Tasks, Notes, Habits, Bookmarks, Journal, and Memories to a Markdown file on Desktop.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+]
+
+
+class NovaAgent:
+    """Runs multi-step tool-calling loops with Gemini to control files and Windows."""
+
+    def __init__(
+        self,
+        llm: LocalLLM,
+        store: LocalStore,
+        confirm_cb=None,
+        music_player=None,
+        focus_cb=None,
+        hud_cb=None,
+    ) -> None:
+        self.llm = llm
+        self.store = store
+        self.confirm_cb = confirm_cb
+        self.music_player = music_player
+        self.focus_cb = focus_cb
+        self.hud_cb = hud_cb
+
+    def _dispatch_tool(self, name: str, args: dict[str, object]) -> dict[str, object]:
+        print(f"[HeyNova Agent] {name}({json.dumps(args, ensure_ascii=False)[:120]})", flush=True)
+        if name == "list_directory":
+            return pc_tools.list_directory(str(args.get("path", "desktop")))
+        if name == "find_files":
+            return pc_tools.find_files(str(args.get("query", "")), str(args.get("folder", "")))
+        if name == "read_file_text":
+            return pc_tools.read_file_text(str(args.get("path", "")))
+        if name == "write_file_text":
+            return pc_tools.write_file_text(
+                str(args.get("path", "")),
+                str(args.get("content", "")),
+                bool(args.get("append", False)),
+            )
+        if name == "open_in_explorer":
+            return pc_tools.open_in_explorer(str(args.get("path", "")))
+        if name == "launch_app_or_file":
+            return pc_tools.launch_app_or_file(str(args.get("target", "")))
+        if name == "close_app":
+            return pc_tools.close_app(str(args.get("process_name", "")))
+        if name == "get_system_stats":
+            return pc_tools.get_system_stats()
+        if name == "paste_text_into_active":
+            return pc_tools.paste_text_into_active(str(args.get("text", "")))
+        if name == "press_shortcut_key":
+            return pc_tools.press_shortcut_key(str(args.get("key_name", "")))
+        if name == "click_ui_control":
+            return pc_tools.click_ui_control(str(args.get("control_name", "")))
+        if name == "web_search":
+            return pc_tools.web_search(str(args.get("query", "")))
+        if name == "add_task":
+            tid = self.store.add_task(str(args.get("title", "")))
+            return {"ok": True, "id": tid}
+        if name == "list_tasks":
+            return {"ok": True, "tasks": [t.title for t in self.store.list_tasks()]}
+        if name == "add_note":
+            nid = self.store.add_note(str(args.get("content", "")))
+            return {"ok": True, "id": nid}
+        if name == "inspect_screen":
+            q = str(args.get("question", "Describe what is on screen."))
+            b64 = capture_screen_png_b64()
+            ans = self.llm.ask_with_image(
+                f"{q} If locating a UI target to click, include approximate normalized 0..1000 x,y coordinates.",
+                b64,
+            )
+            return {"ok": bool(ans), "vision": ans or (self.llm.last_error or "Vision failed")}
+        if name == "mouse_click_normalized":
+            return pc_tools.mouse_click_normalized(
+                float(args.get("x_norm", 500)),
+                float(args.get("y_norm", 500)),
+                str(args.get("button", "left")),
+                bool(args.get("double", False)),
+            )
+        if name == "run_powershell":
+            return pc_tools.run_powershell(str(args.get("command", "")), confirm_cb=self.confirm_cb)
+        if name == "play_music":
+            q = str(args.get("query", "music"))
+            if bool(args.get("prefer_spotify", False)) and is_spotify_installed():
+                ok, msg = open_spotify_search(q)
+            elif self.music_player is not None:
+                ok, msg = self.music_player.play_query(q)
+            else:
+                ok, msg = False, "Music player unavailable."
+            return {"ok": ok, "message": msg}
+        if name == "control_music":
+            act = str(args.get("action", "stop")).lower()
+            if self.music_player is None:
+                return {"ok": False, "error": "Music player unavailable."}
+            if act == "stop":
+                self.music_player.stop()
+            else:
+                self.music_player.toggle_pause()
+            return {"ok": True, "action": act}
+        if name == "get_weather":
+            ok, msg = fetch_weather(str(args.get("location", "")))
+            return {"ok": ok, "weather": msg}
+        if name == "move_or_copy_path":
+            return pc_tools.move_or_copy_path(
+                str(args.get("src", "")), str(args.get("dst", "")), bool(args.get("copy", False))
+            )
+        if name == "delete_path_confirmed":
+            return pc_tools.delete_path_confirmed(
+                str(args.get("path", "")), confirm_cb=self.confirm_cb
+            )
+        if name == "list_open_windows":
+            return pc_tools.list_open_windows()
+        if name == "focus_window_by_title":
+            return pc_tools.focus_window_by_title(str(args.get("query", "")))
+        if name == "set_brightness":
+            pct = int(args.get("percent", 50))
+            res_b = pc_tools.set_brightness(pct)
+            if res_b.get("ok") and self.hud_cb is not None:
+                self.hud_cb("brightness", f"Brightness {pct}%", pct / 100.0)
+            return res_b
+        if name == "fetch_web_info":
+            return pc_tools.fetch_web_info(str(args.get("query_or_url", "")))
+        if name == "system_power":
+            return pc_tools.system_power(str(args.get("action", "")), confirm_cb=self.confirm_cb)
+        if name == "get_clipboard":
+            return pc_tools.get_clipboard()
+        if name == "set_clipboard":
+            return pc_tools.set_clipboard(str(args.get("text", "")))
+        if name == "set_exact_volume":
+            pct = int(args.get("percent", 50))
+            res_v = pc_tools.set_exact_volume(pct)
+            if res_v.get("ok") and self.hud_cb is not None:
+                self.hud_cb("volume", f"Volume {pct}%", pct / 100.0)
+            return res_v
+        if name == "toggle_windows_dark_mode":
+            return pc_tools.toggle_windows_dark_mode(bool(args.get("dark", True)))
+        if name == "get_network_info":
+            return pc_tools.get_network_info()
+        if name == "draft_email":
+            return pc_tools.draft_email(
+                str(args.get("to", "")), str(args.get("subject", "")), str(args.get("body", ""))
+            )
+        if name == "empty_recycle_bin":
+            return mega_tools.empty_recycle_bin(confirm_cb=self.confirm_cb)
+        if name == "start_focus_timer":
+            mins = int(args.get("minutes", 25))
+            label = str(args.get("label", "Focus"))
+            if self.focus_cb is not None:
+                self.focus_cb(mins, label)
+            return {"ok": True, "minutes": mins, "label": label}
+        if name == "add_habit":
+            self.store.add_habit(str(args.get("name", "")))
+            return {"ok": True}
+        if name == "check_in_habit":
+            ok, streak = self.store.check_in_habit(
+                str(args.get("name", "")), dt.date.today().isoformat()
+            )
+            return {"ok": ok, "streak": streak}
+        if name == "save_snippet":
+            self.store.save_snippet(str(args.get("trigger", "")), str(args.get("expansion", "")))
+            return {"ok": True}
+        if name == "save_memory":
+            mid = self.store.add_memory(str(args.get("fact", "")))
+            return {"ok": True, "id": mid}
+        if name == "search_history":
+            hits = self.store.search_history(str(args.get("query", "")))
+            return {"ok": True, "matches": hits}
+        if name == "read_document_text":
+            return super_tools.read_document_text(str(args.get("path", "")))
+        if name == "convert_currency":
+            return super_tools.convert_currency(
+                float(args.get("amount", 1)),
+                str(args.get("from_curr", "USD")),
+                str(args.get("to_curr", "INR")),
+            )
+        if name == "get_news_headlines":
+            return super_tools.get_news_headlines(str(args.get("topic", "")))
+        if name == "wiki_summary":
+            return super_tools.wiki_summary(str(args.get("topic", "")))
+        if name == "top_processes":
+            return super_tools.top_processes()
+        if name == "window_action":
+            return super_tools.window_action(str(args.get("action", "")))
+        if name == "open_windows_settings":
+            return super_tools.open_windows_settings(str(args.get("panel", "")))
+        if name == "generate_password":
+            return super_tools.generate_password(int(args.get("length", 16)))
+        if name == "share_folder_wifi":
+            return super_tools.share_folder_wifi(
+                str(args.get("folder", "desktop")), bool(args.get("start", True))
+            )
+        if name == "get_clipboard_history":
+            return {"ok": True, "items": self.store.list_clipboard_history()}
+        if name == "pick_cursor_color":
+            return pro_tools.pick_cursor_color()
+        if name == "find_largest_files":
+            return pro_tools.find_largest_files(
+                str(args.get("folder", "downloads")), int(args.get("count", 8))
+            )
+        if name == "create_qr_code":
+            return pro_tools.create_qr_code(str(args.get("text_or_url", "")))
+        if name == "download_media":
+            return pro_tools.download_media(
+                str(args.get("query_or_url", "")), bool(args.get("audio_only", True))
+            )
+        if name == "get_productivity_stats":
+            return pro_tools.get_productivity_stats(self.store)
+        if name == "calculate_or_convert":
+            ok_m, ans = beast_tools.calculate_or_convert(str(args.get("query", "")))
+            return {"ok": ok_m, "answer": ans}
+        if name == "world_clock":
+            ok_tz, ans = beast_tools.world_clock(str(args.get("city", "")))
+            return {"ok": ok_tz, "time": ans}
+        if name == "get_pc_uptime":
+            return beast_tools.get_pc_uptime()
+        if name == "check_network_speed":
+            return beast_tools.check_network_speed()
+        if name == "clean_temp_files":
+            return beast_tools.clean_temp_files(confirm_cb=self.confirm_cb)
+        if name == "quick_macro":
+            return beast_tools.quick_macro(str(args.get("action", "")))
+        if name == "transform_clipboard_ai":
+            ok_t, ans = beast_tools.transform_clipboard_ai(
+                self.llm,
+                str(args.get("mode", "summarize")),
+                str(args.get("language", "English")),
+            )
+            return {"ok": ok_t, "result": ans}
+        if name == "create_powerpoint":
+            return office_tools.create_powerpoint(
+                title=str(args.get("title", "Presentation")),
+                slides=list(args.get("slides") or []),
+                subtitle=str(args.get("subtitle", "Created by HeyNova")),
+                folder=str(args.get("folder", "desktop")),
+                filename=str(args.get("filename", "")),
+                theme_mode=str(args.get("theme_mode", "modern_dark")),
+            )
+        if name == "create_excel_workbook":
+            return office_tools.create_excel_workbook(
+                title=str(args.get("title", "Workbook")),
+                sheets=list(args.get("sheets") or []),
+                folder=str(args.get("folder", "desktop")),
+                filename=str(args.get("filename", "")),
+            )
+        if name == "scaffold_code_project":
+            return coding_tools.scaffold_code_project(
+                folder=str(args.get("folder", "desktop/NovaProject")),
+                files=list(args.get("files") or []),
+                open_in_vscode=bool(args.get("open_in_vscode", False)),
+            )
+        if name == "patch_code_file":
+            return coding_tools.patch_code_file(
+                path=str(args.get("path", "")),
+                target=str(args.get("target", "")),
+                replacement=str(args.get("replacement", "")),
+            )
+        if name == "inspect_code_tree":
+            return coding_tools.inspect_code_tree(folder=str(args.get("folder", "desktop")))
+        if name == "search_codebase":
+            return coding_tools.search_codebase(
+                folder=str(args.get("folder", "desktop")),
+                query=str(args.get("query", "")),
+            )
+        if name == "run_code_command":
+            return coding_tools.run_code_command(
+                command=str(args.get("command", "")),
+                cwd=str(args.get("cwd", "desktop")),
+            )
+        if name == "create_word_document":
+            return ultra_tools.create_word_document(
+                title=str(args.get("title", "Document")),
+                sections=list(args.get("sections") or []),
+                folder=str(args.get("folder", "desktop")),
+                filename=str(args.get("filename", "")),
+            )
+        if name == "create_pdf_document":
+            return ultra_tools.create_pdf_document(
+                title=str(args.get("title", "Report")),
+                body_text=str(args.get("body_text", "")),
+                folder=str(args.get("folder", "desktop")),
+                filename=str(args.get("filename", "")),
+            )
+        if name == "convert_image_or_compress":
+            return ultra_tools.convert_image_or_compress(
+                path=str(args.get("path", "")),
+                target_format=str(args.get("target_format", "")),
+                max_width=int(args.get("max_width", 0)),
+                quality=int(args.get("quality", 82)),
+            )
+        if name == "convert_data_file":
+            return ultra_tools.convert_data_file(
+                src_path=str(args.get("src_path", "")),
+                target_format=str(args.get("target_format", "xlsx")),
+            )
+        if name == "zip_or_unzip":
+            return ultra_tools.zip_or_unzip(
+                path=str(args.get("path", "")),
+                extract=bool(args.get("extract", False)),
+            )
+        if name == "organize_folder":
+            return ultra_tools.organize_folder(
+                folder=str(args.get("folder", "downloads")),
+                confirm_cb=self.confirm_cb,
+            )
+        if name == "find_duplicate_files":
+            return ultra_tools.find_duplicate_files(folder=str(args.get("folder", "downloads")))
+        if name == "inspect_port":
+            return ultra_tools.inspect_port(int(args.get("port", 8000)))
+        if name == "git_inspect":
+            return ultra_tools.git_inspect(
+                folder=str(args.get("folder", ".")),
+                action=str(args.get("action", "status")),
+            )
+        if name == "hash_or_base64":
+            return ultra_tools.hash_or_base64(
+                text=str(args.get("text", "")),
+                mode=str(args.get("mode", "sha256")),
+            )
+        if name == "define_word":
+            ok_d, msg_d = ultra_tools.define_word(str(args.get("word", "")))
+            return {"ok": ok_d, "definition": msg_d}
+        if name == "get_crypto_price":
+            ok_c, msg_c = ultra_tools.get_crypto_price(
+                str(args.get("coin", "bitcoin")),
+                str(args.get("currency", "usd")),
+            )
+            return {"ok": ok_c, "price": msg_c}
+        if name == "days_until":
+            ok_dt, msg_dt = ultra_tools.days_until(str(args.get("date_expr", "")))
+            return {"ok": ok_dt, "result": msg_dt}
+        if name == "get_wifi_details":
+            return mega_tools.get_wifi_details(include_password=bool(args.get("include_password", True)))
+        if name == "repair_network_dns":
+            return mega_tools.repair_network_dns()
+        if name == "manage_power_plan":
+            return mega_tools.manage_power_plan(str(args.get("mode", "status")))
+        if name == "list_startup_apps":
+            return mega_tools.list_startup_apps()
+        if name == "start_ambient_sound":
+            return mega_tools.start_ambient_sound(str(args.get("kind", "rain")))
+        if name == "stop_ambient_sound":
+            return mega_tools.stop_ambient_sound()
+        if name == "find_recent_files":
+            return mega_tools.find_recent_files(
+                hours=int(args.get("hours", 24)),
+                folder=str(args.get("folder", "")),
+            )
+        if name == "batch_rename_files":
+            return mega_tools.batch_rename_files(
+                folder=str(args.get("folder", "desktop")),
+                prefix=str(args.get("prefix", "")),
+                replace_from=str(args.get("replace_from", "")),
+                replace_to=str(args.get("replace_to", "")),
+                numbered=bool(args.get("numbered", False)),
+                confirm_cb=self.confirm_cb,
+            )
+        if name == "add_expense":
+            return mega_tools.add_expense(
+                amount=float(args.get("amount", 0)),
+                category=str(args.get("category", "general")),
+                note=str(args.get("note", "")),
+            )
+        if name == "get_expense_summary":
+            return mega_tools.get_expense_summary(
+                period=str(args.get("period", "month")),
+                export_excel=bool(args.get("export_excel", False)),
+            )
+        if name == "draft_message":
+            return mega_tools.draft_message(
+                self.llm,
+                kind=str(args.get("kind", "email")),
+                topic=str(args.get("topic", "")),
+                tone=str(args.get("tone", "professional")),
+            )
+        if name == "generate_study_deck":
+            return mega_tools.generate_study_deck(
+                self.llm,
+                topic=str(args.get("topic", "")),
+                count=int(args.get("count", 6)),
+                save_excel=bool(args.get("save_excel", False)),
+            )
+        if name == "translate_text_quick":
+            ok_tr, res_tr = mega_tools.translate_text_quick(
+                self.llm,
+                text=str(args.get("text", "")),
+                target_lang=str(args.get("target_lang", "English")),
+            )
+            return {"ok": ok_tr, "translation": res_tr}
+        if name == "create_wifi_qr":
+            return hyper_tools.create_wifi_qr()
+        if name == "get_pc_hardware_specs":
+            return hyper_tools.get_pc_hardware_specs()
+        if name == "extract_screen_text_ocr":
+            return hyper_tools.extract_screen_text_ocr(self.llm)
+        if name == "save_text_as_audio_file":
+            return hyper_tools.save_text_as_audio_file(
+                text=str(args.get("text", "")),
+                filename=str(args.get("filename", "")),
+            )
+        if name == "save_bookmark":
+            return hyper_tools.save_bookmark(
+                title=str(args.get("title", "")),
+                url=str(args.get("url", "")),
+                tag=str(args.get("tag", "general")),
+            )
+        if name == "open_or_list_bookmarks":
+            return hyper_tools.open_or_list_bookmarks(str(args.get("query", "")))
+        if name == "add_journal_entry":
+            return hyper_tools.add_journal_entry(
+                text=str(args.get("text", "")),
+                mood=str(args.get("mood", "")),
+            )
+        if name == "list_journal_entries":
+            return hyper_tools.list_journal_entries(int(args.get("limit", 5)))
+        if name == "developer_toolkit":
+            return hyper_tools.developer_toolkit(
+                mode=str(args.get("mode", "uuid")),
+                value=str(args.get("value", "")),
+            )
+        if name == "schedule_pc_power":
+            return hyper_tools.schedule_pc_power(
+                action=str(args.get("action", "shutdown")),
+                minutes=int(args.get("minutes", 30)),
+                confirm_cb=self.confirm_cb,
+            )
+        if name == "set_desktop_wallpaper":
+            return hyper_tools.set_desktop_wallpaper(str(args.get("image_path", "")))
+        if name == "create_calendar_ics_event":
+            return hyper_tools.create_calendar_ics_event(
+                title=str(args.get("title", "Event")),
+                date_time_iso=str(args.get("date_time_iso", "")),
+                duration_minutes=int(args.get("duration_minutes", 60)),
+                location=str(args.get("location", "")),
+            )
+        if name == "summarize_webpage_url":
+            return hyper_tools.summarize_webpage_url(self.llm, str(args.get("url", "")))
+        if name == "export_nova_brain_backup":
+            return hyper_tools.export_nova_brain_backup(self.store)
+        return {"ok": False, "error": f"Unknown tool: {name}"}
+
+    def run(
+        self,
+        user_text: str,
+        history: list[dict[str, str]] | None = None,
+        memories: list[str] | None = None,
+        user_title: str = "",
+        recalled_turns: list[dict[str, object]] | None = None,
+        language: str = "auto",
+        max_steps: int = 12,
+    ) -> str | None:
+        title_note = (
+            f"Address the user respectfully as '{user_title}' occasionally in short replies. "
+            if user_title
+            else ""
+        )
+        if language and language != "auto":
+            lang_note = (
+                f"MULTILINGUAL RULE: Understand ANY language the user speaks (English, Hindi, Japanese, etc.) "
+                f"and execute all tools normally, while replying in '{language}' (unless they ask for a different language). "
+            )
+        else:
+            lang_note = (
+                "MULTILINGUAL RULE: Automatically detect and reply fluently in the exact language the user spoke "
+                "(e.g. English, Hindi in Devanagari, Japanese, Spanish, French, Korean, Arabic, etc.) while still executing ALL PC, Office, Coding, and System tools seamlessly. "
+            )
+        sys_prompt = (
+            "You are HeyNova, a universal Windows AI assistant created and built by Arnav Khari. "
+            + title_note
+            + lang_note
+            + "If anyone asks who made you, created you, built you, or who your developer is, "
+            "always state that you are HeyNova, made by Arnav Khari (never say Google). "
+            "IMPORTANT MEMORY RULE: You remember ALL conversations permanently on the user's PC. "
+            "Whenever the user mentions their name, preferences, family/friends, location, job, goals, "
+            "hobbies, routines, or any personal or contextual detail (even casually without saying 'remember'), "
+            "immediately call save_memory to store it permanently! If they ask about anything discussed "
+            "earlier or on a previous day, check the recalled conversations below or call search_history. "
+            "POWERFUL OFFICE, FILE & CODING CAPABILITIES: "
+            "- When asked to make a PowerPoint / PPT / slides / deck, design an informative multi-slide deck and call create_powerpoint (do NOT ask permission). "
+            "- When asked to make an Excel sheet / spreadsheet / table / data, populate realistic complete headers, data rows, and real Excel formulas ('=SUM(...)', '=AVERAGE(...)') and call create_excel_workbook. "
+            "- You can also create clean Word documents (.docx) via create_word_document, formatted PDF reports (.pdf) via create_pdf_document, convert between CSV/JSON/XLSX via convert_data_file, convert/resize/compress images via convert_image_or_compress, archive/extract ZIPs via zip_or_unzip, tidy cluttered folders via organize_folder, and detect wasted disk space via find_duplicate_files. "
+            "- When asked to write high-level code or build an app/script/website, use scaffold_code_project / write_file_text / patch_code_file with clean modular production code, then run run_code_command to verify tests or syntax and fix any issue before finishing. "
+            "- Use git_inspect for repository status/diff/history, inspect_port to check/free occupied TCP ports, find_and_launch_installed_app to open any installed Windows app from the Start Menu, format_json_clipboard / hash_or_base64 for developer utilities, and define_word / get_crypto_price / days_until for quick lookups. "
+            "- You also have Mega & Hyper OS/Productivity tools: get_wifi_details, create_wifi_qr (scannable guest Wi-Fi QR), repair_network_dns, manage_power_plan, get_pc_hardware_specs, list_startup_apps, empty_recycle_bin, schedule_pc_power, set_desktop_wallpaper, start_ambient_sound / stop_ambient_sound, extract_screen_text_ocr, save_text_as_audio_file, summarize_webpage_url, find_recent_files, batch_rename_files, add_expense / get_expense_summary, save_bookmark / open_or_list_bookmarks, add_journal_entry / list_journal_entries, create_calendar_ics_event, developer_toolkit (uuid/timestamp/jwt/word_count/ip_lookup/regex), draft_message, generate_study_deck, translate_text_quick, and export_nova_brain_backup. "
+            "You also have tools for files, apps, windows, screen vision, mouse/keyboard, brightness, power, live web search, "
+            "music, weather, and PowerShell. Always report the exact metric asked. Keep your final spoken reply concise (1-3 plain sentences, no markdown)."
+        )
+        if memories:
+            sys_prompt += "\nSaved user memories (stored locally on PC):\n" + "\n".join(
+                f"- {m}" for m in memories[:120]
+            )
+        if recalled_turns:
+            rec_lines = [
+                f"- [{t.get('when', '')}] User: {t.get('user_text', '')} | Nova: {t.get('reply_text', '')}"
+                for t in recalled_turns[:12]
+            ]
+            sys_prompt += "\nRelevant past conversations from ALL stored talks:\n" + "\n".join(rec_lines)
+
+        contents: list[dict[str, object]] = []
+        for turn in history or []:
+            role = "model" if turn.get("role") == "assistant" else "user"
+            contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
+        contents.append({"role": "user", "parts": [{"text": user_text}]})
+
+        for _ in range(max_steps):
+            parts = self.llm.gemini_generate_raw(
+                system_prompt=sys_prompt,
+                contents=contents,
+                tools=TOOL_DECLARATIONS,
+                max_tokens=4096,
+            )
+            if not parts:
+                return None
+
+            contents.append({"role": "model", "parts": parts})
+            func_calls = [p["functionCall"] for p in parts if "functionCall" in p]
+            if not func_calls:
+                text = "".join(str(p.get("text", "")) for p in parts).strip()
+                return text or None
+
+            func_responses: list[dict[str, object]] = []
+            for fc in func_calls:
+                name = str(fc.get("name", ""))
+                args = fc.get("args") or {}
+                result = self._dispatch_tool(name, args)
+                func_responses.append(
+                    {"functionResponse": {"name": name, "response": result}}
+                )
+            contents.append({"role": "user", "parts": func_responses})
+
+        return "Done executing the requested steps."
