@@ -67,6 +67,7 @@ class AppController(QObject):
     focus_signal = Signal(int, str)
     stopwatch_signal = Signal(bool)
     followup_signal = Signal()
+    standby_signal = Signal()
 
     def __init__(self, app: QApplication) -> None:
         super().__init__()
@@ -74,6 +75,7 @@ class AppController(QObject):
         self.cfg = HeyNovaConfig.load()
         self.store = LocalStore()
         self._speaking = False
+        self._standby = False
         self.voice = VoicePlayer(
             enabled=self.cfg.voice_enabled,
             language=self.cfg.language,
@@ -104,6 +106,7 @@ class AppController(QObject):
             stopwatch_cb=lambda start: self.stopwatch_signal.emit(start),
             hud_cb=lambda k, l, v=None: self.hud_signal.emit(k, l, v),
             on_language_changed=self._on_language_changed,
+            standby_cb=lambda: self.standby_signal.emit(),
         )
         self.router.user_title = self.cfg.user_title
         self.router.language = self.cfg.language
@@ -146,6 +149,7 @@ class AppController(QObject):
         )
         self.stopwatch_signal.connect(lambda start: self.pill.start_stopwatch() if start else self.pill.stop_stopwatch())
         self.followup_signal.connect(lambda: self.toggle_mode("command", is_followup=True))
+        self.standby_signal.connect(lambda: self.enter_standby(say_goodbye=False))
 
         self.app.clipboard().dataChanged.connect(self._on_clipboard_changed)
 
@@ -162,7 +166,7 @@ class AppController(QObject):
         self.pill.report_requested.connect(self.open_report)
         self.pill.settings_requested.connect(self.open_settings)
         self.pill.system_check_requested.connect(self.open_system_check)
-        self.pill.exit_requested.connect(self.shutdown)
+        self.pill.exit_requested.connect(lambda: self.enter_standby(say_goodbye=True))
         self.pill.teleprompter_requested.connect(lambda: self._handle_teleprompter(True))
         self.pill.focus_finished.connect(self._on_focus_finished)
         self.pill.media_action_requested.connect(self._handle_media_action)
@@ -173,6 +177,8 @@ class AppController(QObject):
             self.app,
             self.pill,
             ASSETS_DIR,
+            on_show=self.wake_from_standby,
+            on_standby=lambda: self.enter_standby(say_goodbye=True),
             on_type_command=self.pill.toggle_text_bar,
             on_dashboard=self.open_dashboard,
             on_settings=self.open_settings,
@@ -218,8 +224,10 @@ class AppController(QObject):
         threading.Thread(target=self._warmup_models, daemon=True).start()
 
     def _on_hotkey(self, action: str) -> None:
+        self._standby = False
         self._hidden_for_fullscreen = False
         self.pill.show()
+        self.pill.raise_()
         if action == "type_bar":
             self.pill.toggle_text_bar()
         else:
@@ -247,7 +255,12 @@ class AppController(QObject):
             self.store.save_clipboard_entry(text)
 
     def _maybe_resume_wake(self) -> None:
-        if not self._busy and not self._speaking and self.voice._queue.empty() and self.cfg.wake_word_enabled:
+        if (
+            not self._busy
+            and not self._speaking
+            and self.voice._queue.empty()
+            and (self.cfg.wake_word_enabled or self._standby)
+        ):
             self._wake_listener.pause(False)
 
     def _on_status_signal(self, mode: str, text: str, badge_state: str) -> None:
@@ -399,23 +412,28 @@ class AppController(QObject):
                 )
             self._last_ac_plugged = plugged
 
-        # Auto step aside during fullscreen games/videos/slideshows
-        if self.cfg.hide_in_fullscreen:
-            fs = pc_tools.is_fullscreen_app_active()
-            if fs and not self._hidden_for_fullscreen and not self._busy and not self.pill._any_card_open():
-                self._hidden_for_fullscreen = True
-                self.pill.hide()
-            elif not fs and self._hidden_for_fullscreen:
+        # Auto step aside during fullscreen games/videos/slideshows (unless sleeping in standby)
+        if not self._standby:
+            if self.cfg.hide_in_fullscreen:
+                fs = pc_tools.is_fullscreen_app_active()
+                if fs and not self._hidden_for_fullscreen and not self._busy and not self.pill._any_card_open():
+                    self._hidden_for_fullscreen = True
+                    self.pill.hide()
+                elif not fs and self._hidden_for_fullscreen:
+                    self._hidden_for_fullscreen = False
+                    self.pill.show()
+            elif self._hidden_for_fullscreen:
                 self._hidden_for_fullscreen = False
                 self.pill.show()
-        elif self._hidden_for_fullscreen:
-            self._hidden_for_fullscreen = False
-            self.pill.show()
 
     def _transcribe_audio_any(self, audio) -> str:
-        if self.cfg.stt_mode == "gemini" and self.cfg.ai_provider == "gemini":
-            return self.llm.transcribe_audio(audio, language=self.cfg.language) or ""
-        return self.stt.transcribe(audio)
+        if self.cfg.stt_mode == "gemini" and self.cfg.ai_provider == "gemini" and self.llm._effective_gemini_key():
+            text = self.llm.transcribe_audio(audio, language=self.cfg.language) or ""
+            if text:
+                return text
+        if self.stt._model is not None or not self.llm._effective_gemini_key():
+            return self.stt.transcribe(audio)
+        return ""
 
     def _on_language_changed(self, code: str) -> None:
         self.cfg.language = code
@@ -423,10 +441,36 @@ class AppController(QObject):
         self.voice.language = code
         self.cfg.save()
 
+    def wake_from_standby(self) -> None:
+        self._standby = False
+        self._hidden_for_fullscreen = False
+        self.pill._startup_peek = True
+        self.pill._startup_peek_timer.start(2800)
+        self.pill._sync_notch_layout(animate=True)
+        self.pill.show()
+        self.pill.raise_()
+
+    def enter_standby(self, say_goodbye: bool = True) -> None:
+        self._standby = True
+        self._hidden_for_fullscreen = False
+        if self._recorder is not None:
+            self._recorder.stop()
+        mega_tools.stop_ambient_sound()
+        self.music_player.stop()
+        self.pill._close_menu_panel()
+        self.pill.hide_reply()
+        self.pill.text_bar_card.setVisible(False)
+        self.pill.hide()
+        if say_goodbye:
+            self.voice.stop_speaking()
+            self.voice.speak_text("Goodbye! Say Hey Nova anytime to wake me.")
+        self._wake_listener.start()
+        self._wake_listener.pause(False)
+
     def _on_wake_triggered(self, remainder: str) -> None:
         if self._busy:
             return
-        self.pill.show()
+        self.wake_from_standby()
         self.voice.stop_speaking()
         if remainder:
             self._busy = True

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import re
 import threading
 import time
 from collections import deque
@@ -53,7 +54,7 @@ class SpeechRecorder:
     def stop(self) -> None:
         self._stop_event.set()
 
-    def record(self, on_level: Callable[[float], None] | None = None) -> np.ndarray:
+    def record(self, on_level: Callable[[float], None] | None = None, quiet: bool = False) -> np.ndarray:
         """Block until speech ends (or stop() called) and return 16 kHz float32 audio."""
         self._stop_event.clear()
         self.vad.reset()
@@ -122,11 +123,12 @@ class SpeechRecorder:
                             break
 
         if not recorded:
-            print(
-                f"[HeyNova Mic] No speech triggered (peak_rms={peak_rms:.4f}, "
-                f"noise_gate={self.vad.noise_gate:.4f}, silero={self.vad.using_silero})",
-                flush=True,
-            )
+            if not quiet:
+                print(
+                    f"[HeyNova Mic] No speech triggered (peak_rms={peak_rms:.4f}, "
+                    f"noise_gate={self.vad.noise_gate:.4f}, silero={self.vad.using_silero})",
+                    flush=True,
+                )
             return np.array([], dtype=np.float32)
         return np.concatenate(recorded, axis=0)
 
@@ -138,11 +140,20 @@ class WakeWordListener:
         "hey nova",
         "hey noah",
         "hey nora",
+        "hey nava",
+        "hey noba",
+        "hi nova",
+        "hay nova",
+        "ok nova",
+        "okay nova",
         "a nova",
-        "hey, nova",
+        "hey know what",
+        "heynova",
         "हे नोवा",
         "हे नोव्हा",
+        "हे नौवा",
         "ए नोवा",
+        "हाय नोवा",
         "ヘイ ノヴァ",
         "ヘイノヴァ",
         "ヘイ ノバ",
@@ -195,13 +206,18 @@ class WakeWordListener:
             self._paused.clear()
 
     def _match_wake(self, text: str) -> str | None:
-        low = text.lower().strip(" .,!?")
+        norm = re.sub(r"[,!?.:;\-—'\"""''।。！？]+", " ", text.lower())
+        norm = re.sub(r"\s+", " ", norm).strip()
+        if not norm:
+            return None
+        if norm in {"nova", "नोवा", "ノヴァ", "ノバ"}:
+            return ""
         aliases = (self.wake_phrase,) + tuple(a for a in self._WAKE_ALIASES if a != self.wake_phrase)
         for alias in aliases:
-            if low.startswith(alias):
-                return low[len(alias) :].strip(" ,.!?")
-            if f" {alias}" in f" {low}":
-                return low.split(alias, 1)[1].strip(" ,.!?")
+            if norm.startswith(alias):
+                return norm[len(alias) :].strip()
+            if f" {alias} " in f" {norm} ":
+                return norm.split(alias, 1)[1].strip()
         return None
 
     def _loop(self) -> None:
@@ -210,33 +226,40 @@ class WakeWordListener:
                 time.sleep(0.15)
                 continue
 
-            recorder = SpeechRecorder(
-                device=self.device,
-                vad_threshold=self.vad_threshold,
-                noise_gate=self.noise_gate,
-                use_high_pass=True,
-                silence_ms=550,
-                max_seconds=3.2,
-            )
-            self._active_recorder = recorder
-            audio = recorder.record()
-            self._active_recorder = None
+            try:
+                recorder = SpeechRecorder(
+                    device=self.device,
+                    vad_threshold=min(self.vad_threshold, 0.38),
+                    noise_gate=self.noise_gate,
+                    use_high_pass=True,
+                    silence_ms=650,
+                    max_seconds=4.5,
+                )
+                self._active_recorder = recorder
+                audio = recorder.record(quiet=True)
+                self._active_recorder = None
 
-            if not self._running.is_set() or self._paused.is_set():
-                continue
-            if audio.size < int(SAMPLE_RATE * 0.35):
-                continue
+                if not self._running.is_set() or self._paused.is_set():
+                    continue
+                if audio.size < int(SAMPLE_RATE * 0.25):
+                    continue
 
-            if self.transcribe_fn is not None:
-                text = self.transcribe_fn(audio)
-            else:
-                text = self.stt.transcribe(audio)
+                if self.transcribe_fn is not None:
+                    text = self.transcribe_fn(audio)
+                else:
+                    text = self.stt.transcribe(audio)
 
-            if not text:
-                continue
+                if not text:
+                    continue
 
-            remainder = self._match_wake(text)
-            if remainder is not None:
-                print(f"[HeyNova Wake] Triggered: '{text}'", flush=True)
-                if self.on_wake is not None:
-                    self.on_wake(remainder)
+                print(f"[HeyNova Wake] Heard: '{text}'", flush=True)
+                remainder = self._match_wake(text)
+                if remainder is not None:
+                    print(f"[HeyNova Wake] Triggered: '{text}'", flush=True)
+                    self._paused.set()
+                    if self.on_wake is not None:
+                        self.on_wake(remainder)
+            except Exception as exc:
+                self._active_recorder = None
+                print(f"[HeyNova Wake] Listener recovered from error: {exc}", flush=True)
+                time.sleep(0.4)

@@ -31,6 +31,8 @@ def create_tray(
     app: QApplication,
     pill: FloatingPill,
     assets_dir: Path,
+    on_show=None,
+    on_standby=None,
     on_type_command=None,
     on_dashboard=None,
     on_settings=None,
@@ -39,12 +41,22 @@ def create_tray(
 ) -> QSystemTrayIcon:
     """Create and show the HeyNova system tray icon."""
     tray = QSystemTrayIcon(_load_tray_icon(assets_dir), app)
-    tray.setToolTip("HeyNova")
+    tray.setToolTip("HeyNova (Listening for 'Hey Nova')")
 
     menu = QMenu()
-    toggle_action = QAction("Show / Hide Pill", menu)
-    toggle_action.triggered.connect(lambda: pill.setVisible(not pill.isVisible()))
-    menu.addAction(toggle_action)
+    if on_show is not None:
+        show_action = QAction("Wake / Show HeyNova", menu)
+        show_action.triggered.connect(on_show)
+        menu.addAction(show_action)
+    else:
+        toggle_action = QAction("Show / Hide Pill", menu)
+        toggle_action.triggered.connect(lambda: pill.setVisible(not pill.isVisible()))
+        menu.addAction(toggle_action)
+
+    if on_standby is not None:
+        sleep_action = QAction("Sleep (Wake with 'Hey Nova')", menu)
+        sleep_action.triggered.connect(on_standby)
+        menu.addAction(sleep_action)
 
     if on_type_command is not None:
         type_action = QAction("Type Command / Ask Nova...", menu)
@@ -68,7 +80,7 @@ def create_tray(
 
     menu.addSeparator()
 
-    quit_action = QAction("Exit HeyNova", menu)
+    quit_action = QAction("Exit Completely", menu)
     quit_action.triggered.connect(on_exit or app.quit)
     menu.addAction(quit_action)
 

@@ -176,6 +176,7 @@ class CommandRouter:
         stopwatch_cb=None,
         hud_cb=None,
         on_language_changed=None,
+        standby_cb=None,
     ) -> None:
         self.store = store
         self.voice = voice
@@ -187,6 +188,7 @@ class CommandRouter:
         self.stopwatch_cb = stopwatch_cb
         self.hud_cb = hud_cb
         self.on_language_changed = on_language_changed
+        self.standby_cb = standby_cb
         self.user_title = ""
         self.language = "auto"
         self.agent = NovaAgent(
@@ -266,6 +268,43 @@ class CommandRouter:
         return res
 
     def _execute_inner(self, raw: str, low: str) -> CommandResult:
+        clean_phrase = re.sub(r"[,!?.।。！？]+", " ", low).strip()
+        clean_phrase = re.sub(r"\s+", " ", clean_phrase)
+        if clean_phrase in {
+            "bye",
+            "buy",
+            "bye bye",
+            "byebye",
+            "bye nova",
+            "buy nova",
+            "goodbye",
+            "goodbye nova",
+            "good bye",
+            "goodnight",
+            "good night",
+            "see you",
+            "see ya",
+            "sleep",
+            "go to sleep",
+            "close",
+            "close nova",
+            "exit",
+            "exit nova",
+            "quit",
+            "quit nova",
+            "बाय",
+            "अलविदा",
+            "またね",
+            "さようなら",
+        } or re.match(
+            r"^(?:ok|okay|alright|hey)?\s*(?:bye|buy|goodbye|good\s*night|go\s+to\s+sleep)\b(?:\s+nova)?$",
+            clean_phrase,
+        ):
+            reply = "Goodbye! Say Hey Nova anytime to wake me up."
+            self.voice.speak_text(reply)
+            if self.standby_cb is not None:
+                self.standby_cb()
+            return CommandResult(True, reply)
 
         # 0. Creator / Identity
         if any(
