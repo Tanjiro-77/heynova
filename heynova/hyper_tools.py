@@ -31,19 +31,19 @@ _HTTP = httpx.Client(timeout=8.0, headers={"User-Agent": "HeyNova/1.0"}, follow_
 class _TextExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self._skip = False
+        self._skip_depth = 0
         self.parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs) -> None:
         if tag.lower() in {"script", "style", "noscript", "svg"}:
-            self._skip = True
+            self._skip_depth += 1
 
     def handle_endtag(self, tag: str) -> None:
-        if tag.lower() in {"script", "style", "noscript", "svg"}:
-            self._skip = False
+        if tag.lower() in {"script", "style", "noscript", "svg"} and self._skip_depth > 0:
+            self._skip_depth -= 1
 
     def handle_data(self, data: str) -> None:
-        if not self._skip:
+        if self._skip_depth == 0:
             txt = data.strip()
             if txt:
                 self.parts.append(txt)
@@ -74,7 +74,8 @@ def create_wifi_qr() -> dict[str, object]:
     ssid = str(wd.get("ssid", ""))
     pwd = str(wd.get("password", ""))
     enc = "WPA" if pwd else "nopass"
-    payload = f"WIFI:T:{enc};S:{ssid};P:{pwd};;"
+    esc = lambda v: re.sub(r'([\\;,:"])', r"\\\1", v)
+    payload = f"WIFI:T:{enc};S:{esc(ssid)};P:{esc(pwd)};;"
     res = create_qr_code(payload, filename=f"WiFi_{re.sub(r'[^A-Za-z0-9_-]+', '_', ssid)}.png")
     if res.get("ok"):
         res["ssid"] = ssid
@@ -98,20 +99,25 @@ def get_pc_hardware_specs() -> dict[str, object]:
         "GPU=$gpu.Name; OS=$os.Caption; Build=$os.BuildNumber; Disks=$disks"
         "} | ConvertTo-Json -Compress -Depth 3"
     )
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
     if res.returncode != 0:
         return {"ok": False, "error": res.stderr.strip() or "Could not query hardware specs."}
     try:
         info = json.loads(res.stdout.strip())
+        if not isinstance(info, dict):
+            return {"ok": False, "error": "Unexpected hardware specs output."}
         return {"ok": True, "specs": info}
     except Exception:
-        return {"ok": True, "raw": res.stdout.strip()}
+        return {"ok": False, "error": "Failed to parse hardware specs JSON.", "raw": res.stdout.strip()}
 
 
 def extract_screen_text_ocr(llm=None) -> dict[str, object]:
@@ -135,9 +141,9 @@ def save_text_as_audio_file(text: str, filename: str = "") -> dict[str, object]:
     content = (text or "").strip() or (_get_clipboard_text() or "").strip()
     if not content:
         return {"ok": False, "error": "No text provided and clipboard is empty."}
-    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", filename).strip("_") or f"NovaAudio_{dt.datetime.now().strftime('%H%M%S')}"
-    if not stem.lower().endswith(".wav"):
-        stem += ".wav"
+    base_name = re.sub(r"\.wav$", "", filename.strip(), flags=re.I)
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", base_name).strip("_") or f"NovaAudio_{dt.datetime.now().strftime('%H%M%S')}"
+    stem += ".wav"
     dest = resolve_user_path("desktop") / stem
     dest.parent.mkdir(parents=True, exist_ok=True)
     safe_txt = content[:5000].replace("'@", "' @")
@@ -152,13 +158,16 @@ def save_text_as_audio_file(text: str, filename: str = "") -> dict[str, object]:
         "$s.Speak($txt); "
         "$s.Dispose()"
     )
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
     if res.returncode != 0 or not dest.exists():
         return {"ok": False, "error": res.stderr.strip() or "Could not synthesize audio file."}
     return {"ok": True, "saved_to": str(dest), "chars": len(content)}
@@ -226,9 +235,12 @@ def developer_toolkit(mode: str, value: str = "") -> dict[str, object]:
         return {"ok": True, "uuid": uid, "copied": True}
 
     if m in {"timestamp", "epoch", "unix"}:
-        if val and val.isdigit():
+        if val and re.fullmatch(r"\d+", val):
             ts_int = int(val[:10])
-            iso = dt.datetime.fromtimestamp(ts_int).isoformat(sep=" ", timespec="seconds")
+            try:
+                iso = dt.datetime.fromtimestamp(ts_int).isoformat(sep=" ", timespec="seconds")
+            except (OSError, OverflowError, ValueError):
+                return {"ok": False, "error": f"Timestamp out of range: {ts_int}"}
             return {"ok": True, "unix": ts_int, "local_time": iso}
         now_ts = int(time.time())
         iso_now = dt.datetime.now().isoformat(sep=" ", timespec="seconds")
@@ -302,25 +314,40 @@ def schedule_pc_power(action: str = "shutdown", minutes: int = 30, confirm_cb=No
     """Schedule a delayed Windows shutdown/restart or cancel an active shutdown timer."""
     act = action.strip().lower()
     if act in {"cancel", "abort", "stop"}:
-        res = subprocess.run(["shutdown", "/a"], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
-        return {"ok": res.returncode == 0, "message": "Cancelled scheduled shutdown/restart." if res.returncode == 0 else "No scheduled shutdown was active."}
+        try:
+            res = subprocess.run(
+                ["shutdown", "/a"],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            return {
+                "ok": res.returncode == 0,
+                "message": "Cancelled scheduled shutdown/restart." if res.returncode == 0 else "No scheduled shutdown was active.",
+            }
+        except (subprocess.SubprocessError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
 
     mins = max(1, min(1440, int(minutes)))
     flag = "/r" if "restart" in act or "reboot" in act else "/s"
     verb = "Restart" if flag == "/r" else "Shut down"
-    if confirm_cb is not None:
-        if not confirm_cb(f"Schedule {verb}", f"{verb} Windows in {mins} minute(s)?"):
-            return {"ok": False, "error": "Cancelled by user."}
+    if confirm_cb is None or not confirm_cb(f"Schedule {verb}", f"{verb} Windows in {mins} minute(s)?"):
+        return {"ok": False, "error": "Cancelled by user."}
     secs = mins * 60
-    res = subprocess.run(
-        ["shutdown", flag, "/t", str(secs)],
-        capture_output=True,
-        text=True,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    if res.returncode != 0:
-        return {"ok": False, "error": res.stderr.strip() or "Could not schedule power timer."}
-    return {"ok": True, "action": verb.lower(), "minutes": mins}
+    try:
+        res = subprocess.run(
+            ["shutdown", flag, "/t", str(secs)],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        if res.returncode != 0:
+            return {"ok": False, "error": res.stderr.strip() or "Could not schedule power timer."}
+        return {"ok": True, "action": verb.lower(), "minutes": mins}
+    except (subprocess.SubprocessError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def set_desktop_wallpaper(image_path: str) -> dict[str, object]:
@@ -353,9 +380,12 @@ def create_calendar_ics_event(
     try:
         start_dt = dt.datetime.fromisoformat(raw)
     except ValueError:
-        start_dt = dt.datetime.now().replace(minute=0, second=0, microsecond=0) + dt.timedelta(hours=1)
+        return {"ok": False, "error": f"Invalid ISO date/time format: '{date_time_iso}'. Use YYYY-MM-DD HH:MM."}
+    if start_dt.tzinfo is not None:
+        start_dt = start_dt.astimezone().replace(tzinfo=None)
     end_dt = start_dt + dt.timedelta(minutes=max(10, int(duration_minutes)))
     fmt = "%Y%m%dT%H%M%S"
+    esc_ics = lambda s: s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n").replace("\r", "")
     ics = "\r\n".join(
         [
             "BEGIN:VCALENDAR",
@@ -366,8 +396,8 @@ def create_calendar_ics_event(
             f"DTSTAMP:{dt.datetime.now().strftime(fmt)}",
             f"DTSTART:{start_dt.strftime(fmt)}",
             f"DTEND:{end_dt.strftime(fmt)}",
-            f"SUMMARY:{title.strip() or 'HeyNova Event'}",
-            f"LOCATION:{location.strip()}",
+            f"SUMMARY:{esc_ics(title.strip() or 'HeyNova Event')}",
+            f"LOCATION:{esc_ics(location.strip())}",
             "END:VEVENT",
             "END:VCALENDAR",
             "",
@@ -375,6 +405,7 @@ def create_calendar_ics_event(
     )
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", title).strip("_") or "event"
     dest = resolve_user_path("desktop") / f"{slug}.ics"
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(ics, encoding="utf-8")
     try:
         os.startfile(str(dest))  # noqa: S606
@@ -393,7 +424,7 @@ def summarize_webpage_url(llm, url: str) -> dict[str, object]:
         if r.status_code != 200:
             return {"ok": False, "error": f"HTTP {r.status_code} loading page."}
         parser = _TextExtractor()
-        parser.feed(html.unescape(r.text))
+        parser.feed(r.text)
         clean_text = re.sub(r"\s+", " ", " ".join(parser.parts))[:10000]
         if not clean_text:
             return {"ok": False, "error": "Could not extract readable text from that page."}
@@ -441,5 +472,6 @@ def export_nova_brain_backup(store: LocalStore) -> dict[str, object]:
         "",
     ]
     dest = resolve_user_path("desktop") / f"HeyNova_Backup_{dt.date.today().isoformat()}.md"
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text("\n".join(lines), encoding="utf-8")
     return {"ok": True, "saved_to": str(dest), "memories": len(mems), "tasks": len(tasks), "notes": len(notes)}

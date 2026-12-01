@@ -73,13 +73,16 @@ def _save_expenses(rows: list[dict[str, object]]) -> None:
 
 def get_wifi_details(include_password: bool = True) -> dict[str, object]:
     """Return active Wi-Fi SSID, signal %, link speed, and optionally saved Wi-Fi password."""
-    res = subprocess.run(
-        ["netsh", "wlan", "show", "interfaces"],
-        capture_output=True,
-        text=True,
-        timeout=6,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
+    try:
+        res = subprocess.run(
+            ["netsh", "wlan", "show", "interfaces"],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
     if res.returncode != 0:
         return {"ok": False, "error": "Could not query Wi-Fi interface."}
     out = res.stdout
@@ -94,17 +97,20 @@ def get_wifi_details(include_password: bool = True) -> dict[str, object]:
 
     password = ""
     if include_password:
-        res_pw = subprocess.run(
-            ["netsh", "wlan", "show", "profile", f"name={ssid}", "key=clear"],
-            capture_output=True,
-            text=True,
-            timeout=6,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        m_pw = re.search(r"Key Content\s*:\s*(.+)", res_pw.stdout)
-        if m_pw:
-            password = m_pw.group(1).strip()
-            _set_clipboard_text(password)
+        try:
+            res_pw = subprocess.run(
+                ["netsh", "wlan", "show", "profile", f"name={ssid}", "key=clear"],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            m_pw = re.search(r"Key Content\s*:\s*(.+)", res_pw.stdout)
+            if m_pw:
+                password = m_pw.group(1).strip()
+                _set_clipboard_text(password)
+        except (subprocess.SubprocessError, OSError):
+            password = ""
 
     return {
         "ok": True,
@@ -118,13 +124,17 @@ def get_wifi_details(include_password: bool = True) -> dict[str, object]:
 
 def repair_network_dns() -> dict[str, object]:
     """Flush Windows DNS resolver cache and verify DNS/TCP connectivity."""
-    res = subprocess.run(
-        ["ipconfig", "/flushdns"],
-        capture_output=True,
-        text=True,
-        timeout=8,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
+    try:
+        res = subprocess.run(
+            ["ipconfig", "/flushdns"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        flushed = res.returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        flushed = False
     t0 = time.perf_counter()
     reachable = False
     try:
@@ -134,8 +144,8 @@ def repair_network_dns() -> dict[str, object]:
         reachable = False
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     return {
-        "ok": res.returncode == 0,
-        "dns_flushed": res.returncode == 0,
+        "ok": flushed,
+        "dns_flushed": flushed,
         "internet_reachable": reachable,
         "latency_ms": latency_ms,
     }
@@ -143,13 +153,16 @@ def repair_network_dns() -> dict[str, object]:
 
 def manage_power_plan(mode: str = "status") -> dict[str, object]:
     """Get active Windows power plan or switch between balanced, high_performance, and power_saver."""
-    res = subprocess.run(
-        ["powercfg", "/list"],
-        capture_output=True,
-        text=True,
-        timeout=6,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
+    try:
+        res = subprocess.run(
+            ["powercfg", "/list"],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
     if res.returncode != 0:
         return {"ok": False, "error": "Could not inspect Windows power plans."}
 
@@ -188,16 +201,19 @@ def manage_power_plan(mode: str = "status") -> dict[str, object]:
             "ok": False,
             "error": f"No Windows power plan matching '{mode}'. Available: {[n for _g, n, _a in plans]}",
         }
-    sw = subprocess.run(
-        ["powercfg", "/setactive", chosen[0]],
-        capture_output=True,
-        text=True,
-        timeout=6,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    if sw.returncode != 0:
-        return {"ok": False, "error": sw.stderr.strip() or "Failed to switch power plan."}
-    return {"ok": True, "active_plan": chosen[1], "guid": chosen[0]}
+    try:
+        sw = subprocess.run(
+            ["powercfg", "/setactive", chosen[0]],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        if sw.returncode != 0:
+            return {"ok": False, "error": sw.stderr.strip() or "Failed to switch power plan."}
+        return {"ok": True, "active_plan": chosen[1], "guid": chosen[0]}
+    except (subprocess.SubprocessError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def list_startup_apps() -> dict[str, object]:
@@ -221,39 +237,59 @@ def list_startup_apps() -> dict[str, object]:
         except OSError:
             continue
 
-    startup_dir = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup"
+    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    startup_dir = Path(appdata) / r"Microsoft\Windows\Start Menu\Programs\Startup"
     if startup_dir.exists():
-        for entry in startup_dir.iterdir():
-            if not entry.name.lower().endswith(".ini"):
-                items.append({"name": entry.stem, "scope": "StartupFolder", "command": str(entry)})
+        try:
+            for entry in startup_dir.iterdir():
+                if not entry.name.lower().endswith(".ini"):
+                    items.append({"name": entry.stem, "scope": "StartupFolder", "command": str(entry)})
+        except OSError:
+            pass
     return {"ok": True, "count": len(items), "startup_apps": items[:25]}
 
 
 def empty_recycle_bin(confirm_cb=None) -> dict[str, object]:
     """Empty the Windows Recycle Bin safely after user confirmation."""
-    if confirm_cb is not None:
-        ok = confirm_cb("Empty Recycle Bin", "Permanently delete all files currently in the Windows Recycle Bin?")
-        if not ok:
-            return {"ok": False, "error": "Cancelled by user."}
+    if confirm_cb is None or not confirm_cb(
+        "Empty Recycle Bin",
+        "Permanently delete all files currently in the Windows Recycle Bin?",
+    ):
+        return {"ok": False, "error": "Cancelled by user."}
     try:
         # Flags: SHERB_NOCONFIRMATION (1) | SHERB_NOPROGRESSUI (2) | SHERB_NOSOUND (4)
         rc = ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x07)
-        # 0 = emptied, -2147418113 (0x8000FFFF) often returned when bin is already empty
-        already_empty = rc not in (0,)
+        rc_u32 = rc & 0xFFFFFFFF
+        if rc_u32 not in (0, 0x8000FFFF):
+            return {"ok": False, "error": f"SHEmptyRecycleBinW failed (0x{rc_u32:08X})."}
+        already_empty = rc_u32 == 0x8000FFFF
         return {
             "ok": True,
-            "emptied": rc == 0,
-            "note": "Recycle Bin is now empty." if rc == 0 else "Recycle Bin was already empty.",
+            "emptied": rc_u32 == 0,
+            "note": "Recycle Bin is now empty." if rc_u32 == 0 else "Recycle Bin was already empty.",
             "already_empty": already_empty,
         }
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
 
+def _stop_ambient_locked() -> str:
+    global _AMBIENT_STREAM, _AMBIENT_KIND
+    was = _AMBIENT_KIND
+    if _AMBIENT_STREAM is not None:
+        try:
+            _AMBIENT_STREAM.stop()
+            _AMBIENT_STREAM.close()
+        except Exception:
+            pass
+        _AMBIENT_STREAM = None
+    _AMBIENT_KIND = ""
+    return was
+
+
 def start_ambient_sound(kind: str = "rain") -> dict[str, object]:
     """Start procedural soothing ambient focus audio (rain, brown, pink, ocean, white) using sounddevice."""
     global _AMBIENT_STREAM, _AMBIENT_KIND
-    stop_ambient_sound()
 
     try:
         import numpy as np
@@ -294,8 +330,8 @@ def start_ambient_sound(kind: str = "rain") -> dict[str, object]:
             state["last_r"] = lr
 
             if style == "ocean":
-                t = state["phase"] + np.arange(frames, dtype=np.float32) / sr
-                state["phase"] = float(t[-1] + 1.0 / sr)
+                t = state["phase"] + np.arange(frames, dtype=np.float64) / sr
+                state["phase"] = float((t[-1] + 1.0 / sr) % (1.0 / 0.14))
                 env = 0.45 + 0.55 * (0.5 + 0.5 * np.sin(2.0 * math.pi * 0.14 * t))
                 out_l *= env.astype(np.float32)
                 out_r *= env.astype(np.float32)
@@ -322,6 +358,7 @@ def start_ambient_sound(kind: str = "rain") -> dict[str, object]:
         outdata[:, 1] = np.clip(out_l * 0.96 + white_r * 0.008, -0.3, 0.3)
 
     with _AMBIENT_LOCK:
+        _stop_ambient_locked()
         try:
             stream = sd.OutputStream(samplerate=sr, channels=2, dtype="float32", callback=_callback, blocksize=1024)
             stream.start()
@@ -334,17 +371,8 @@ def start_ambient_sound(kind: str = "rain") -> dict[str, object]:
 
 def stop_ambient_sound() -> dict[str, object]:
     """Stop any currently playing ambient soundscape."""
-    global _AMBIENT_STREAM, _AMBIENT_KIND
     with _AMBIENT_LOCK:
-        was = _AMBIENT_KIND
-        if _AMBIENT_STREAM is not None:
-            try:
-                _AMBIENT_STREAM.stop()
-                _AMBIENT_STREAM.close()
-            except Exception:
-                pass
-            _AMBIENT_STREAM = None
-        _AMBIENT_KIND = ""
+        was = _stop_ambient_locked()
     return {"ok": True, "stopped": was or "none"}
 
 
@@ -380,11 +408,17 @@ def find_recent_files(hours: int = 24, folder: str = "") -> dict[str, object]:
                 except OSError:
                     continue
     found.sort(key=lambda x: x[0], reverse=True)
+    def _fmt_ts(mt: float) -> str:
+        try:
+            return dt.datetime.fromtimestamp(mt).strftime("%Y-%m-%d %H:%M")
+        except (OSError, OverflowError, ValueError):
+            return "Unknown"
+
     items = [
         {
             "name": Path(p).name,
             "path": p,
-            "modified": dt.datetime.fromtimestamp(mt).strftime("%Y-%m-%d %H:%M"),
+            "modified": _fmt_ts(mt),
             "size_kb": round(sz / 1024, 1),
         }
         for mt, p, sz in found[:20]
@@ -408,31 +442,38 @@ def batch_rename_files(
     if not files:
         return {"ok": False, "error": "No files to rename in that folder."}
 
+    clean_prefix = re.sub(r'[<>:"/\\|?*]+', "_", prefix)
+    clean_rep_to = re.sub(r'[<>:"/\\|?*]+', "_", replace_to)
     plan: list[tuple[Path, Path]] = []
     for idx, fp in enumerate(files, 1):
         stem = fp.stem
         if replace_from:
-            stem = stem.replace(replace_from, replace_to)
+            stem = stem.replace(replace_from, clean_rep_to)
         if numbered:
-            new_stem = f"{prefix}{idx:02d}_{stem}" if prefix else f"{idx:02d}_{stem}"
+            new_stem = f"{clean_prefix}{idx:02d}_{stem}" if clean_prefix else f"{idx:02d}_{stem}"
         else:
-            new_stem = f"{prefix}{stem}" if prefix else stem
-        new_name = f"{new_stem}{fp.suffix}"
-        if new_name != fp.name:
+            new_stem = f"{clean_prefix}{stem}" if clean_prefix else stem
+        new_name = re.sub(r'[<>:"/\\|?*]+', "_", f"{new_stem}{fp.suffix}").strip()
+        if new_name and new_name != fp.name:
             plan.append((fp, fp.with_name(new_name)))
 
     if not plan:
         return {"ok": True, "renamed": 0, "note": "No filenames needed changes."}
 
-    if confirm_cb is not None:
-        sample = ", ".join(f"{a.name} -> {b.name}" for a, b in plan[:3])
-        ok = confirm_cb("Batch Rename Files", f"Rename {len(plan)} file(s) in {root}?\nExample: {sample}")
-        if not ok:
-            return {"ok": False, "error": "Cancelled by user."}
+    if confirm_cb is None:
+        return {"ok": False, "error": "Cancelled: batch rename requires user confirmation."}
+    sample = ", ".join(f"{a.name} -> {b.name}" for a, b in plan[:3])
+    ok = confirm_cb("Batch Rename Files", f"Rename {len(plan)} file(s) in {root}?\nExample: {sample}")
+    if not ok:
+        return {"ok": False, "error": "Cancelled by user."}
 
     done = 0
     for src, dst in plan:
-        if dst.exists():
+        try:
+            same_file_case_rename = dst.exists() and src.resolve() == dst.resolve()
+        except OSError:
+            same_file_case_rename = False
+        if dst.exists() and not same_file_case_rename:
             continue
         try:
             src.rename(dst)
@@ -455,7 +496,13 @@ def read_clipboard_for_speech(max_chars: int = 1000) -> tuple[bool, str]:
 
 def add_expense(amount: float, category: str = "general", note: str = "") -> dict[str, object]:
     """Log an expense entry locally."""
-    val = round(float(amount), 2)
+    try:
+        raw_val = float(amount)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Invalid amount."}
+    if not math.isfinite(raw_val) or raw_val <= 0:
+        return {"ok": False, "error": "Amount must be greater than zero."}
+    val = round(raw_val, 2)
     if val <= 0:
         return {"ok": False, "error": "Amount must be greater than zero."}
     rows = _load_expenses()
@@ -529,7 +576,7 @@ def draft_message(llm, kind: str, topic: str, tone: str = "professional", copy_t
         f"Write a concise, clear, ready-to-send {kind or 'email'} about '{topic}'. "
         f"Tone: {tone}. Output plain text with natural formatting only, no commentary."
     )
-    text = llm.chat("You write crisp, natural, human-sounding messages.", prompt, max_tokens=450)
+    text = llm.chat("You write crisp, natural, human-sounding messages.", prompt, max_tokens=450) if llm is not None else ""
     if not text:
         text = (
             f"Subject: {topic.title()}\n\n"
@@ -587,24 +634,24 @@ def translate_text_quick(llm, text: str, target_lang: str) -> tuple[bool, str]:
 
 
 def parse_clock_alarm_seconds(time_expr: str) -> tuple[int, str] | None:
-    """Parse clock time like '7:30 am', '18:00', or '9 pm' into (seconds_from_now, formatted_time)."""
-    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\b", time_expr.lower())
+    """Parse clock time like '7:30 am', '7:30 p.m.', '18:00', or '9 pm' into (seconds_from_now, formatted_time)."""
+    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?(?!\w)", time_expr.lower())
     if not m:
         return None
     hr = int(m.group(1))
     mn = int(m.group(2) or 0)
     mer = (m.group(3) or "").replace(".", "")
-    if mn > 59 or hr > 24:
+    if mn > 59 or hr > 23:
+        return None
+    if mer and (hr < 1 or hr > 12):
         return None
     if mer == "pm" and hr < 12:
         hr += 12
     elif mer == "am" and hr == 12:
         hr = 0
-    elif not mer and hr > 23:
-        return None
 
     now = dt.datetime.now()
-    target = now.replace(hour=hr % 24, minute=mn, second=0, microsecond=0)
+    target = now.replace(hour=hr, minute=mn, second=0, microsecond=0)
     if target <= now:
         target += dt.timedelta(days=1)
     secs = max(5, int((target - now).total_seconds()))

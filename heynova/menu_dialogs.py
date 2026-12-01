@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -105,7 +106,9 @@ class WhatNovaCanDoDialog(_BaseMenuDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
         col = QVBoxLayout(inner)
         col.setSpacing(10)
 
@@ -148,6 +151,19 @@ class WhatNovaCanDoDialog(_BaseMenuDialog):
                     ("What is on my screen?", "Screen Vision"),
                 ],
             ),
+            (
+                "Power Tools: Briefing, Drives, Voice Memo & Dev",
+                [
+                    ("Daily briefing", "Daily Briefing"),
+                    ("Check disk space", "Disk Drives"),
+                    ("Bluetooth devices", "Bluetooth"),
+                    ("Battery health", "Battery Health"),
+                    ("Extract screen colors", "Color Palette"),
+                    ("Record voice memo for 6 seconds", "Voice Memo"),
+                    ("Screenshots to PDF", "Images -> PDF"),
+                    ("Check github.com", "Site Status"),
+                ],
+            ),
         ]
 
         for cat_title, examples in sections:
@@ -165,6 +181,7 @@ class WhatNovaCanDoDialog(_BaseMenuDialog):
                 p_lbl.setWordWrap(True)
                 p_lbl.setStyleSheet("font-size: 12px; color: #334155;")
                 try_btn = QPushButton(btn_lbl)
+                try_btn.setObjectName("SoftBtn")
                 try_btn.clicked.connect(lambda _=False, p=prompt: self._try(p))
                 row.addWidget(p_lbl, stretch=1)
                 row.addWidget(try_btn)
@@ -452,7 +469,7 @@ class PrivacyDialog(_BaseMenuDialog):
 
         actions_card = QFrame()
         actions_card.setObjectName("CardPanel")
-        al = QHBoxLayout(actions_card)
+        al = QGridLayout(actions_card)
         al.setContentsMargins(14, 12, 14, 12)
         al.setSpacing(8)
         open_dir_btn = QPushButton("Open Data Folder")
@@ -463,8 +480,8 @@ class PrivacyDialog(_BaseMenuDialog):
         clr_hist_btn.clicked.connect(self._clear_history)
         clr_clip_btn = QPushButton("Clear Clipboard Log")
         clr_clip_btn.clicked.connect(self._clear_clipboard)
-        for b in (open_dir_btn, exp_btn, clr_hist_btn, clr_clip_btn):
-            al.addWidget(b)
+        for idx_b, b in enumerate((open_dir_btn, exp_btn, clr_hist_btn, clr_clip_btn)):
+            al.addWidget(b, idx_b // 2, idx_b % 2)
         self._root.addWidget(actions_card)
         self._root.addStretch()
         self._add_footer()
@@ -489,8 +506,11 @@ class PrivacyDialog(_BaseMenuDialog):
             self, "Export Privacy Backup", str(Path.home() / "Desktop" / "heynova_backup.json"), "JSON (*.json)"
         )
         if path:
-            Path(path).write_text(json.dumps(self.store.export_all_json(), indent=2), encoding="utf-8")
-            QMessageBox.information(self, "Export Complete", f"Saved backup to {path}")
+            try:
+                Path(path).write_text(json.dumps(self.store.export_all_json(), indent=2), encoding="utf-8")
+                QMessageBox.information(self, "Export Complete", f"Saved backup to {path}")
+            except OSError as exc:
+                QMessageBox.warning(self, "Export Failed", f"Could not save backup:\n{exc}")
 
     def _clear_history(self) -> None:
         ans = QMessageBox.question(self, "Clear Chat History", "Delete saved conversation history from local storage?")
@@ -536,9 +556,10 @@ class ReportProblemDialog(_BaseMenuDialog):
             f"HeyNova Version: {APP_VERSION}",
             f"OS: {platform.platform()}",
             f"Timestamp: {dt.datetime.now().isoformat(timespec='seconds')}",
-            f"AI Provider: {cfg.ai_provider} | Model: {cfg.gemini_model if cfg.ai_provider == 'gemini' else cfg.llm_model}",
-            f"Gemini Key Configured: {'yes' if bool(cfg.gemini_api_key.strip()) else 'no'}",
-            f"STT Mode: {cfg.stt_mode} | Language: {cfg.language} | Voice Enabled: {cfg.voice_enabled}",
+            f"AI Mode: {cfg.ai_provider} | Gemini Model: {cfg.gemini_model} | Local Model: {cfg.llm_model}",
+            f"Gemini Keys Configured: {'yes' if bool(cfg.gemini_api_key.strip()) else 'no'} (backups={len(cfg.gemini_fallback_keys)})",
+            f"Local Fallback: {cfg.local_auto_fallback} | Local URL: {cfg.llm_base_url}",
+            f"STT Mode: {cfg.stt_mode} (auto-fallback={cfg.stt_auto_fallback}) | Language: {cfg.language} | Voice: {cfg.voice_enabled}",
             f"Wake Word: {cfg.wake_word_enabled} | Shape: {cfg.notch_shape}",
             f"DB Path: {store.db_path} (exists={store.db_path.exists()})",
         ]
@@ -570,8 +591,11 @@ class ReportProblemDialog(_BaseMenuDialog):
             self, "Save Problem Report", str(Path.home() / "Desktop" / "heynova_report.txt"), "Text (*.txt)"
         )
         if path:
-            Path(path).write_text(self._full_report(), encoding="utf-8")
-            QMessageBox.information(self, "Saved", f"Saved report to {path}")
+            try:
+                Path(path).write_text(self._full_report(), encoding="utf-8")
+                QMessageBox.information(self, "Saved", f"Saved report to {path}")
+            except OSError as exc:
+                QMessageBox.warning(self, "Save Failed", f"Could not write report:\n{exc}")
 
     def _run_check(self) -> None:
         self.accept()

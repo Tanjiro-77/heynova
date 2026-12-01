@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,10 +48,15 @@ class LocalStore:
         self.db_path = db_path or (get_data_dir() / "heynova.db")
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
@@ -159,6 +165,19 @@ class LocalStore:
             cur = conn.execute("UPDATE tasks SET done = 1 WHERE id = ?", (task_id,))
             return cur.rowcount > 0
 
+    def toggle_task(self, task_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE tasks SET done = CASE WHEN done = 0 THEN 1 ELSE 0 END WHERE id = ?",
+                (task_id,),
+            )
+            return cur.rowcount > 0
+
+    def delete_task(self, task_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+            return cur.rowcount > 0
+
     # --- Notes ---
     def add_note(self, content: str) -> int:
         with self._connect() as conn:
@@ -180,6 +199,11 @@ class LocalStore:
                     "SELECT id, content, created_at FROM notes ORDER BY id DESC LIMIT 20"
                 ).fetchall()
         return [NoteItem(r["id"], r["content"], r["created_at"]) for r in rows]
+
+    def delete_note(self, note_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+            return cur.rowcount > 0
 
     # --- Reminders ---
     def add_reminder(self, text: str, due_ts: float) -> int:
@@ -242,6 +266,11 @@ class LocalStore:
             )
             return cur.rowcount
 
+    def delete_memory_by_id(self, memory_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+            return cur.rowcount > 0
+
     # --- History ---
     def log_turn(self, mode: str, user_text: str, reply_text: str) -> None:
         with self._connect() as conn:
@@ -270,8 +299,10 @@ class LocalStore:
             "last", "our", "the", "and", "for", "are", "was", "mean", "all",
         }
         tokens = [
-            w for w in _re.findall(r"[a-z0-9]+", query.lower()) if len(w) >= 3 and w not in stop
+            w for w in _re.findall(r"[^\W_]+", query.lower()) if len(w) >= 2 and w not in stop
         ]
+        if not tokens:
+            return []
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, mode, user_text, reply_text, created_at FROM history ORDER BY id DESC LIMIT 2000"
@@ -281,7 +312,7 @@ class LocalStore:
         for r in rows:
             d = dict(r)
             hay = f"{d.get('user_text', '')} {d.get('reply_text', '')}".lower()
-            score = sum(1 for tok in tokens if tok in hay) if tokens else 1
+            score = sum(1 for tok in tokens if tok in hay)
             if score > 0:
                 ts = float(d.get("created_at") or 0.0)
                 if ts:
@@ -323,6 +354,11 @@ class LocalStore:
                 "SELECT id, name, streak, last_done_date FROM habits ORDER BY id DESC"
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def delete_habit(self, name: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM habits WHERE LOWER(name) = ?", (name.strip().lower(),))
+            return cur.rowcount > 0
 
     # --- Routines ---
     def save_routine(self, name: str, steps_text: str) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 
@@ -31,6 +32,7 @@ class HeyNovaVCRedistPlugin(NuitkaPluginBase):
     plugin_desc = "Bundle and validate official Microsoft Visual C++ CRT redistributable DLLs for HeyNova."
 
     def __init__(self):
+        super().__init__()
         self._crt_dir: Path | None = None
         self._crt_dlls: list[Path] = []
         self._emitted = False
@@ -62,13 +64,12 @@ class HeyNovaVCRedistPlugin(NuitkaPluginBase):
 
         self._ensure_crt_resolved()
         self._emitted = True
-        module_name = module.getFullName()
 
         for dll_path in self._crt_dlls:
             yield self.makeDllEntryPoint(
                 source_path=str(dll_path),
                 dest_path=dll_path.name,
-                module_name=module_name,
+                module_name=None,
                 package_name=None,
                 reason="Official Microsoft Visual C++ Redistributable CRT DLL",
             )
@@ -96,15 +97,20 @@ class HeyNovaVCRedistPlugin(NuitkaPluginBase):
         # never downgrades newer official VC\Redist CRT DLLs (while keeping Python 3.14's
         # newer vcruntime140*.dll when its version is already >= VC\Redist).
         for src_dll in self._crt_dlls:
-            dest_dll = dist_path / src_dll.name
             src_ver = get_pe_file_version(src_dll)
-            dest_ver = get_pe_file_version(dest_dll)
-            if src_ver is not None and (dest_ver is None or dest_ver < src_ver):
-                shutil.copy2(src_dll, dest_dll)
-                self.info(
-                    f"Upgraded {src_dll.name} in distribution root from "
-                    f"{format_version(dest_ver)} to {format_version(src_ver)}."
-                )
+            targets = [dist_path / src_dll.name] + [
+                p for p in dist_path.rglob(src_dll.name) if p != (dist_path / src_dll.name)
+            ]
+            for dest_dll in targets:
+                dest_ver = get_pe_file_version(dest_dll)
+                if src_ver is not None and (dest_ver is None or dest_ver < src_ver):
+                    if dest_dll.exists():
+                        os.chmod(dest_dll, stat.S_IWRITE)
+                    shutil.copy2(src_dll, dest_dll)
+                    self.info(
+                        f"Upgraded {dest_dll.relative_to(dist_path)} from "
+                        f"{format_version(dest_ver)} to {format_version(src_ver)}."
+                    )
 
         pyside6_dir = dist_path / "PySide6"
         if not any(pyside6_dir.rglob("qwindows.dll")):

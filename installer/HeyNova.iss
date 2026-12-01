@@ -10,21 +10,37 @@
 AppId={{8D6E4A12-9B3F-4E21-A5C0-778899AABBCC}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppComments=HeyNova — Ambient AI Desktop Companion & Voice Assistant
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
+DisableDirPage=auto
+DisableReadyPage=yes
 PrivilegesRequired=admin
-LicenseFile=..\docs\EULA.md
-InfoBeforeFile=..\docs\PRIVACY.md
+LicenseFile=..\docs\EULA.txt
 OutputDir=..\dist\installer
 OutputBaseFilename=HeyNova-Setup-{#MyAppVersion}
 SetupIconFile=..\assets\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName}
+WizardImageFile=wizard_banner.bmp
+WizardSmallImageFile=wizard_small.bmp
+WizardImageStretch=yes
+WizardResizable=no
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+SetupLogging=yes
 ChangesEnvironment=yes
+
+[Messages]
+WelcomeLabel1=Meet HeyNova
+WelcomeLabel2=Your ambient AI desktop companion — voice control, dictation, live music lyrics, Office & code automation, all in a sleek Dynamic Notch.%n%nClick Next to install HeyNova on your PC.
+FinishedHeadingLabel=HeyNova is ready
+FinishedLabel=HeyNova has been installed on your computer.%n%nClick Finish to launch the interactive first-run setup and personalize your Dynamic Notch.
+ClickFinish=Click Finish to start HeyNova.
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -46,11 +62,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 [Registry]
 Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletekey
 Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: "Path"; ValueData: "{app}"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "HeyNova"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startupicon
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "HeyNova"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startupicon
 
 [Run]
 ; Fresh installs auto-open Setup Wizard (cfg.setup_completed == False); upgrades launch straight in with preserved data
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName} now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName} now"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 var
@@ -161,7 +177,7 @@ begin
 
     if (OldUninstaller <> '') and FileExists(OldUninstaller) then
     begin
-      if not Exec(OldUninstaller, '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES', '', SW_HIDE, ewWaitUntilTerminated, ResCode) then
+      if (not Exec(OldUninstaller, '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES', '', SW_HIDE, ewWaitUntilTerminated, ResCode)) or (ResCode <> 0) then
       begin
         Result := 'Could not remove the previous version of HeyNova cleanly. Please close any open HeyNova windows and try again.';
         Exit;
@@ -169,8 +185,9 @@ begin
       Sleep(500);
     end;
 
-    { Remove any leftover application binaries only — never touch %LOCALAPPDATA%\HeyNova }
-    if (SafeOldDir <> '') and (Pos(UserDataDir, Lowercase(SafeOldDir)) <> 1) and DirExists(SafeOldDir) then
+    { Remove any leftover application binaries only — never touch %LOCALAPPDATA%\HeyNova or parent dirs }
+    if (SafeOldDir <> '') and (Pos(UserDataDir, Lowercase(SafeOldDir)) <> 1) and DirExists(SafeOldDir) and
+       (FileExists(AddBackslash(SafeOldDir) + 'HeyNova.exe') or FileExists(AddBackslash(SafeOldDir) + 'unins000.exe') or (Lowercase(ExtractFileName(SafeOldDir)) = 'heynova')) then
       DelTree(SafeOldDir, True, True, True);
   end;
 end;

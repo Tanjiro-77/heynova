@@ -99,8 +99,35 @@ def _split_tts_chunks(text: str, limit: int = 175) -> list[str]:
 
 
 def _clean_for_speech(text: str) -> str:
-    cleaned = _MARKDOWN_STRIP.sub("", text)
-    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    # Convert LaTeX/math delimiters & commands into clean spoken text before stripping symbols
+    cleaned = cleaned.replace("$$", "$")
+    cleaned = re.sub(r"\\text\{([^}]*)\}", r"\1", cleaned)
+    cleaned = re.sub(r"\\mathrm\{([^}]*)\}", r"\1", cleaned)
+    cleaned = re.sub(r"\\mathbf\{([^}]*)\}", r"\1", cleaned)
+    cleaned = re.sub(r"\\frac\{([^}]*)\}\{([^}]*)\}", r"\1 over \2", cleaned)
+    cleaned = re.sub(r"\\sqrt\{([^}]*)\}", r"square root of \1", cleaned)
+    for latex_tok, spoken_tok in (
+        (r"\\times", " times "),
+        (r"\\cdot", " times "),
+        (r"\\div", " divided by "),
+        (r"\\pm", " plus or minus "),
+        (r"\\approx", " approximately "),
+        (r"\\simeq", " approximately "),
+        (r"\\neq", " is not equal to "),
+        (r"\\leq", " is less than or equal to "),
+        (r"\\geq", " is greater than or equal to "),
+    ):
+        cleaned = re.sub(latex_tok + r"\b", spoken_tok, cleaned)
+    cleaned = re.sub(r"\^\{?2\}?(?!\d)", " squared", cleaned)
+    cleaned = re.sub(r"\^\{?3\}?(?!\d)", " cubed", cleaned)
+    cleaned = re.sub(r"\^\{([^}]+)\}", r" to the power of \1", cleaned)
+    cleaned = re.sub(r"\^(\d+)", r" to the power of \1", cleaned)
+    # Strip paired inline LaTeX ($...$) while preserving standalone currency like $50
+    cleaned = re.sub(r"\$([^$\n]+)\$", r" \1 ", cleaned)
+    cleaned = re.sub(r"\\([a-zA-Z]+)", " ", cleaned)
+    cleaned = re.sub(r"[`*_#>~{}\\]+", " ", cleaned)
+    cleaned = re.sub(r"\$(?!\d)", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
 
@@ -124,10 +151,12 @@ class VoicePlayer:
         self.on_speaking_changed = on_speaking_changed
         self.on_speaking_level = on_speaking_level
         self._stop_ev = threading.Event()
+        self._gen_lock = threading.Lock()
+        self._playback_gen = 0
         self._tmp_idx = 0
         self._clips: dict[str, dict[str, object]] = {}
         self._by_cue: dict[str, list[str]] = {}
-        self._queue: queue.Queue[tuple[str, object]] = queue.Queue()
+        self._queue: queue.Queue[tuple[int, str, object]] = queue.Queue()
         self._piper_voice = None
         self._piper_lock = threading.Lock()
         self._load_manifest()
@@ -187,7 +216,9 @@ class VoicePlayer:
 
     def stop_speaking(self) -> None:
         """Clear queued speech and interrupt current playback cleanly."""
-        self._stop_ev.set()
+        with self._gen_lock:
+            self._playback_gen += 1
+            self._stop_ev.set()
         while not self._queue.empty():
             try:
                 self._queue.get_nowait()
@@ -198,13 +229,18 @@ class VoicePlayer:
         except Exception:
             pass
 
+    def _enqueue(self, kind: str, payload: object) -> None:
+        with self._gen_lock:
+            gen = self._playback_gen
+            self._queue.put((gen, kind, payload))
+
     def play_clip(self, clip_id: str) -> bool:
         if not self.enabled:
             return False
         path = self._resolve_path(clip_id)
         if path is None:
             return False
-        self._queue.put(("files", [path]))
+        self._enqueue("files", [path])
         return True
 
     def play_sequence(self, clip_ids: list[str]) -> bool:
@@ -213,7 +249,7 @@ class VoicePlayer:
         paths = [p for cid in clip_ids if (p := self._resolve_path(cid)) is not None]
         if not paths:
             return False
-        self._queue.put(("files", paths))
+        self._enqueue("files", paths)
         return True
 
     def play_cue(self, cue: str) -> bool:
@@ -233,7 +269,7 @@ class VoicePlayer:
                 est_s = max(1.2, len(clean.split()) / 2.7)
                 on_audio_start(clean, est_s)
             return False
-        self._queue.put(("tts", (clean, on_audio_start)))
+        self._enqueue("tts", (clean, on_audio_start))
         return True
 
     def _decode_and_polish_pcm(self, wav_bytes: bytes) -> tuple[np.ndarray, int]:
@@ -336,16 +372,22 @@ class VoicePlayer:
 
     def _play_mp3_file_mci(self, mp3_path: Path, fire_start_cb=None, spoken_text: str = "") -> bool:
         """Play an MP3 natively via Windows winmm MCI with smooth mouth animation & instant interrupt."""
+        if self._stop_ev.is_set() or not self.enabled:
+            return False
         alias = f"novamp3_{self._tmp_idx}"
         self._tmp_idx ^= 1
         safe_path = str(mp3_path).replace('"', "")
         try:
             self._mci_cmd(f"close {alias}")
             err = ctypes.windll.winmm.mciSendStringW(f'open "{safe_path}" type mpegvideo alias {alias}', None, 0, 0)
-            if err != 0:
+            if err != 0 or self._stop_ev.is_set() or not self.enabled:
+                self._mci_cmd(f"close {alias}")
                 return False
             dur_str = self._mci_cmd(f"status {alias} length")
             dur_s = max(0.35, (int(dur_str) / 1000.0) if dur_str.isdigit() else max(1.0, len(spoken_text.split()) / 2.6))
+            if self._stop_ev.is_set() or not self.enabled:
+                self._mci_cmd(f"close {alias}")
+                return False
             if fire_start_cb is not None:
                 try:
                     fire_start_cb(spoken_text, dur_s)
@@ -385,6 +427,8 @@ class VoicePlayer:
 
             voice_name = _EDGE_VOICES.get(base_lang, _EDGE_VOICES["en"])
             asyncio.run(edge_tts.Communicate(text, voice=voice_name).save(str(mp3_tmp)))
+            if self._stop_ev.is_set() or not self.enabled:
+                return False
             if mp3_tmp.exists() and self._play_mp3_file_mci(mp3_tmp, fire_start_cb=on_audio_start, spoken_text=text):
                 return True
         except Exception:
@@ -418,6 +462,8 @@ class VoicePlayer:
         safe_wav = str(wav_tmp).replace("'", "''")
         ps = (
             "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+            "$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType=WindowsRuntime]; "
+            "$null = [Windows.Media.SpeechSynthesis.SpeechSynthesisStream, Windows.Media.SpeechSynthesis, ContentType=WindowsRuntime]; "
             "$synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer; "
             f"$v = $synth.AllVoices | Where-Object {{ $_.Language -like '{base_lang}*' }} | Select-Object -First 1; "
             "if ($v) { $synth.Voice = $v }; "
@@ -475,10 +521,13 @@ class VoicePlayer:
 
     def _playback_loop(self) -> None:
         while True:
-            kind, payload = self._queue.get()
+            item_gen, kind, payload = self._queue.get()
             if not self.enabled:
                 continue
-            self._stop_ev.clear()
+            with self._gen_lock:
+                if item_gen != self._playback_gen:
+                    continue
+                self._stop_ev.clear()
             try:
                 if kind == "files":
                     paths = list(payload)  # type: ignore[arg-type]

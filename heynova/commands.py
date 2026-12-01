@@ -11,7 +11,7 @@ import urllib.parse
 import webbrowser
 from dataclasses import dataclass
 
-from heynova import beast_tools, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, ultra_tools, word_live
+from heynova import apex_tools, beast_tools, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, ultra_tools, word_live
 from heynova.agent import NovaAgent
 from heynova.llm import LocalLLM
 from heynova.screen import capture_screen_png_b64, save_screenshot
@@ -199,6 +199,7 @@ class CommandRouter:
             focus_cb=focus_cb,
             hud_cb=hud_cb,
         )
+        self._active_routines: set[str] = set()
         self._chat_history: list[dict[str, str]] = self._load_persistent_history()
 
     def clear_chat_context(self) -> None:
@@ -323,7 +324,10 @@ class CommandRouter:
             return CommandResult(True, reply)
 
         # 1. Compound search: "open youtube and search for ..."
-        m_yt = re.match(r"^(?:open youtube and )?search youtube (?:for )?(.+)$", low)
+        m_yt = re.match(
+            r"^(?:open youtube and search(?:\s+youtube)?|search youtube)\s+(?:for\s+)?(.+)$",
+            low,
+        )
         if m_yt:
             q = urllib.parse.quote_plus(m_yt.group(1).strip())
             webbrowser.open(f"https://www.youtube.com/results?search_query={q}")
@@ -341,38 +345,39 @@ class CommandRouter:
         # 2. Open app / website
         if low.startswith("open "):
             target_name = low[5:].strip()
-            custom_sites = self.store.get_custom_sites()
-            if target_name in custom_sites:
-                webbrowser.open(custom_sites[target_name])
-                self.voice.play_cue("done")
-                return CommandResult(True, f"Opening {target_name}.")
-            custom_apps = self.store.get_custom_apps()
-            if target_name in custom_apps and _launch_target(custom_apps[target_name]):
-                self.voice.play_cue("done")
-                return CommandResult(True, f"Opening {target_name}.")
-            if target_name in WEB_APPS:
-                url, clip = WEB_APPS[target_name]
-                webbrowser.open(url)
-                self.voice.play_sequence(["lead_opening_c", clip])
-                return CommandResult(True, f"Opening {target_name.title()}.")
-            if target_name in APP_MAP:
-                if target_name == "spotify" and not is_spotify_installed():
-                    webbrowser.open("https://open.spotify.com")
-                    self.voice.speak_text("Spotify app is not installed, opening Spotify in your browser.")
-                    return CommandResult(True, "Opening Spotify Web Player.")
-                exe, clip = APP_MAP[target_name]
-                if _launch_target(exe):
+            if target_name not in {"teleprompter", "stopwatch", "new tab", "emojis"} and not target_name.startswith("bookmark "):
+                custom_sites = self.store.get_custom_sites()
+                if target_name in custom_sites:
+                    webbrowser.open(custom_sites[target_name])
+                    self.voice.play_cue("done")
+                    return CommandResult(True, f"Opening {target_name}.")
+                custom_apps = self.store.get_custom_apps()
+                if target_name in custom_apps and _launch_target(custom_apps[target_name]):
+                    self.voice.play_cue("done")
+                    return CommandResult(True, f"Opening {target_name}.")
+                if target_name in WEB_APPS:
+                    url, clip = WEB_APPS[target_name]
+                    webbrowser.open(url)
                     self.voice.play_sequence(["lead_opening_c", clip])
                     return CommandResult(True, f"Opening {target_name.title()}.")
-            if " " not in target_name and re.search(r"\.[a-z]{2,}(?:/|$)", target_name):
-                url = target_name if target_name.startswith("http") else f"https://{target_name}"
-                webbrowser.open(url)
-                self.voice.play_cue("done")
-                return CommandResult(True, f"Opening {target_name}.")
-            ok_app, app_msg = ultra_tools.find_and_launch_installed_app(target_name)
-            if ok_app:
-                self.voice.speak_text(app_msg)
-                return CommandResult(True, app_msg)
+                if target_name in APP_MAP:
+                    if target_name == "spotify" and not is_spotify_installed():
+                        webbrowser.open("https://open.spotify.com")
+                        self.voice.speak_text("Spotify app is not installed, opening Spotify in your browser.")
+                        return CommandResult(True, "Opening Spotify Web Player.")
+                    exe, clip = APP_MAP[target_name]
+                    if _launch_target(exe):
+                        self.voice.play_sequence(["lead_opening_c", clip])
+                        return CommandResult(True, f"Opening {target_name.title()}.")
+                if " " not in target_name and re.search(r"\.[a-z]{2,}(?:/|$)", target_name):
+                    url = target_name if target_name.startswith("http") else f"https://{target_name}"
+                    webbrowser.open(url)
+                    self.voice.play_cue("done")
+                    return CommandResult(True, f"Opening {target_name}.")
+                ok_app, app_msg = ultra_tools.find_and_launch_installed_app(target_name)
+                if ok_app:
+                    self.voice.speak_text(app_msg)
+                    return CommandResult(True, app_msg)
 
         # 3. Media, Direct Music Playback & Volume
         if low in {
@@ -391,11 +396,11 @@ class CommandRouter:
             return CommandResult(True, "Stopped ambient sound.")
 
         m_amb = re.match(
-            r"^(?:play|start)\s+(?:some\s+)?(rain|brown|pink|ocean|white|ambient|focus)\s*(?:noise|sounds?|waves?|audio)?$",
+            r"^(?:play|start)\s+(?:some\s+)?(?:(rain|brown|pink|ocean|white|ambient)\s*(?:noise|sounds?|waves?|audio)?|(focus)\s+(?:noise|sounds?|waves?|audio))$",
             low,
         )
         if m_amb:
-            kind = m_amb.group(1)
+            kind = m_amb.group(1) or m_amb.group(2)
             if kind == "ambient":
                 kind = "rain"
             res_amb = mega_tools.start_ambient_sound(kind)
@@ -448,7 +453,11 @@ class CommandRouter:
             self.voice.speak_text(msg)
             return CommandResult(ok, msg)
 
-        if "weather" in low:
+        _note_or_meta_prefixes = (
+            "add task ", "new task ", "todo ", "add note ", "note ", "remember ",
+            "journal ", "add to journal ", "journal entry ", "translate ", "save snippet ",
+        )
+        if "weather" in low and not low.startswith(_note_or_meta_prefixes):
             m_city = re.search(r"weather\s+(?:in|for|at)\s+(.+)$", low)
             city = m_city.group(1).strip() if m_city else ""
             ok, msg = fetch_weather(city)
@@ -510,9 +519,22 @@ class CommandRouter:
                 self.voice.play_cue("done")
                 return CommandResult(True, f"Brightness set to {val}%.")
             return CommandResult(False, str(res_b.get("error") or "Could not change brightness."))
-        if any(k in low for k in ("battery", "charging status", "am i charging", "power status")):
+        if low in {
+            "battery",
+            "battery level",
+            "battery percent",
+            "battery percentage",
+            "battery status",
+            "charging status",
+            "am i charging",
+            "power status",
+        }:
             bat = pc_tools.get_battery_status()
             if bat.get("ok"):
+                if not bat.get("has_battery", True):
+                    txt = "Desktop PC running on AC power (no internal battery)."
+                    self.voice.speak_text(txt)
+                    return CommandResult(True, txt)
                 pct = int(bat["percent"])
                 plugged = bool(bat["ac_plugged"])
                 txt = f"{'Charging' if plugged else 'On battery'} • {pct}%"
@@ -546,12 +568,12 @@ class CommandRouter:
                 return CommandResult(True, "Teleprompter closed.")
 
         # 4. Time & Date
-        if "what time" in low or low == "time":
+        if ("what time" in low or low == "time") and not re.search(r"\btime\s+in\s+", low) and not low.startswith(_note_or_meta_prefixes):
             now = dt.datetime.now()
             reply = f"It's {now.strftime('%I:%M %p').lstrip('0')}."
             self.voice.speak_text(reply)
             return CommandResult(True, reply)
-        if "what date" in low or "today's date" in low or "what day" in low:
+        if ("what date" in low or "today's date" in low or "what day" in low) and not low.startswith(_note_or_meta_prefixes):
             now = dt.datetime.now()
             reply = f"Today is {now.strftime('%A, %B %d, %Y')}."
             self.voice.speak_text(reply)
@@ -559,13 +581,21 @@ class CommandRouter:
 
         # 5. Screenshot
         if "take a screenshot" in low or low == "screenshot":
-            saved = save_screenshot()
-            self.voice.play_cue("done")
-            return CommandResult(True, f"Saved screenshot to {saved.name}.")
+            try:
+                saved = save_screenshot()
+                self.voice.play_cue("done")
+                return CommandResult(True, f"Saved screenshot to {saved.name}.")
+            except Exception as exc:
+                self.voice.play_cue("cannot")
+                return CommandResult(False, f"Could not capture screenshot: {exc}")
 
         # 6. Screen understanding (vision LLM)
         if any(p in low for p in ("on my screen", "this screen", "this error", "summarize this page")):
-            b64 = capture_screen_png_b64()
+            try:
+                b64 = capture_screen_png_b64()
+            except Exception as exc:
+                self.voice.play_cue("cannot")
+                return CommandResult(False, f"Could not capture screen: {exc}")
             answer = self.llm.ask_with_image(raw, b64)
             if answer:
                 self.voice.speak_text(answer)
@@ -649,20 +679,23 @@ class CommandRouter:
             return CommandResult(True, f"Forgot {count} item(s) matching '{kw}'.")
 
         # 7b. Focus Timer, Habits, Routines, Snippets, Dictionary, Dark Mode & Daily Briefing
-        if low in {"good morning", "daily briefing", "briefing", "start my day"}:
-            now = dt.datetime.now()
-            _ok_w, weather_txt = fetch_weather("")
-            tasks = self.store.list_tasks()
-            habits = self.store.list_habits()
-            parts = [
-                f"Good morning! It's {now.strftime('%A, %B %d, %I:%M %p')}.",
-                weather_txt if _ok_w else "",
-                f"You have {len(tasks)} open task(s).",
-                f"Tracking {len(habits)} habit(s)." if habits else "",
-            ]
-            brief = " ".join(p for p in parts if p)
+        if low in {
+            "good morning",
+            "daily briefing",
+            "morning briefing",
+            "evening briefing",
+            "give me my daily briefing",
+            "my briefing",
+            "briefing",
+            "start my day",
+            "save daily briefing",
+        }:
+            br = apex_tools.build_daily_briefing(self.store, save_to_desktop=("save" in low))
+            brief = str(br.get("summary") or "Briefing ready.")
+            if br.get("saved_path"):
+                brief += " Saved copy to Desktop."
             self.voice.speak_text(brief)
-            return CommandResult(True, brief)
+            return CommandResult(bool(br.get("ok")), brief)
 
         if any(k in low for k in ("stop focus", "cancel focus", "end focus", "stop timer")):
             if self.focus_cb is not None:
@@ -721,12 +754,22 @@ class CommandRouter:
             steps_text = self.store.get_routine(r_name)
             if not steps_text:
                 return CommandResult(False, f"No routine named '{r_name}'.")
-            results = []
-            for step in re.split(r",|\band then\b|\bthen\b", steps_text, flags=re.I):
-                s = step.strip()
-                if s:
-                    results.append(self.execute(s).reply)
-            return CommandResult(True, f"Routine '{r_name}': " + " | ".join(results))
+            key_r = r_name.lower()
+            if key_r in self._active_routines:
+                return CommandResult(False, f"Routine '{r_name}' cannot call itself recursively.")
+            self._active_routines.add(key_r)
+            try:
+                results: list[str] = []
+                step_oks: list[bool] = []
+                for step in re.split(r",|\band then\b|\bthen\b", steps_text, flags=re.I):
+                    s = step.strip()
+                    if s:
+                        step_res = self.execute(s)
+                        results.append(step_res.reply)
+                        step_oks.append(bool(step_res.ok))
+                return CommandResult(any(step_oks), f"Routine '{r_name}': " + " | ".join(results))
+            finally:
+                self._active_routines.discard(key_r)
 
         if low.startswith("add habit "):
             h_name = raw[10:].strip()
@@ -743,13 +786,15 @@ class CommandRouter:
                 self.voice.speak_text(reply)
                 return CommandResult(True, reply)
 
-        m_snip = re.match(r"^save snippet (.+?) as (.+)$", raw, flags=re.I)
+        clean_raw = raw.rstrip(" .!?।。！？")
+
+        m_snip = re.match(r"^save snippet (.+?) as (.+)$", clean_raw, flags=re.I)
         if m_snip:
             self.store.save_snippet(m_snip.group(1), m_snip.group(2))
             self.voice.play_cue("done")
             return CommandResult(True, f"Saved snippet '{m_snip.group(1).strip()}'.")
 
-        m_dict = re.match(r"^always spell (.+?) as (.+)$", raw, flags=re.I)
+        m_dict = re.match(r"^always spell (.+?) as (.+)$", clean_raw, flags=re.I)
         if m_dict:
             self.store.add_dictionary_word(m_dict.group(1), m_dict.group(2))
             self.voice.play_cue("done")
@@ -860,9 +905,12 @@ class CommandRouter:
 
         if low in {"pick color", "pick cursor color", "what color is under my mouse", "color picker"}:
             col = pro_tools.pick_cursor_color()
-            msg = f"Color is {col['hex']}, copied to clipboard."
+            if col.get("ok"):
+                msg = f"Color is {col['hex']}, copied to clipboard."
+            else:
+                msg = str(col.get("error") or "Could not pick color under cursor.")
             self.voice.speak_text(msg)
-            return CommandResult(True, msg)
+            return CommandResult(bool(col.get("ok")), msg)
 
         if low in {"generate password", "create a password", "strong password"}:
             super_tools.generate_password(16, True)
@@ -886,18 +934,13 @@ class CommandRouter:
             self.voice.speak_text(msg)
             return CommandResult(ok_c, msg)
 
-        if any(k in low for k in ("news", "headlines", "latest news")):
+        if any(k in low for k in ("news", "headlines", "latest news")) and not low.startswith(_note_or_meta_prefixes):
             topic = re.sub(r"^(?:tell me|get|latest|top)?\s*(?:news|headlines)\s*(?:about|on|for)?\s*", "", low).strip()
             nw = super_tools.get_news_headlines(topic)
             if nw.get("ok") and nw.get("headlines"):
                 msg = "Top headlines: " + "; ".join(nw["headlines"][:3])
                 self.voice.speak_text(msg)
                 return CommandResult(True, msg)
-
-        ok_m, math_msg = beast_tools.calculate_or_convert(raw)
-        if ok_m:
-            self.voice.speak_text(math_msg)
-            return CommandResult(True, math_msg)
 
         m_def = re.match(r"^(?:define|definition of|meaning of|what does)\s+([a-zA-Z-]+)(?:\s+mean)?$", low)
         if m_def:
@@ -930,16 +973,6 @@ class CommandRouter:
             if ok_dt:
                 self.voice.speak_text(dt_msg)
                 return CommandResult(True, dt_msg)
-
-        if low in {"organize downloads", "clean downloads", "sort downloads"}:
-            res_o = ultra_tools.organize_folder("downloads", confirm_cb=self.agent.confirm_cb)
-            msg = (
-                f"Organized {res_o.get('moved_files', 0)} files into folders inside Downloads."
-                if res_o.get("ok")
-                else str(res_o.get("error") or "Cancelled.")
-            )
-            self.voice.speak_text(msg)
-            return CommandResult(bool(res_o.get("ok")), msg)
 
         if low in {"organize downloads", "clean downloads", "sort downloads"}:
             res_o = ultra_tools.organize_folder("downloads", confirm_cb=self.agent.confirm_cb)
@@ -1044,7 +1077,11 @@ class CommandRouter:
         if m_exp:
             amt = float(m_exp.group(1))
             cat = m_exp.group(2).strip()
-            mega_tools.add_expense(amt, category=cat, note=raw)
+            ex_res = mega_tools.add_expense(amt, category=cat, note=raw)
+            if not ex_res.get("ok"):
+                msg = str(ex_res.get("error") or "Could not log expense.")
+                self.voice.speak_text(msg)
+                return CommandResult(False, msg)
             msg = f"Logged expense of {amt:g} on {cat}."
             self.voice.speak_text(msg)
             return CommandResult(True, msg)
@@ -1084,7 +1121,7 @@ class CommandRouter:
                 self.voice.speak_text(msg)
                 return CommandResult(True, msg)
 
-        m_trl = re.match(r"^translate\s+(.+?)\s+(?:to|into)\s+([a-zA-Z]+)$", raw, flags=re.I)
+        m_trl = re.match(r"^translate\s+(.+?)\s+(?:to|into)\s+([a-zA-Z]+)$", clean_raw, flags=re.I)
         if m_trl and "clipboard" not in m_trl.group(1).lower():
             ok_t, tr_msg = mega_tools.translate_text_quick(self.llm, m_trl.group(1), m_trl.group(2))
             self.voice.speak_text(tr_msg)
@@ -1125,7 +1162,7 @@ class CommandRouter:
             self.voice.speak_text(msg)
             return CommandResult(bool(au.get("ok")), msg)
 
-        m_bm = re.match(r"^(?:save\s+)?bookmark\s+(.+?)\s+(https?://\S+|\S+\.\S+)$", raw, flags=re.I)
+        m_bm = re.match(r"^(?:save\s+)?bookmark\s+(.+?)\s+(https?://\S+|\S+\.\S+)$", clean_raw, flags=re.I)
         if m_bm:
             bm = hyper_tools.save_bookmark(m_bm.group(1), m_bm.group(2))
             msg = f"Saved bookmark {bm['title']}."
@@ -1167,8 +1204,11 @@ class CommandRouter:
             return CommandResult(True, msg)
 
         if low in {"unix timestamp", "current timestamp", "epoch time"}:
-            ts = hyper_tools.developer_toolkit("timestamp", "")
-            msg = f"Current Unix timestamp is {ts['unix']}, copied to clipboard."
+            now_ts = int(time.time())
+            from heynova.win_target import _set_clipboard_text as _copy_clip
+
+            _copy_clip(str(now_ts))
+            msg = f"Current Unix timestamp is {now_ts}, copied to clipboard."
             self.voice.speak_text(msg)
             return CommandResult(True, msg)
 
@@ -1225,46 +1265,159 @@ class CommandRouter:
                 self.voice.speak_text(reply_msg)
                 return CommandResult(True, reply_msg)
 
-        # 8. Agentic PC + File Control & Conversational AI (Total Recall across ALL talks)
+        # 7f. Apex Power Tools (Drives, Bluetooth, Voice Memo, Palette, Transforms, Web/Port)
+        if low in {
+            "disk space",
+            "check disk space",
+            "storage drives",
+            "drive space",
+            "analyze drives",
+            "how much storage do i have",
+        }:
+            dv = apex_tools.analyze_disk_drives()
+            msg = str(dv.get("summary") if dv.get("ok") else dv.get("error"))
+            self.voice.speak_text(msg)
+            return CommandResult(bool(dv.get("ok")), msg)
+
+        if low in {
+            "bluetooth devices",
+            "list bluetooth devices",
+            "connected bluetooth",
+            "check bluetooth",
+        }:
+            bt = apex_tools.list_bluetooth_devices()
+            msg = str(bt.get("summary") if bt.get("ok") else bt.get("error"))
+            self.voice.speak_text(msg)
+            return CommandResult(bool(bt.get("ok")), msg)
+
+        if low in {
+            "battery health",
+            "battery details",
+            "check battery health",
+            "how is my battery",
+        }:
+            bh = apex_tools.get_battery_health_detail()
+            msg = str(bh.get("summary") if bh.get("ok") else bh.get("error"))
+            self.voice.speak_text(msg)
+            return CommandResult(bool(bh.get("ok")), msg)
+
+        if low in {
+            "color palette",
+            "screen colors",
+            "extract screen colors",
+            "pick color palette",
+            "extract colors from screen",
+        }:
+            pal = apex_tools.extract_image_palette("")
+            if pal.get("ok"):
+                msg = f"Top screen colors copied: {', '.join(pal['hex_list'])}."
+            else:
+                msg = str(pal.get("error") or "Could not extract palette.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(pal.get("ok")), msg)
+
+        m_memo = re.match(
+            r"^(?:record\s+(?:a\s+)?voice\s+memo|voice\s+memo)(?:\s+(?:for\s+)?(\d+)\s*(?:s|sec|secs|seconds)?)?$",
+            low,
+        )
+        if m_memo:
+            secs = int(m_memo.group(1)) if m_memo.group(1) else 8
+            vm = apex_tools.record_voice_memo(seconds=secs)
+            msg = (
+                f"Saved {vm['duration_seconds']} second voice memo to {vm['path']}."
+                if vm.get("ok")
+                else str(vm.get("error"))
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(bool(vm.get("ok")), msg)
+
+        m_pdf_imgs = re.match(
+            r"^(?:convert|combine|merge)\s+(screenshots|desktop|pictures|downloads)\s+(?:images\s+)?(?:to|into)\s+pdf$",
+            low,
+        )
+        if m_pdf_imgs or low in {"images to pdf", "screenshots to pdf"}:
+            src_folder = m_pdf_imgs.group(1) if m_pdf_imgs else "screenshots"
+            res_pdf = apex_tools.images_to_pdf(src_folder)
+            msg = (
+                f"Created {res_pdf['pages']}-page PDF at {res_pdf['path']}."
+                if res_pdf.get("ok")
+                else str(res_pdf.get("error"))
+            )
+            self.voice.speak_text(msg)
+            return CommandResult(bool(res_pdf.get("ok")), msg)
+
+        _clip_modes = {
+            "uppercase clipboard": "uppercase",
+            "clipboard uppercase": "uppercase",
+            "lowercase clipboard": "lowercase",
+            "clipboard lowercase": "lowercase",
+            "titlecase clipboard": "titlecase",
+            "snake case clipboard": "snake_case",
+            "camel case clipboard": "camel_case",
+            "sort clipboard lines": "sort_lines",
+            "dedupe clipboard lines": "dedupe_lines",
+            "remove blank lines": "strip_blank_lines",
+            "extract emails from clipboard": "extract_emails",
+            "extract urls from clipboard": "extract_urls",
+            "clipboard stats": "word_stats",
+        }
+        if low in _clip_modes:
+            tr = apex_tools.transform_clipboard_text(_clip_modes[low])
+            if tr.get("ok"):
+                if tr.get("mode") == "word_stats":
+                    msg = f"Clipboard has {tr['words']} words, {tr['lines']} lines, and {tr['characters']} characters."
+                else:
+                    msg = f"Transformed clipboard using {tr['mode'].replace('_', ' ')} and copied the result."
+            else:
+                msg = str(tr.get("error") or "Transform failed.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(tr.get("ok")), msg)
+
+        m_site_ping = re.match(
+            r"^(?:check|ping|is)\s+(?:website\s+|site\s+)?([a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:/[^\s]*)?)(?:\s+up|\s+online|\s+status)?\??$",
+            low,
+        )
+        if m_site_ping:
+            st = apex_tools.check_website_status(m_site_ping.group(1))
+            if st.get("ok"):
+                state = "up" if st.get("up") else f"returning HTTP {st.get('status_code')}"
+                msg = f"{m_site_ping.group(1)} is {state} (HTTP {st['status_code']} in {st['latency_ms']} ms)."
+            else:
+                msg = f"{m_site_ping.group(1)} could not be reached: {st.get('error')}"
+            self.voice.speak_text(msg)
+            return CommandResult(bool(st.get("ok")), msg)
+
+        m_kill_port = re.match(r"^(?:kill|stop|free)\s+(?:process\s+on\s+)?port\s+(\d+)$", low)
+        if m_kill_port:
+            kp = apex_tools.kill_process_on_port(int(m_kill_port.group(1)), confirm_cb=self.agent.confirm_cb)
+            if kp.get("ok"):
+                msg = f"Stopped {kp['process']} (PID {kp['pid']}) on port {kp['port']}."
+            else:
+                msg = str(kp.get("error") or "Could not stop port process.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(kp.get("ok")), msg)
+
+        ok_m, math_msg = beast_tools.calculate_or_convert(raw)
+        if ok_m:
+            self.voice.speak_text(math_msg)
+            return CommandResult(True, math_msg)
+
+        # 8. Agentic PC + File Control & Conversational AI (Gemini + Local Unlimited fallback)
         memories = [m.fact for m in self.store.list_memories(limit=150)]
         recalled = self.store.search_history(raw, limit=12)
-        if self.llm.provider == "gemini":
-            reply = self.agent.run(
-                raw,
-                history=self._chat_history[-24:],
-                memories=memories,
-                user_title=self.user_title,
-                recalled_turns=recalled,
-                language=self.language,
-            )
-        else:
-            mem_context = "\n".join(f"- {m}" for m in memories[:60])
-            rec_context = "\n".join(
-                f"- [{t.get('when', '')}] User: {t.get('user_text', '')} -> Nova: {t.get('reply_text', '')}"
-                for t in recalled[:6]
-            )
-            lang_line = (
-                f"Reply naturally in '{self.language}'."
-                if self.language and self.language != "auto"
-                else "Reply naturally in the exact language the user spoke (English, Hindi, Japanese, etc.)."
-            )
-            sys_prompt = (
-                "You are HeyNova, a friendly, natural, spoken Windows voice assistant made by Arnav Khari. "
-                "If asked who made or created you, say you were made by Arnav Khari. "
-                + lang_line
-                + " Reply concisely in plain spoken text (1 to 3 short sentences unless asked for detail), "
-                "without markdown bullets or code formatting."
-            )
-            if mem_context:
-                sys_prompt += f"\nUser memories:\n{mem_context}"
-            if rec_context:
-                sys_prompt += f"\nRelevant earlier talks:\n{rec_context}"
-            reply = self.llm.chat(sys_prompt, raw, max_tokens=220, history=self._chat_history[-16:])
+        reply = self.agent.run(
+            raw,
+            history=self._chat_history[-24:],
+            memories=memories,
+            user_title=self.user_title,
+            recalled_turns=recalled,
+            language=self.language,
+        )
 
         if reply:
             self.voice.speak_text(reply)
             return CommandResult(True, reply)
 
         self.voice.play_cue("cannot")
-        reason = self.llm.last_error or "AI engine is not configured."
+        reason = self.llm.last_error or "AI engine is not configured. Open Settings to add a Gemini key or connect Ollama."
         return CommandResult(False, reason)

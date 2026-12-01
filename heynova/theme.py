@@ -1,4 +1,4 @@
-"""Unified Apple-clean light theme (matching onboarding) + shared widgets for HeyNova."""
+"""Unified Apple-clean light theme + shared widgets for HeyNova."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 APPLE_LIGHT_QSS = """
 QDialog, QMessageBox, QInputDialog {
-    background-color: #F8FAFC;
+    background-color: #F4F7FB;
     color: #0F172A;
     font-family: 'Segoe UI Variable', 'Segoe UI';
     font-size: 12.5px;
@@ -35,13 +35,17 @@ QLineEdit, QComboBox, QListWidget, QTextEdit {
     color: #0F172A;
     border: 1px solid #CBD5E1;
     border-radius: 11px;
-    padding: 7px 10px;
+    padding: 7px 11px;
     selection-background-color: #18181B;
     selection-color: #FFFFFF;
 }
 
-QLineEdit:focus, QComboBox:focus, QListWidget:focus {
-    border: 1.5px solid #18181B;
+QLineEdit:hover, QComboBox:hover {
+    border-color: #94A3B8;
+}
+
+QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTextEdit:focus {
+    border: 1.5px solid #0EA5E9;
 }
 
 QComboBox::drop-down {
@@ -55,8 +59,9 @@ QComboBox QAbstractItemView {
     border: 1px solid #CBD5E1;
     selection-background-color: #18181B;
     selection-color: #FFFFFF;
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 4px;
+    outline: none;
 }
 
 QPushButton {
@@ -70,6 +75,17 @@ QPushButton {
 
 QPushButton:hover {
     background-color: #E2E8F0;
+    border-color: #CBD5E1;
+}
+
+QPushButton:pressed {
+    background-color: #CBD5E1;
+}
+
+QPushButton:disabled {
+    background-color: #F1F5F9;
+    color: #94A3B8;
+    border-color: #E2E8F0;
 }
 
 QPushButton#PrimaryBtn {
@@ -85,6 +101,47 @@ QPushButton#PrimaryBtn:hover {
     background-color: #27272A;
 }
 
+QPushButton#PrimaryBtn:pressed {
+    background-color: #09090B;
+}
+
+QPushButton#SoftBtn {
+    background-color: #EEF2FF;
+    color: #1E293B;
+    border: 1px solid #E0E7FF;
+    border-radius: 13px;
+    padding: 6px 13px;
+    font-weight: 600;
+}
+
+QPushButton#SoftBtn:hover {
+    background-color: #E0E7FF;
+}
+
+QPushButton#DangerBtn {
+    background-color: #FEF2F2;
+    color: #DC2626;
+    border: 1px solid #FECACA;
+    border-radius: 13px;
+    padding: 6px 13px;
+    font-weight: 600;
+}
+
+QPushButton#DangerBtn:hover {
+    background-color: #FEE2E2;
+}
+
+QProgressBar {
+    background-color: #E2E8F0;
+    border: none;
+    border-radius: 4px;
+}
+
+QProgressBar::chunk {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #6366F1);
+    border-radius: 4px;
+}
+
 QSlider::groove:horizontal {
     height: 5px;
     background: #E2E8F0;
@@ -92,13 +149,13 @@ QSlider::groove:horizontal {
 }
 
 QSlider::sub-page:horizontal {
-    background: #18181B;
+    background: #0EA5E9;
     border-radius: 2.5px;
 }
 
 QSlider::handle:horizontal {
     background: #FFFFFF;
-    border: 2px solid #18181B;
+    border: 2px solid #0F172A;
     width: 15px;
     height: 15px;
     margin: -6px 0;
@@ -138,12 +195,13 @@ QListWidget {
     background-color: #F8FAFC;
     border: 1px solid #E2E8F0;
     border-radius: 12px;
-    padding: 4px;
+    padding: 5px;
+    outline: none;
 }
 
 QListWidget::item {
-    padding: 8px 10px;
-    border-radius: 8px;
+    padding: 9px 11px;
+    border-radius: 9px;
     margin: 2px 0;
 }
 
@@ -190,6 +248,10 @@ QScrollBar::handle:vertical {
     background: #CBD5E1;
     border-radius: 4px;
     min-height: 24px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #94A3B8;
 }
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {

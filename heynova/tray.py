@@ -43,7 +43,8 @@ def create_tray(
     tray = QSystemTrayIcon(_load_tray_icon(assets_dir), app)
     tray.setToolTip("HeyNova (Listening for 'Hey Nova')")
 
-    menu = QMenu()
+    menu = QMenu(pill)
+    tray._context_menu = menu  # keep explicit Python ref for Qt tray lifetime
     if on_show is not None:
         show_action = QAction("Wake / Show HeyNova", menu)
         show_action.triggered.connect(on_show)

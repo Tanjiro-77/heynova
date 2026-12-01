@@ -11,6 +11,19 @@ from PySide6.QtCore import QObject, Signal
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
+user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+user32.RegisterHotKey.restype = wintypes.BOOL
+user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.UnregisterHotKey.restype = wintypes.BOOL
+user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+user32.PeekMessageW.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = wintypes.BOOL
+user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostThreadMessageW.restype = wintypes.BOOL
+kernel32.GetCurrentThreadId.argtypes = []
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
 
@@ -46,6 +59,8 @@ def parse_hotkey(spec: str) -> tuple[int, int] | None:
             mods |= MOD_SHIFT
         elif mod in {"WIN", "SUPER"}:
             mods |= MOD_WIN
+        else:
+            return None
 
     if key_part in _VK_MAP:
         return mods, _VK_MAP[key_part]
@@ -94,9 +109,11 @@ class HotkeyManager(QObject):
             if ok:
                 id_to_action[idx] = action
 
+        msg = wintypes.MSG()
+        # Force creation of a Win32 message queue before signaling ready so stop() never races
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
         self._ready.set()
 
-        msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_HOTKEY:
                 action = id_to_action.get(int(msg.wParam))

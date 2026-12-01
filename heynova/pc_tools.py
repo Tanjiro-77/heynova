@@ -38,21 +38,23 @@ _BLOCKED_UI_WORDS = ("buy", "pay", "purchase", "checkout", "place order", "send"
 
 
 def resolve_user_path(raw_path: str) -> Path:
-    """Resolve friendly shortcuts ('desktop', 'documents', 'downloads') or full paths."""
+    """Resolve friendly shortcuts ('desktop', 'documents', 'downloads', 'pictures') or full paths."""
     cleaned = raw_path.strip().strip('"').strip("'")
     low = cleaned.lower().replace("\\", "/")
 
     home = Path.home()
-    onedrive = Path(os.environ.get("OneDrive", str(home / "OneDrive")))
+    onedrive = Path(os.environ.get("OneDrive") or str(home / "OneDrive"))
 
     desktop = onedrive / "Desktop" if (onedrive / "Desktop").exists() else home / "Desktop"
     documents = onedrive / "Documents" if (onedrive / "Documents").exists() else home / "Documents"
+    pictures = onedrive / "Pictures" if (onedrive / "Pictures").exists() else home / "Pictures"
     downloads = home / "Downloads"
 
     roots = {
         "desktop": desktop,
         "documents": documents,
         "downloads": downloads,
+        "pictures": pictures,
         "home": home,
     }
 
@@ -60,7 +62,8 @@ def resolve_user_path(raw_path: str) -> Path:
         if low == alias:
             return root
         if low.startswith(alias + "/"):
-            return root / cleaned[len(alias) + 1 :]
+            sub = cleaned[len(alias) + 1 :].lstrip("/\\")
+            return root / sub if sub else root
 
     p = Path(cleaned).expanduser()
     if not p.is_absolute():
@@ -75,15 +78,26 @@ def list_directory(path: str = "desktop") -> dict[str, object]:
     if not target.is_dir():
         return {"ok": False, "error": f"Not a directory: {target}"}
 
+    def _sort_key(entry: Path) -> tuple[bool, str]:
+        try:
+            is_d = entry.is_dir()
+        except OSError:
+            is_d = False
+        return (not is_d, entry.name.lower())
+
     items = []
-    for entry in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:60]:
-        items.append(
-            {
-                "name": entry.name,
-                "type": "dir" if entry.is_dir() else "file",
-                "size": entry.stat().st_size if entry.is_file() else 0,
-            }
-        )
+    try:
+        entries = sorted(target.iterdir(), key=_sort_key)[:60]
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)}
+    for entry in entries:
+        try:
+            is_d = entry.is_dir()
+            sz = entry.stat().st_size if (not is_d and entry.is_file()) else 0
+        except OSError:
+            is_d = False
+            sz = 0
+        items.append({"name": entry.name, "type": "dir" if is_d else "file", "size": sz})
     return {"ok": True, "path": str(target), "items": items}
 
 
@@ -167,12 +181,18 @@ def launch_app_or_file(target: str) -> dict[str, object]:
             webbrowser.open("https://open.spotify.com")
             return {"ok": True, "opened": "https://open.spotify.com", "note": "Spotify desktop app not installed; opened Spotify Web."}
     if t.startswith(("http://", "https://")):
-        webbrowser.open(t)
-        return {"ok": True, "opened": t}
+        try:
+            webbrowser.open(t)
+            return {"ok": True, "opened": t}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
     resolved = resolve_user_path(t)
     if resolved.exists():
-        os.startfile(str(resolved))  # noqa: S606
-        return {"ok": True, "opened": str(resolved)}
+        try:
+            os.startfile(str(resolved))  # noqa: S606
+            return {"ok": True, "opened": str(resolved)}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
     try:
         os.startfile(t)  # noqa: S606
         return {"ok": True, "opened": t}
@@ -242,10 +262,10 @@ def get_system_stats() -> dict[str, object]:
 
     class SYSTEM_POWER_STATUS(ctypes.Structure):
         _fields_ = [
-            ("ACLineStatus", ctypes.c_byte),
-            ("BatteryFlag", ctypes.c_byte),
-            ("BatteryLifePercent", ctypes.c_byte),
-            ("SystemStatusFlag", ctypes.c_byte),
+            ("ACLineStatus", ctypes.c_ubyte),
+            ("BatteryFlag", ctypes.c_ubyte),
+            ("BatteryLifePercent", ctypes.c_ubyte),
+            ("SystemStatusFlag", ctypes.c_ubyte),
             ("BatteryLifeTime", ctypes.c_ulong),
             ("BatteryFullLifeTime", ctypes.c_ulong),
         ]
@@ -338,17 +358,20 @@ foreach ($el in $all) {{
 Write-Output "ERR:Control not found"
 exit 1
 """
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps_script],
-        capture_output=True,
-        text=True,
-        timeout=8,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    out = res.stdout.strip()
-    if out.startswith("OK:"):
-        return {"ok": True, "clicked": out[3:]}
-    return {"ok": False, "error": out[4:] if out.startswith("ERR:") else (res.stderr.strip() or "Click failed")}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        out = res.stdout.strip()
+        if out.startswith("OK:"):
+            return {"ok": True, "clicked": out[3:]}
+        return {"ok": False, "error": out[4:] if out.startswith("ERR:") else (res.stderr.strip() or "Click failed")}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def web_search(query: str) -> dict[str, object]:
@@ -495,37 +518,55 @@ def delete_path_confirmed(path: str, confirm_cb=None) -> dict[str, object]:
 
 def list_open_windows() -> dict[str, object]:
     """Return visible top-level window titles on Windows."""
+    from ctypes import wintypes
+
     titles: list[dict[str, object]] = []
-    EnumWindows = ctypes.windll.user32.EnumWindows
-    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-    IsWindowVisible = ctypes.windll.user32.IsWindowVisible
-    GetWindowTextLengthW = ctypes.windll.user32.GetWindowTextLengthW
-    GetWindowTextW = ctypes.windll.user32.GetWindowTextW
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    u32.EnumWindows.argtypes = [EnumWindowsProc, wintypes.LPARAM]
+    u32.EnumWindows.restype = wintypes.BOOL
+    u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    u32.IsWindowVisible.restype = wintypes.BOOL
+    u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    u32.GetWindowTextLengthW.restype = ctypes.c_int
+    u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    u32.GetWindowTextW.restype = ctypes.c_int
 
     def cb(hwnd, _lparam):
-        if IsWindowVisible(hwnd):
-            n = GetWindowTextLengthW(hwnd)
+        if hwnd and u32.IsWindowVisible(hwnd):
+            n = u32.GetWindowTextLengthW(hwnd)
             if n > 0:
                 buf = ctypes.create_unicode_buffer(n + 1)
-                GetWindowTextW(hwnd, buf, n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
                 t = buf.value.strip()
                 if t and t != "HeyNova":
                     titles.append({"hwnd": int(hwnd), "title": t})
         return True
 
-    EnumWindows(EnumWindowsProc(cb), 0)
+    u32.EnumWindows(EnumWindowsProc(cb), 0)
     return {"ok": True, "windows": titles[:30]}
 
 
 def focus_window_by_title(query: str) -> dict[str, object]:
     """Bring any open window matching query to the foreground."""
+    from ctypes import wintypes
+
     q = query.strip().lower()
     res = list_open_windows()
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    u32.IsIconic.argtypes = [wintypes.HWND]
+    u32.IsIconic.restype = wintypes.BOOL
+    u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    u32.ShowWindow.restype = wintypes.BOOL
+    u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    u32.SetForegroundWindow.restype = wintypes.BOOL
+
     for win in res.get("windows", []):
         if q in str(win["title"]).lower():
             hwnd = int(win["hwnd"])
-            ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            ctypes.windll.user32.SetForegroundWindow(hwnd)
+            if u32.IsIconic(hwnd):
+                u32.ShowWindow(hwnd, 9)
+            u32.SetForegroundWindow(hwnd)
             return {"ok": True, "focused": win["title"]}
     return {"ok": False, "error": f"No open window matching '{query}'."}
 
@@ -534,16 +575,19 @@ def set_brightness(percent: int) -> dict[str, object]:
     """Set laptop screen brightness (0-100) via WMI."""
     pct = max(0, min(100, int(percent)))
     ps = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {pct})"
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps],
-        capture_output=True,
-        text=True,
-        timeout=6,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    if res.returncode == 0:
-        return {"ok": True, "brightness_percent": pct}
-    return {"ok": False, "error": res.stderr.strip() or "Brightness control unsupported on this display."}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        if res.returncode == 0:
+            return {"ok": True, "brightness_percent": pct}
+        return {"ok": False, "error": res.stderr.strip() or "Brightness control unsupported on this display."}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def fetch_web_info(query_or_url: str) -> dict[str, object]:
@@ -619,35 +663,42 @@ def toggle_windows_dark_mode(dark: bool) -> dict[str, object]:
         f"Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' "
         f"-Name SystemUsesLightTheme -Value {val}"
     )
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps],
-        capture_output=True,
-        text=True,
-        timeout=6,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    return {"ok": res.returncode == 0, "dark_mode": dark}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return {"ok": res.returncode == 0, "dark_mode": dark}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def get_network_info() -> dict[str, object]:
     """Get Wi-Fi SSID and local IPv4 address."""
     ps = (
         "$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notlike '127.*' -and $_.PrefixOrigin -ne 'WellKnown'} | Select-Object -First 1 -ExpandProperty IPAddress); "
-        "$wlan = (netsh wlan show interfaces | Select-String 'SSID\\s+:' | Select-Object -First 1).ToString(); "
+        "$m = (netsh wlan show interfaces | Select-String '^\\s*SSID\\s+:' | Select-Object -First 1); "
+        "$wlan = if ($m) { $m.ToString() } else { '' }; "
         "Write-Output \"$ip|$wlan\""
     )
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps],
-        capture_output=True,
-        text=True,
-        timeout=6,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    parts = (res.stdout or "").strip().split("|", 1)
-    ip = parts[0].strip() if parts else ""
-    ssid_line = parts[1].strip() if len(parts) > 1 else ""
-    ssid = ssid_line.split(":", 1)[1].strip() if ":" in ssid_line else ""
-    return {"ok": True, "local_ip": ip or "Unknown", "wifi_ssid": ssid or "Not on Wi-Fi / Ethernet"}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        parts = (res.stdout or "").strip().split("|", 1)
+        ip = parts[0].strip() if parts else ""
+        ssid_line = parts[1].strip() if len(parts) > 1 else ""
+        ssid = ssid_line.split(":", 1)[1].strip() if ":" in ssid_line else ""
+        return {"ok": True, "local_ip": ip or "Unknown", "wifi_ssid": ssid or "Not on Wi-Fi / Ethernet"}
+    except Exception as exc:
+        return {"ok": False, "local_ip": "Unknown", "wifi_ssid": "Unavailable", "error": str(exc)}
 
 
 def draft_email(to: str = "", subject: str = "", body: str = "") -> dict[str, object]:
@@ -669,14 +720,17 @@ def empty_recycle_bin(confirm_cb=None) -> dict[str, object]:
         "Are you sure you want to permanently empty the Recycle Bin?",
     ):
         return {"ok": False, "error": "Cancelled by user."}
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    return {"ok": res.returncode == 0}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return {"ok": res.returncode == 0}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 class _SYSTEM_POWER_STATUS(ctypes.Structure):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -17,15 +18,19 @@ from heynova.config import get_data_dir
 _LRC_LINE_RE = re.compile(r"\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\]\s*(.*)")
 
 _PS_MEDIA_LOOP = r"""
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-function Await($WinRtTask, $ResultType) {
-    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
-    $netTask = $asTask.Invoke($null, @($WinRtTask))
-    $netTask.Wait(-1) | Out-Null
-    $netTask.Result
+try {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+    function Await($WinRtTask, $ResultType) {
+        $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+        $netTask = $asTask.Invoke($null, @($WinRtTask))
+        if (-not $netTask.Wait(2000)) { throw "WinRT timeout" }
+        $netTask.Result
+    }
+    $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+} catch {
+    exit 1
 }
-$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
 while ($line = [Console]::In.ReadLine()) {
     try {
         $sess = $mgr.GetCurrentSession()
@@ -73,12 +78,14 @@ class LyricsCache:
         self.cache_dir = get_data_dir() / "lyrics_cache"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._mem: dict[str, list[tuple[float, str]]] = {}
-        self._client = httpx.Client(timeout=6.0)
         self._inflight: set[str] = set()
+        self._lock = threading.Lock()
 
     def _key(self, title: str, artist: str) -> str:
         raw = f"v2_{artist.strip().lower()} - {title.strip().lower()}"
-        return re.sub(r"[^a-z0-9_-]+", "_", raw)[:100]
+        slug = re.sub(r"[^a-z0-9_-]+", "_", raw)[:60]
+        digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+        return f"{slug}_{digest}"
 
     def _parse_lrc(self, lrc_text: str) -> list[tuple[float, str]]:
         lines: list[tuple[float, str]] = []
@@ -106,24 +113,24 @@ class LyricsCache:
         if not title:
             return "", "", ""
         key = self._key(title, artist)
-        if key not in self._mem:
-            cache_file = self.cache_dir / f"{key}.json"
-            if cache_file.exists():
-                try:
-                    data = json.loads(cache_file.read_text(encoding="utf-8"))
-                    self._mem[key] = self._parse_lrc(str(data.get("syncedLyrics", "")))
-                except Exception:
-                    self._mem[key] = []
-            elif key not in self._inflight:
-                self._inflight.add(key)
-                threading.Thread(
-                    target=self._fetch_async,
-                    args=(key, title, artist, album, duration_s),
-                    daemon=True,
-                ).start()
-                return "", "", ""
-
-        lines = self._mem.get(key) or []
+        with self._lock:
+            if key not in self._mem:
+                cache_file = self.cache_dir / f"{key}.json"
+                if cache_file.exists():
+                    try:
+                        data = json.loads(cache_file.read_text(encoding="utf-8"))
+                        self._mem[key] = self._parse_lrc(str(data.get("syncedLyrics", "")))
+                    except Exception:
+                        self._mem[key] = []
+                elif key not in self._inflight:
+                    self._inflight.add(key)
+                    threading.Thread(
+                        target=self._fetch_async,
+                        args=(key, title, artist, album, duration_s),
+                        daemon=True,
+                    ).start()
+                    return "", "", ""
+            lines = list(self._mem.get(key) or ())
         if not lines:
             return "", "", ""
         idx = -1
@@ -149,41 +156,45 @@ class LyricsCache:
                 flags=re.I,
             ).strip()
             clean_title = re.sub(r"\s*[-|]\s*(?:official.*|lyrics.*)$", "", clean_title, flags=re.I).strip()
-            if artist and artist != "HeyNova Stream":
-                params: dict[str, object] = {"track_name": clean_title, "artist_name": artist}
-                if album:
-                    params["album_name"] = album
-                if duration_s > 5:
-                    params["duration"] = int(round(duration_s))
-                r = self._client.get("https://lrclib.net/api/get", params=params)
-                if r.status_code == 200:
-                    synced = str(r.json().get("syncedLyrics") or "")
-            if not synced and clean_title:
-                q = f"{clean_title} {artist if artist != 'HeyNova Stream' else ''}".strip()
-                sr = self._client.get("https://lrclib.net/api/search", params={"q": q})
-                title_words = {w for w in re.findall(r"[a-z0-9]+", clean_title.lower()) if len(w) >= 3}
-                if sr.status_code == 200 and isinstance(sr.json(), list):
-                    for item in sr.json():
-                        if not isinstance(item, dict) or not item.get("syncedLyrics"):
-                            continue
-                        cand_name = str(item.get("trackName") or "").lower()
-                        cand_words = set(re.findall(r"[a-z0-9]+", cand_name))
-                        if title_words and not (title_words & cand_words):
-                            continue
-                        cand_dur = float(item.get("duration") or 0.0)
-                        if duration_s > 10 and cand_dur > 10 and abs(cand_dur - duration_s) > 25.0:
-                            continue
-                        synced = str(item["syncedLyrics"])
-                        break
+            with httpx.Client(timeout=6.0) as client:
+                if artist and artist != "HeyNova Stream":
+                    params: dict[str, object] = {"track_name": clean_title, "artist_name": artist}
+                    if album:
+                        params["album_name"] = album
+                    if duration_s > 5:
+                        params["duration"] = int(round(duration_s))
+                    r = client.get("https://lrclib.net/api/get", params=params)
+                    if r.status_code == 200:
+                        synced = str(r.json().get("syncedLyrics") or "")
+                if not synced and clean_title:
+                    q = f"{clean_title} {artist if artist != 'HeyNova Stream' else ''}".strip()
+                    sr = client.get("https://lrclib.net/api/search", params={"q": q})
+                    title_words = {w for w in re.findall(r"[^\W_]+", clean_title.lower()) if len(w) >= 2}
+                    if sr.status_code == 200 and isinstance(sr.json(), list):
+                        for item in sr.json():
+                            if not isinstance(item, dict) or not item.get("syncedLyrics"):
+                                continue
+                            cand_name = str(item.get("trackName") or "").lower()
+                            cand_words = set(re.findall(r"[^\W_]+", cand_name))
+                            if title_words and not (title_words & cand_words):
+                                continue
+                            cand_dur = float(item.get("duration") or 0.0)
+                            if duration_s > 10 and cand_dur > 10 and abs(cand_dur - duration_s) > 25.0:
+                                continue
+                            synced = str(item["syncedLyrics"])
+                            break
             (self.cache_dir / f"{key}.json").write_text(
                 json.dumps({"syncedLyrics": synced}),
                 encoding="utf-8",
             )
-            self._mem[key] = self._parse_lrc(synced)
+            parsed_lrc = self._parse_lrc(synced)
+            with self._lock:
+                self._mem[key] = parsed_lrc
         except Exception:
-            self._mem[key] = []
+            pass
         finally:
-            self._inflight.discard(key)
+            with self._lock:
+                self._inflight.discard(key)
 
 
 class MediaMonitor:
@@ -193,10 +204,38 @@ class MediaMonitor:
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._lyrics = LyricsCache()
+        self._stopped = False
+        self._next_spawn_ts = 0.0
+
+    def _cleanup_proc_locked(self) -> None:
+        if self._proc is None:
+            return
+        proc = self._proc
+        self._proc = None
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        for pipe in (proc.stdin, proc.stdout):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
 
     def _ensure_proc(self) -> subprocess.Popen | None:
+        if self._stopped:
+            return None
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
+        self._cleanup_proc_locked()
+        if time.monotonic() < self._next_spawn_ts:
+            return None
         try:
             self._proc = subprocess.Popen(
                 ["powershell", "-NoProfile", "-Command", _PS_MEDIA_LOOP],
@@ -208,6 +247,7 @@ class MediaMonitor:
             )
             return self._proc
         except Exception:
+            self._next_spawn_ts = time.monotonic() + 10.0
             return None
 
     def poll(self) -> MediaState:
@@ -220,6 +260,8 @@ class MediaMonitor:
                 proc.stdin.flush()
                 raw = proc.stdout.readline().strip()
                 if not raw:
+                    self._cleanup_proc_locked()
+                    self._next_spawn_ts = time.monotonic() + 5.0
                     return MediaState(active=False)
                 data = json.loads(raw)
                 if not data.get("active") or not data.get("title"):
@@ -240,6 +282,8 @@ class MediaMonitor:
                 state.lyric_line = win[1]
                 return state
             except Exception:
+                self._cleanup_proc_locked()
+                self._next_spawn_ts = time.monotonic() + 5.0
                 return MediaState(active=False)
 
     def get_lyrics_window(
@@ -248,5 +292,6 @@ class MediaMonitor:
         return self._lyrics.get_window(title, artist, "", duration_s, pos_s)
 
     def shutdown(self) -> None:
-        if self._proc is not None and self._proc.poll() is None:
-            self._proc.terminate()
+        self._stopped = True
+        with self._lock:
+            self._cleanup_proc_locked()

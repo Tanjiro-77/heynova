@@ -13,7 +13,11 @@ Set-Location $Root
 
 $Py = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $Py)) {
-    $Py = "python"
+    $PyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $PyCmd -or $PyCmd.Source -like "*\WindowsApps\*") {
+        throw "Real Python executable not found (.venv missing and global python unavailable)."
+    }
+    $Py = $PyCmd.Source
 }
 
 if ($Native) {
@@ -26,13 +30,17 @@ if ($Native) {
 
 Write-Host "[1/3] Installing dependencies & packager..." -ForegroundColor Cyan
 & $Py -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed (exit code $LASTEXITCODE)." }
 & $Py -m pip install -r (Join-Path $Root "requirements.txt")
+if ($LASTEXITCODE -ne 0) { throw "pip install requirements.txt failed (exit code $LASTEXITCODE)." }
 if ($Native) {
     & $Py -m pip install nuitka ordered-set zstandard
+    if ($LASTEXITCODE -ne 0) { throw "pip install nuitka failed (exit code $LASTEXITCODE)." }
     Write-Host "[2/3] Compiling HeyNova to native C++ binary via Nuitka..." -ForegroundColor Cyan
     & $Py (Join-Path $Root "scripts\build_exe.py") --nuitka
 } else {
     & $Py -m pip install pyinstaller
+    if ($LASTEXITCODE -ne 0) { throw "pip install pyinstaller failed (exit code $LASTEXITCODE)." }
     Write-Host "[2/3] Building hardened single-file HeyNova.exe (-OO stripped)..." -ForegroundColor Cyan
     & $Py (Join-Path $Root "scripts\build_exe.py")
 }
@@ -70,6 +78,7 @@ if (-not $Iscc) {
 }
 
 & $Iscc (Join-Path $Root "installer\HeyNova.iss")
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "`nDone! Share ONLY dist\installer\HeyNova-Setup-1.2.3.exe with users." -ForegroundColor Green
+if ($LASTEXITCODE -ne 0) {
+    throw "Inno Setup compiler (ISCC.exe) failed with exit code $LASTEXITCODE."
 }
+Write-Host "`nDone! Share ONLY dist\installer\HeyNova-Setup-1.2.3.exe with users." -ForegroundColor Green

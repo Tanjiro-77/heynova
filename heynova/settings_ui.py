@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -22,8 +23,12 @@ from PySide6.QtWidgets import (
 from heynova.audio import list_input_devices
 from heynova.config import HeyNovaConfig, SUPPORTED_LANGUAGES
 from heynova.hotkeys import HotkeyManager
-from heynova.llm import LocalLLM
-from heynova.setup_wizard import IOSToggle, NovaMascotPill
+from heynova.llm import (
+    LocalLLM,
+    detect_local_ai_summary,
+    parse_api_keys,
+)
+from heynova.setup_wizard import IOSToggle, LocalAIBrainHelper, NovaMascotPill
 from heynova.startup import is_startup_enabled, set_startup_enabled
 from heynova.stt import LocalSTT
 from heynova.theme import enable_dark_titlebar
@@ -40,7 +45,7 @@ def _make_card(title: str) -> tuple[QFrame, QFormLayout]:
 
     hdr = QLabel(title.upper())
     hdr.setStyleSheet(
-        "color: #64748B; font-size: 10.5px; font-weight: 700; letter-spacing: 0.9px;"
+        "color: #64748B; font-size: 10.5px; font-weight: 700;"
     )
     outer.addWidget(hdr)
 
@@ -51,6 +56,23 @@ def _make_card(title: str) -> tuple[QFrame, QFormLayout]:
     return card, form
 
 
+def _make_secret_row(edit: QLineEdit) -> QHBoxLayout:
+    """Pair a masked QLineEdit with a clean Show/Hide toggle button."""
+    row = QHBoxLayout()
+    vis_btn = QPushButton("Show")
+    vis_btn.setCheckable(True)
+    vis_btn.setObjectName("SoftBtn")
+    vis_btn.toggled.connect(
+        lambda on: (
+            edit.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password),
+            vis_btn.setText("Hide" if on else "Show"),
+        )
+    )
+    row.addWidget(edit, stretch=1)
+    row.addWidget(vis_btn)
+    return row
+
+
 class SettingsDialog(QDialog):
     """Apple-clean Preferences dialog matching the HeyNova onboarding aesthetic."""
 
@@ -58,6 +80,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.cfg = cfg
         self.on_saved = on_saved
+        self._reset_pos_pending = False
         self.setWindowTitle("HeyNova Preferences")
         self.setMinimumWidth(560)
         enable_dark_titlebar(self)
@@ -177,39 +200,95 @@ class SettingsDialog(QDialog):
         layout.addWidget(audio_card)
 
         # Card 2: AI Engine
-        ai_card, ai_form = _make_card("AI Brain")
+        ai_card, ai_form = _make_card("AI Brain (Zero-Limit Hybrid & Local)")
+
+        self.hw_info_lbl = QLabel("Checking PC specs & local AI...")
+        self.hw_info_lbl.setWordWrap(True)
+        self.hw_info_lbl.setStyleSheet("color: #475569; font-size: 11.5px; font-weight: 600;")
+        ai_form.addRow("PC Specs:", self.hw_info_lbl)
 
         self.provider_combo = QComboBox()
-        self.provider_combo.addItem("Google Gemini API", "gemini")
-        self.provider_combo.addItem("Local (llama-server / Ollama)", "local")
-        self.provider_combo.setCurrentIndex(max(0, self.provider_combo.findData(cfg.ai_provider)))
-        ai_form.addRow("AI Provider:", self.provider_combo)
+        self.provider_combo.addItem("Hybrid Zero-Limit (Gemini + Local Auto-Fallback)", "auto")
+        self.provider_combo.addItem("Local Unlimited (Ollama / llama-server — No Key)", "local")
+        self.provider_combo.addItem("Google Gemini API Only", "gemini")
+        pos_prov = self.provider_combo.findData(cfg.ai_provider)
+        self.provider_combo.setCurrentIndex(pos_prov if pos_prov >= 0 else 0)
+        ai_form.addRow("AI Mode:", self.provider_combo)
 
         self.gemini_key_edit = QLineEdit(cfg.gemini_api_key)
         self.gemini_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.gemini_key_edit.setPlaceholderText("AIza... or AQ... (or GEMINI_API_KEY env var)")
-        ai_form.addRow("Gemini API Key:", self.gemini_key_edit)
+        self.gemini_key_edit.setPlaceholderText("Primary key (AIza... or GEMINI_API_KEY env var)")
+        ai_form.addRow("Gemini API Key:", _make_secret_row(self.gemini_key_edit))
+
+        self.backup_keys_edit = QLineEdit(", ".join(cfg.gemini_fallback_keys))
+        self.backup_keys_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.backup_keys_edit.setPlaceholderText("Optional comma-separated backup keys (auto-rotated on 429)")
+        ai_form.addRow("Backup Keys:", _make_secret_row(self.backup_keys_edit))
 
         self.gemini_model_combo = QComboBox()
         self.gemini_model_combo.setEditable(True)
-        for m in ("gemini-3.5-flash-lite", "gemini-3-flash", "gemini-2.5-flash"):
+        for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash"):
             self.gemini_model_combo.addItem(m)
         self.gemini_model_combo.setCurrentText(cfg.gemini_model or "gemini-3.5-flash-lite")
         ai_form.addRow("Gemini Model:", self.gemini_model_combo)
 
-        self.llm_edit = QLineEdit(cfg.llm_base_url)
-        ai_form.addRow("Local AI URL:", self.llm_edit)
+        local_url_row = QHBoxLayout()
+        self.llm_edit = QLineEdit(cfg.llm_base_url or "http://127.0.0.1:11434/v1")
+        self.llm_edit.setPlaceholderText("http://127.0.0.1:11434/v1 (Ollama) or :8080/v1")
+        detect_btn = QPushButton("Auto-Detect")
+        detect_btn.setObjectName("SoftBtn")
+        detect_btn.clicked.connect(self._detect_local_ai)
+        local_url_row.addWidget(self.llm_edit, stretch=1)
+        local_url_row.addWidget(detect_btn)
+        ai_form.addRow("Local AI URL:", local_url_row)
+
+        self.local_model_combo = QComboBox()
+        self.local_model_combo.setEditable(True)
+        for lm in ("qwen2.5:7b", "llama3.2:3b", "qwen2.5:1.5b", "llama3.1:8b", "mistral", "local-model"):
+            self.local_model_combo.addItem(lm)
+        if cfg.llm_model:
+            self.local_model_combo.setCurrentText(cfg.llm_model)
+        ai_form.addRow("Local Model:", self.local_model_combo)
+
+        self.local_fallback_tog = IOSToggle(cfg.local_auto_fallback)
+        self.stt_fallback_tog = IOSToggle(cfg.stt_auto_fallback)
+        for label_txt, tog in (
+            ("Auto-fallback AI to Local on limit:", self.local_fallback_tog),
+            ("Auto-fallback Speech to Local ONNX:", self.stt_fallback_tog),
+        ):
+            r = QHBoxLayout()
+            r.addStretch()
+            r.addWidget(tog)
+            ai_form.addRow(label_txt, r)
+
+        self.install_progress = QProgressBar()
+        self.install_progress.setFixedHeight(7)
+        self.install_progress.setTextVisible(False)
+        self.install_progress.setRange(0, 100)
+        self.install_progress.setVisible(False)
+        ai_form.addRow(self.install_progress)
 
         self.test_result_label = QLabel("")
         self.test_result_label.setWordWrap(True)
-        test_btn = QPushButton("Test Key")
+        test_btn = QPushButton("Test AI")
+        test_btn.setObjectName("SoftBtn")
         test_btn.clicked.connect(self._test_gemini_key)
+        self.ollama_install_btn = QPushButton("Install Local AI")
+        self.ollama_install_btn.setObjectName("SoftBtn")
+        self.ollama_install_btn.clicked.connect(self._install_local_ai)
         test_row = QHBoxLayout()
         test_row.addWidget(test_btn)
+        test_row.addWidget(self.ollama_install_btn)
         test_row.addWidget(self.test_result_label, stretch=1)
         ai_form.addRow("Connection:", test_row)
 
         layout.addWidget(ai_card)
+
+        self._ai_helper = LocalAIBrainHelper(self)
+        self._ai_helper.specs_ready.connect(self._on_specs_ready)
+        self._ai_helper.install_progress.connect(self._on_install_progress)
+        self._ai_helper.install_done.connect(self._on_install_done)
+        self._ai_helper.check_specs_async(cfg.llm_base_url)
 
         # Card 3: Notch Appearance
         ui_card, ui_form = _make_card("Notch Appearance")
@@ -279,28 +358,137 @@ class SettingsDialog(QDialog):
 
         wiz = SetupWizardDialog(self.cfg, parent=self)
         if wiz.exec() == wiz.DialogCode.Accepted:
+            for combo, val in (
+                (self.mic_combo, self.cfg.mic_device),
+                (self.stt_combo, self.cfg.stt_mode),
+                (self.title_combo, self.cfg.user_title),
+                (self.lang_combo, self.cfg.language),
+                (self.provider_combo, self.cfg.ai_provider),
+            ):
+                pos = combo.findData(val)
+                if pos >= 0:
+                    combo.setCurrentIndex(pos)
+            self.voice_tog.setChecked(self.cfg.voice_enabled)
+            self.idle_tuck_tog.setChecked(self.cfg.idle_tuck_line)
+            self.fullscreen_hide_tog.setChecked(self.cfg.hide_in_fullscreen)
             self.gemini_key_edit.setText(self.cfg.gemini_api_key)
+            self.backup_keys_edit.setText(", ".join(self.cfg.gemini_fallback_keys))
             self.gemini_model_combo.setCurrentText(self.cfg.gemini_model)
+            self.llm_edit.setText(self.cfg.llm_base_url)
+            self.local_model_combo.setCurrentText(self.cfg.llm_model)
+            self.local_fallback_tog.setChecked(self.cfg.local_auto_fallback)
+            self.stt_fallback_tog.setChecked(self.cfg.stt_auto_fallback)
             self.wake_tog.setChecked(self.cfg.wake_word_enabled)
             self.startup_tog.setChecked(is_startup_enabled())
 
     def _reset_pos(self) -> None:
-        self.cfg.pill_x = None
-        self.cfg.pill_y = None
+        self._reset_pos_pending = True
+
+    def _on_specs_ready(self, rec: dict) -> None:
+        self.hw_info_lbl.setText(str(rec.get("headline") or ""))
+        if not rec.get("can_run_local"):
+            self.hw_info_lbl.setStyleSheet("color: #B45309; font-size: 11.5px; font-weight: 600;")
+            self.ollama_install_btn.setEnabled(False)
+            self.ollama_install_btn.setText("Needs 6GB+ RAM")
+            return
+
+        self.hw_info_lbl.setStyleSheet("color: #065F46; font-size: 11.5px; font-weight: 600;")
+        models = list(rec.get("installed_models") or [])
+        rec_model = str(rec.get("recommended_model") or "qwen2.5:7b")
+        if models:
+            LocalAIBrainHelper.apply_models_to_combo(
+                self.local_model_combo, models, self.cfg.llm_model or rec_model
+            )
+            self.ollama_install_btn.setEnabled(True)
+            self.ollama_install_btn.setText("Pull / Re-verify")
+        else:
+            size_gb = float(rec.get("approx_size_gb") or 2.0)
+            self.ollama_install_btn.setEnabled(True)
+            self.ollama_install_btn.setText(f"Install {rec_model} (~{size_gb:.1f} GB)")
+            if not self.cfg.llm_model or self.cfg.llm_model == "local-model":
+                self.local_model_combo.setCurrentText(rec_model)
+
+    def _detect_local_ai(self) -> None:
+        desired = self.local_model_combo.currentText().strip() or "qwen2.5:7b"
+        ok, msg, url, models = detect_local_ai_summary(self.llm_edit.text().strip(), desired)
+        if url:
+            self.llm_edit.setText(url)
+        if models:
+            LocalAIBrainHelper.apply_models_to_combo(self.local_model_combo, models)
+        self.test_result_label.setStyleSheet(
+            "color: #16A34A; font-weight: 600;" if ok else "color: #D97706;"
+        )
+        self.test_result_label.setText(msg)
+
+    def _install_local_ai(self) -> None:
+        model = self.local_model_combo.currentText().strip() or "qwen2.5:7b"
+        if not self._ai_helper.install_async(model):
+            return
+        self.ollama_install_btn.setEnabled(False)
+        self.ollama_install_btn.setText("Installing...")
+        self.install_progress.setRange(0, 100)
+        self.install_progress.setValue(2)
+        self.install_progress.setVisible(True)
+        self.test_result_label.setStyleSheet("color: #2563EB; font-weight: 600;")
+        self.test_result_label.setText(f"Starting setup for {model}...")
+
+    def _on_install_progress(self, pct: int, msg: str) -> None:
+        self.install_progress.setVisible(True)
+        if pct < 0:
+            self.install_progress.setRange(0, 0)
+        else:
+            self.install_progress.setRange(0, 100)
+            self.install_progress.setValue(pct)
+        self.test_result_label.setStyleSheet("color: #2563EB; font-weight: 600;")
+        self.test_result_label.setText(msg)
+
+    def _on_install_done(self, ok: bool, msg: str, models: list) -> None:
+        self.install_progress.setRange(0, 100)
+        self.install_progress.setValue(100 if ok else 0)
+        self.install_progress.setVisible(ok)
+        self.ollama_install_btn.setEnabled(True)
+        self.ollama_install_btn.setText("Ready ✓" if ok else "Retry Install")
+        if ok and models:
+            self.llm_edit.setText("http://127.0.0.1:11434/v1")
+            LocalAIBrainHelper.apply_models_to_combo(self.local_model_combo, models)
+        self.test_result_label.setStyleSheet(
+            "color: #16A34A; font-weight: 600;" if ok else "color: #DC2626;"
+        )
+        self.test_result_label.setText(msg)
 
     def _test_gemini_key(self) -> None:
+        provider = str(self.provider_combo.currentData() or "auto")
         key = self.gemini_key_edit.text().strip().strip('"').strip("'")
+        backups = parse_api_keys(self.backup_keys_edit.text())
         model = self.gemini_model_combo.currentText().strip() or "gemini-3.5-flash-lite"
-        tester = LocalLLM(provider="gemini", gemini_api_key=key, gemini_model=model)
-        reply = tester.chat("Reply with only: OK", "Test", max_tokens=16)
+        local_url = self.llm_edit.text().strip() or "http://127.0.0.1:11434/v1"
+        local_model = self.local_model_combo.currentText().strip() or "qwen2.5:7b"
+        tester = LocalLLM(
+            base_url=local_url,
+            model=local_model,
+            provider=provider,
+            gemini_api_key=key,
+            gemini_model=model,
+            gemini_fallback_keys=backups,
+            local_auto_fallback=self.local_fallback_tog.isChecked(),
+        )
+        try:
+            reply = tester.chat("Reply with only: OK", "Test", max_tokens=16)
+            backend = tester.active_backend or provider
+            err = tester.last_error or "Connection failed."
+        finally:
+            tester.shutdown()
         if reply:
             self.test_result_label.setStyleSheet("color: #16A34A; font-weight: 600;")
-            self.test_result_label.setText(f"● Connected ({model}): {reply}")
+            self.test_result_label.setText(f"● Connected ({backend}): {reply}")
         else:
             self.test_result_label.setStyleSheet("color: #DC2626;")
-            self.test_result_label.setText(tester.last_error or "Connection failed.")
+            self.test_result_label.setText(err)
 
     def _save(self) -> None:
+        if self._reset_pos_pending:
+            self.cfg.pill_x = None
+            self.cfg.pill_y = None
         self.cfg.mic_device = self.mic_combo.currentData()
         self.cfg.dictation_mode = str(self.dict_combo.currentData())
         self.cfg.user_title = str(self.title_combo.currentData() or "")
@@ -315,9 +503,13 @@ class SettingsDialog(QDialog):
         self.cfg.high_pass_filter = self.high_pass_tog.isChecked()
         self.cfg.stt_mode = str(self.stt_combo.currentData())
         self.cfg.silence_ms = int(self.silence_slider.value())
-        self.cfg.llm_base_url = self.llm_edit.text().strip() or "http://127.0.0.1:8080/v1"
-        self.cfg.ai_provider = str(self.provider_combo.currentData())
+        self.cfg.llm_base_url = self.llm_edit.text().strip() or "http://127.0.0.1:11434/v1"
+        self.cfg.llm_model = self.local_model_combo.currentText().strip() or "qwen2.5:7b"
+        self.cfg.ai_provider = str(self.provider_combo.currentData() or "auto")
+        self.cfg.local_auto_fallback = self.local_fallback_tog.isChecked()
+        self.cfg.stt_auto_fallback = self.stt_fallback_tog.isChecked()
         self.cfg.gemini_api_key = self.gemini_key_edit.text().strip().strip('"').strip("'")
+        self.cfg.gemini_fallback_keys = parse_api_keys(self.backup_keys_edit.text())
         self.cfg.gemini_model = self.gemini_model_combo.currentText().strip() or "gemini-3.5-flash-lite"
         self.cfg.save()
         set_startup_enabled(self.startup_tog.isChecked())
@@ -360,11 +552,13 @@ class SystemCheckDialog(QDialog):
         hk_summary = ", ".join(
             f"{k}: {'OK' if ok else 'Conflict'}" for k, ok in hotkeys.status.items()
         )
-        stt_label = (
-            f"Gemini Audio ({llm.gemini_model})"
-            if stt.backend_name == "unloaded"
-            else stt.backend_name
-        )
+        if stt.backend_name == "unloaded":
+            if llm.provider == "local" or not llm._active_gemini_keys():
+                stt_label = f"Local ONNX STT ({stt.model_name}, loads on demand)"
+            else:
+                stt_label = f"Gemini Audio ({llm.gemini_model}) + Local ONNX auto-fallback"
+        else:
+            stt_label = stt.backend_name
 
         card = QFrame()
         card.setObjectName("CardPanel")
@@ -422,4 +616,6 @@ class SystemCheckDialog(QDialog):
             download_silero_vad()
             btn.setText("Silero VAD Ready!")
         except Exception as exc:
-            btn.setText(f"Failed: {exc}")
+            btn.setEnabled(True)
+            btn.setText("Retry VAD Download")
+            QMessageBox.warning(self, "VAD Download Failed", f"Could not download Silero VAD:\n{exc}")

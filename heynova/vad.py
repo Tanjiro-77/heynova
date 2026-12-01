@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import urllib.request
 from pathlib import Path
 
+import httpx
 import numpy as np
 
 from heynova.config import MODELS_DIR, RUNTIME_DIR, get_data_dir
@@ -16,9 +16,9 @@ SILERO_VAD_URL = (
 
 def find_silero_vad_path() -> Path | None:
     candidates = [
+        get_data_dir() / "models" / "silero_vad.onnx",
         MODELS_DIR / "silero_vad.onnx",
         RUNTIME_DIR / "models" / "silero_vad.onnx",
-        get_data_dir() / "models" / "silero_vad.onnx",
     ]
     for path in candidates:
         if path.exists():
@@ -27,9 +27,15 @@ def find_silero_vad_path() -> Path | None:
 
 
 def download_silero_vad() -> Path:
-    dest = MODELS_DIR / "silero_vad.onnx"
+    """Download silero_vad.onnx atomically into the writable user data directory."""
+    dest = get_data_dir() / "models" / "silero_vad.onnx"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    urllib.request.urlretrieve(SILERO_VAD_URL, dest)
+    tmp = dest.with_suffix(".onnx.tmp")
+    with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+        resp = client.get(SILERO_VAD_URL)
+        resp.raise_for_status()
+        tmp.write_bytes(resp.content)
+    tmp.replace(dest)
     return dest
 
 
@@ -111,6 +117,7 @@ class VoiceActivityDetector:
                 prob = float(out[0][0])
                 return prob >= self.threshold
             except Exception:
-                pass
+                self._session = None
+                self.using_silero = False
 
         return rms >= max(self.noise_gate, 0.008)

@@ -32,16 +32,23 @@ SUPPORTED_LANGUAGES: list[tuple[str, str]] = [
     ("mr", "Marathi (मराठी)"),
 ]
 
-if getattr(sys, "frozen", False):
-    PROJECT_ROOT = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+if getattr(sys, "frozen", False) and "__compiled__" not in globals():
+    BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    APP_DIR = Path(sys.executable).resolve().parent
+elif "__compiled__" in globals():
+    BUNDLE_ROOT = Path(__file__).resolve().parent.parent
+    _nuitka_bin = os.environ.get("NUITKA_ONEFILE_BINARY", "").strip()
+    APP_DIR = Path(_nuitka_bin).resolve().parent if _nuitka_bin else Path(sys.executable).resolve().parent
 else:
-    PROJECT_ROOT = Path(__file__).resolve().parent.parent
+    BUNDLE_ROOT = Path(__file__).resolve().parent.parent
+    APP_DIR = BUNDLE_ROOT
 
-ASSETS_DIR = PROJECT_ROOT / "assets"
+PROJECT_ROOT = BUNDLE_ROOT
+ASSETS_DIR = BUNDLE_ROOT / "assets"
 VOICE_DIR = ASSETS_DIR / "voice"
-MODELS_DIR = PROJECT_ROOT / "models"
-DOCS_DIR = PROJECT_ROOT / "docs"
-RUNTIME_DIR = PROJECT_ROOT / "runtime"
+MODELS_DIR = (APP_DIR / "models") if (APP_DIR / "models").exists() else (BUNDLE_ROOT / "models")
+DOCS_DIR = BUNDLE_ROOT / "docs"
+RUNTIME_DIR = APP_DIR / "runtime"
 
 
 def get_data_dir() -> Path:
@@ -91,11 +98,15 @@ class HeyNovaConfig:
     song_bar_style: str = "wave"  # "wave" | "line" | "pixels" | "bars" | "spark" | "hearts"
     in_bar_style: str = "bars"  # "bars" | "dots" | "off"
     behind_music: str = "album"  # "album" | "plain"
-    llm_base_url: str = "http://127.0.0.1:8080/v1"
-    llm_model: str = "local-model"
-    llm_timeout_s: float = 18.0
-    ai_provider: str = "gemini"  # "gemini" | "local"
+    llm_base_url: str = "http://127.0.0.1:11434/v1"
+    llm_model: str = "qwen2.5:7b"
+    llm_timeout_s: float = 45.0
+    openai_api_key: str = ""
+    ai_provider: str = "auto"  # "auto" (Gemini + local fallback) | "gemini" | "local"
+    local_auto_fallback: bool = True
+    stt_auto_fallback: bool = True
     gemini_api_key: str = ""
+    gemini_fallback_keys: list[str] = field(default_factory=list)
     gemini_model: str = "gemini-3.5-flash-lite"
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
 
@@ -120,8 +131,8 @@ class HeyNovaConfig:
                 )
             if cfg.stt_model in {"whisper-tiny", "whisper-base"}:
                 cfg.stt_model = "nemo-parakeet-tdt-0.6b-v3"
-            if cfg.noise_gate > 0.015:
-                cfg.noise_gate = 0.008
+            if not isinstance(cfg.gemini_fallback_keys, list):
+                cfg.gemini_fallback_keys = []
             return cfg
         except Exception:
             return cls()

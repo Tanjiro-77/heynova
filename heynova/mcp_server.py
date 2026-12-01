@@ -68,20 +68,20 @@ TOOLS = [
 
 def _handle_tool(store: LocalStore, name: str, args: dict) -> str:
     if name == "add_task":
-        tid = store.add_task(str(args.get("title", "")))
+        tid = store.add_task(str(args.get("title") or ""))
         return json.dumps({"ok": True, "id": tid})
     if name == "list_tasks":
         return json.dumps([asdict(t) for t in store.list_tasks()])
     if name == "complete_task":
-        ok = store.complete_task(int(args.get("task_id", 0)))
+        ok = store.complete_task(int(args.get("task_id") or 0))
         return json.dumps({"ok": ok})
     if name == "add_note":
-        nid = store.add_note(str(args.get("content", "")))
+        nid = store.add_note(str(args.get("content") or ""))
         return json.dumps({"ok": True, "id": nid})
     if name == "list_notes":
-        return json.dumps([asdict(n) for n in store.list_notes(str(args.get("query", "")))])
+        return json.dumps([asdict(n) for n in store.list_notes(str(args.get("query") or ""))])
     if name == "add_memory":
-        mid = store.add_memory(str(args.get("fact", "")))
+        mid = store.add_memory(str(args.get("fact") or ""))
         return json.dumps({"ok": True, "id": mid})
     if name == "list_memories":
         return json.dumps([asdict(m) for m in store.list_memories()])
@@ -98,10 +98,14 @@ def run_mcp_stdio() -> int:
             req = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(req, dict):
+            continue
 
         req_id = req.get("id")
-        method = req.get("method", "")
-        params = req.get("params") or {}
+        method = str(req.get("method") or "")
+        params = req.get("params")
+        if not isinstance(params, dict):
+            params = {}
 
         if method == "notifications/initialized":
             continue
@@ -115,8 +119,10 @@ def run_mcp_stdio() -> int:
         elif method == "tools/list":
             result = {"tools": TOOLS}
         elif method == "tools/call":
-            tool_name = str(params.get("name", ""))
-            tool_args = params.get("arguments") or {}
+            tool_name = str(params.get("name") or "")
+            tool_args = params.get("arguments")
+            if not isinstance(tool_args, dict):
+                tool_args = {}
             try:
                 text = _handle_tool(store, tool_name, tool_args)
                 result = {"content": [{"type": "text", "text": text}]}

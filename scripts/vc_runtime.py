@@ -151,11 +151,11 @@ def find_official_vc_redist_crt_dir() -> tuple[Path | None, list[str]]:
     searched: list[str] = []
     candidates: list[Path] = []
 
-    env_crt = os.environ.get("HEYNOVA_VC_REDIST_CRT_DIR", "").strip()
+    env_crt = os.environ.get("HEYNOVA_VC_REDIST_CRT_DIR", "").strip().strip('"')
     if env_crt:
         candidates.append(Path(env_crt))
 
-    vc_redist_env = os.environ.get("VCToolsRedistDir", "").strip()
+    vc_redist_env = os.environ.get("VCToolsRedistDir", "").strip().strip('"')
     if vc_redist_env:
         redist_path = Path(vc_redist_env)
         arch_dir = redist_path / arch
@@ -173,11 +173,14 @@ def find_official_vc_redist_crt_dir() -> tuple[Path | None, list[str]]:
                     "-products",
                     "*",
                     "-prerelease",
+                    "-sort",
                     "-property",
                     "installationPath",
                 ],
                 capture_output=True,
                 text=True,
+                timeout=10,
+                creationflags=subprocess.CREATE_NO_WINDOW,
                 check=False,
             )
             for line in proc.stdout.splitlines():
@@ -186,7 +189,7 @@ def find_official_vc_redist_crt_dir() -> tuple[Path | None, list[str]]:
                     candidates.extend(
                         _crt_dirs_under_redist_root(Path(install_path) / "VC" / "Redist" / "MSVC", arch)
                     )
-        except OSError as exc:
+        except (OSError, subprocess.SubprocessError) as exc:
             searched.append(f"vswhere.exe failed: {exc}")
     else:
         searched.append("vswhere.exe not found under Program Files\\Microsoft Visual Studio\\Installer")
@@ -201,9 +204,16 @@ def find_official_vc_redist_crt_dir() -> tuple[Path | None, list[str]]:
         if not resolved.is_dir():
             continue
         missing = _missing_dlls_in_dir(resolved)
-        if not missing:
-            return resolved, searched
-        searched.append(f"{resolved} (missing: {', '.join(missing)})")
+        if missing:
+            searched.append(f"{resolved} (missing: {', '.join(missing)})")
+            continue
+        msvcp_ver = get_pe_file_version(resolved / "msvcp140.dll")
+        if msvcp_ver is None or msvcp_ver < MIN_SUPPORTED_CRT_VERSION:
+            searched.append(
+                f"{resolved} (outdated msvcp140={format_version(msvcp_ver)} < {format_version(MIN_SUPPORTED_CRT_VERSION)})"
+            )
+            continue
+        return resolved, searched
 
     return None, searched
 
@@ -229,7 +239,7 @@ def validate_runtime_compatibility(crt_dir: Path) -> list[Path]:
     dll_paths = collect_crt_dll_paths(crt_dir)
 
     msvcp_ver = get_pe_file_version(crt_dir / "msvcp140.dll")
-    if msvcp_ver is not None and msvcp_ver < MIN_SUPPORTED_CRT_VERSION:
+    if msvcp_ver is None or msvcp_ver < MIN_SUPPORTED_CRT_VERSION:
         raise RuntimeError(
             f"VC++ Redistributable msvcp140.dll version {format_version(msvcp_ver)} in '{crt_dir}' "
             f"is older than minimum supported {format_version(MIN_SUPPORTED_CRT_VERSION)}."

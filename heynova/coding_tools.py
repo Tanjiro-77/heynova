@@ -38,9 +38,12 @@ def scaffold_code_project(
             written.append(rel)
 
         if open_in_vscode:
-            try:
-                subprocess.Popen(["code", str(root)], shell=True)  # noqa: S602
-            except Exception:
+            import shutil
+
+            code_bin = shutil.which("code")
+            if code_bin:
+                subprocess.Popen([code_bin, str(root)], creationflags=subprocess.CREATE_NO_WINDOW)
+            else:
                 os.startfile(str(root))  # noqa: S606
         return {"ok": True, "project_root": str(root), "files_written": written, "count": len(written)}
     except Exception as exc:
@@ -124,7 +127,7 @@ def run_code_command(command: str, cwd: str = "desktop", timeout_s: int = 30) ->
     if any(bad in low for bad in _BLOCKED_EXEC):
         return {"ok": False, "error": "Blocked unsafe command."}
     work_dir = resolve_user_path(cwd)
-    if not work_dir.exists():
+    if not work_dir.is_dir():
         work_dir = resolve_user_path("desktop")
     try:
         res = subprocess.run(

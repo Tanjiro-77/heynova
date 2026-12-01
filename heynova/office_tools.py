@@ -223,7 +223,7 @@ def create_powerpoint(
 ) -> dict[str, object]:
     """Create a polished 16:9 PowerPoint deck (.pptx) on Desktop or given folder and open it."""
     base = resolve_user_path(folder)
-    stem = filename.removesuffix(".pptx") if filename else title[:50]
+    stem = re.sub(r"\.pptx$", "", filename, flags=re.I) if filename else title[:50]
     dest = _unique_path(base, stem, ".pptx")
 
     try:
@@ -316,8 +316,11 @@ def create_powerpoint(
         prs.save(str(dest))
         engine = "python-pptx"
     except ImportError:
-        _build_pptx_ooxml(dest, title, subtitle, slides, theme_mode=theme_mode)
-        engine = "native-ooxml"
+        try:
+            _build_pptx_ooxml(dest, title, subtitle, slides, theme_mode=theme_mode)
+            engine = "native-ooxml"
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -367,8 +370,17 @@ def _build_xlsx_ooxml(dest: Path, sheets: list[dict[str, object]]) -> None:
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
         '<Relationship Id="rIdStyle" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
     ]
+    seen_sheet_names: set[str] = set()
     for i, sh in enumerate(sheets, start=1):
-        name = escape(re.sub(r'[\[\]:*?/\\]', "_", str(sh.get("name", f"Sheet{i}")))[:31] or f"Sheet{i}")
+        base_nm = re.sub(r'[\[\]:*?/\\]', "_", str(sh.get("name") or f"Sheet{i}"))[:31] or f"Sheet{i}"
+        nm = base_nm
+        dup_n = 2
+        while nm.lower() in seen_sheet_names:
+            suf = f"_{dup_n}"
+            nm = f"{base_nm[: 31 - len(suf)]}{suf}"
+            dup_n += 1
+        seen_sheet_names.add(nm.lower())
+        name = escape(nm)
         ct_rows.append(
             f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
         )
@@ -424,7 +436,9 @@ def _build_xlsx_ooxml(dest: Path, sheets: list[dict[str, object]]) -> None:
                 for c_i, raw_val in enumerate(row, start=1):
                     val = raw_val if (headers and r_i == 1) else _coerce_excel_cell(raw_val)
                     ref = f"{_col_letter(c_i)}{r_i}"
-                    if isinstance(val, str) and val.startswith("="):
+                    if val is None:
+                        cells.append(f'<c r="{ref}"{style_attr}/>')
+                    elif isinstance(val, str) and val.startswith("=") and len(val) > 1:
                         cells.append(f'<c r="{ref}"{style_attr}><f>{escape(val[1:])}</f></c>')
                     elif isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
                         cells.append(f'<c r="{ref}"{style_attr}><v>{val}</v></c>')
@@ -450,7 +464,7 @@ def create_excel_workbook(
 ) -> dict[str, object]:
     """Create a styled multi-sheet Excel (.xlsx) workbook with headers, data rows, formulas & auto-widths."""
     base = resolve_user_path(folder)
-    stem = filename.removesuffix(".xlsx") if filename else title[:50]
+    stem = re.sub(r"\.xlsx$", "", filename, flags=re.I) if filename else title[:50]
     dest = _unique_path(base, stem, ".xlsx")
 
     norm_sheets = sheets or [{"name": "Data", "headers": ["Item", "Value"], "rows": []}]
@@ -480,7 +494,7 @@ def create_excel_workbook(
                 ws.freeze_panes = "A2"
 
             for r_off, r_vals in enumerate(rows, start=2 if headers else 1):
-                coerced = [_coerce_excel_cell(v) for v in r_vals]
+                coerced = [_coerce_excel_cell(v) for v in r_vals] if r_vals else [None]
                 ws.append(coerced)
                 if r_off % 2 == 1:
                     for col_i in range(1, len(coerced) + 1):
@@ -499,8 +513,11 @@ def create_excel_workbook(
         wb.save(str(dest))
         engine = "openpyxl"
     except ImportError:
-        _build_xlsx_ooxml(dest, norm_sheets)
-        engine = "native-ooxml"
+        try:
+            _build_xlsx_ooxml(dest, norm_sheets)
+            engine = "native-ooxml"
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 

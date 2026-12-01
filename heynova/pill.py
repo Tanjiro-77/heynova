@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import datetime as dt
+import html
 import math
 import re
 
@@ -198,6 +199,11 @@ class NotchIconButton(QAbstractButton):
         elif self.kind == "stop":
             p.setBrush(fg)
             p.drawRoundedRect(QRectF(cx - 3.2, cy - 3.2, 6.4, 6.4), 1.2, 1.2)
+        elif self.kind == "menu":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(fg)
+            for dx in (-4.4, 0.0, 4.4):
+                p.drawEllipse(QPointF(cx + dx, cy), 1.35, 1.35)
         p.restore()
 
 
@@ -303,7 +309,7 @@ class NovaCoreWidget(QWidget):
         self.update()
 
     def _trigger_blink(self) -> None:
-        if self._state == "idle":
+        if self._state == "idle" and self.isVisible():
             self._blink_count += 1
             if self._blink_count % 3 == 0:
                 self._blink_mode = "left" if (self._blink_count // 3) % 2 == 1 else "right"
@@ -667,7 +673,19 @@ class MediaProgressWidget(QWidget):
 
     def set_bar_style(self, style: str) -> None:
         self._style = style
+        if style == "wave" and self.isVisible() and not self._anim.isActive():
+            self._anim.start(25)
         self.update()
+
+    def set_active(self, active: bool) -> None:
+        if not active:
+            self._anim.stop()
+        elif self._style == "wave" and not self._anim.isActive():
+            self._anim.start(25)
+
+    def hideEvent(self, event) -> None:
+        self._anim.stop()
+        super().hideEvent(event)
 
     def _step(self) -> None:
         self._phase = (self._phase + 0.16) % (math.tau * 8)
@@ -1294,6 +1312,9 @@ class FloatingPill(QWidget):
         self._tp_index = 0
         self._tp_playing = False
         self._tp_wpm = 140
+        self._prompt_history: list[str] = []
+        self._prompt_hist_idx = -1
+        self._reply_hide_pending = False
         self._focus_secs = 0
         self._focus_total_secs = 1500
         self._focus_label = "Focus time"
@@ -1384,6 +1405,7 @@ class FloatingPill(QWidget):
             ("type", "Type Command (Ctrl+Alt+K)", self.toggle_text_bar),
             ("dashboard", "HeyNova Hub", self.dashboard_requested.emit),
             ("settings", "Preferences", self.settings_requested.emit),
+            ("menu", "Menu & Look Customizer (or Right-Click)", lambda: self._open_menu_panel(page=0)),
         ):
             ub = NotchIconButton(kind, tip, size=24, circled=False)
             ub.clicked.connect(slot)
@@ -1391,29 +1413,72 @@ class FloatingPill(QWidget):
 
         root.addWidget(self.header_bar)
 
-        # --- Expanded Default Hero Card (Eyes capsule + HeyNova title/subtitle, screenshot 13) ---
+        # --- Expanded Default Hero Card ---
         self.home_card = QWidget()
         self.home_card.setVisible(False)
         self.home_card.setMinimumWidth(420)
-        hc_l = QHBoxLayout(self.home_card)
-        hc_l.setContentsMargins(2, 4, 2, 4)
+        hc_outer = QVBoxLayout(self.home_card)
+        hc_outer.setContentsMargins(2, 2, 2, 2)
+        hc_outer.setSpacing(7)
+
+        hc_l = QHBoxLayout()
+        hc_l.setContentsMargins(0, 2, 0, 2)
         hc_l.setSpacing(14)
         self.hero_eyes = NovaCoreWidget(framed=True)
         hc_l.addWidget(self.hero_eyes)
         h_txt = QVBoxLayout()
-        h_txt.setSpacing(1)
+        h_txt.setSpacing(2)
+        h_top = QHBoxLayout()
+        h_top.setSpacing(8)
         self.hero_title = QLabel("HeyNova")
-        self.hero_title.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 700; background: transparent;")
+        self.hero_title.setStyleSheet("color: #FFFFFF; font-size: 13.5px; font-weight: 700; background: transparent;")
+        self.hero_badge = QLabel("READY")
+        self.hero_badge.setStyleSheet(
+            "color: #34D399; background-color: rgba(52, 211, 153, 28); "
+            "border: 1px solid rgba(52, 211, 153, 70); border-radius: 7px; "
+            "padding: 1px 6px; font-size: 9px; font-weight: 700;"
+        )
+        h_top.addWidget(self.hero_title)
+        h_top.addWidget(self.hero_badge)
+        h_top.addStretch()
         self.hero_sub = QLabel('Click a mode, press Ctrl+Alt+Space, or say "Hey Nova".')
-        self.hero_sub.setStyleSheet("color: #8E8E93; font-size: 11px; background: transparent;")
-        h_txt.addWidget(self.hero_title)
+        self.hero_sub.setStyleSheet("color: #A1A1AA; font-size: 11px; background: transparent;")
+        h_txt.addLayout(h_top)
         h_txt.addWidget(self.hero_sub)
         hc_l.addLayout(h_txt, stretch=1)
+        hc_outer.addLayout(hc_l)
+
+        self.quick_chips_row = QWidget()
+        qcr = QHBoxLayout(self.quick_chips_row)
+        qcr.setContentsMargins(0, 0, 0, 0)
+        qcr.setSpacing(6)
+        chip_css = (
+            "QPushButton { background-color: rgba(255, 255, 255, 14); color: #E4E4E7; "
+            "border: 1px solid rgba(255, 255, 255, 24); border-radius: 10px; "
+            "padding: 4px 9px; font-size: 10.5px; font-weight: 500; } "
+            "QPushButton:hover { background-color: rgba(255, 255, 255, 30); color: #FFFFFF; }"
+        )
+        for chip_lbl, prompt_cmd in (
+            ("⚡ Ask / Type", ""),
+            ("📊 Make Slides", "Make a 5 slide PowerPoint on AI trends on Desktop"),
+            ("🎵 Focus Rain", "Play rain sounds"),
+            ("💻 PC Specs", "Check my PC hardware specs"),
+        ):
+            cb = QPushButton(chip_lbl)
+            cb.setCursor(Qt.CursorShape.PointingHandCursor)
+            cb.setStyleSheet(chip_css)
+            if prompt_cmd:
+                cb.clicked.connect(lambda _=False, p_cmd=prompt_cmd: self.text_command_submitted.emit(p_cmd))
+            else:
+                cb.clicked.connect(self.toggle_text_bar)
+            qcr.addWidget(cb)
+        qcr.addStretch()
+        hc_outer.addWidget(self.quick_chips_row)
         root.addWidget(self.home_card)
 
         inner_card_css = (
-            "QFrame { background-color: rgba(255, 255, 255, 11); "
-            "border: 1px solid rgba(255, 255, 255, 15); border-radius: 15px; }"
+            "QFrame { background-color: rgba(255, 255, 255, 12); "
+            "border: 1px solid rgba(255, 255, 255, 20); border-radius: 15px; }"
         )
 
         # --- Inline Spotlight Type Bar ---
@@ -1425,17 +1490,19 @@ class FloatingPill(QWidget):
         tb_l.setContentsMargins(10, 7, 8, 7)
         tb_l.setSpacing(8)
         self.text_input = QLineEdit()
-        self.text_input.setPlaceholderText("Ask HeyNova anything or type a command...")
+        self.text_input.setPlaceholderText("Ask HeyNova anything (↑/↓ history • Enter send • Esc close)...")
         self.text_input.setStyleSheet(
             "QLineEdit { background: transparent; color: #FFFFFF; border: none; font-size: 12.5px; }"
         )
         self.text_input.returnPressed.connect(self._submit_text_bar)
+        self.text_input.installEventFilter(self)
         tb_send = QPushButton("Ask")
         tb_send.setCursor(Qt.CursorShape.PointingHandCursor)
         tb_send.clicked.connect(self._submit_text_bar)
         tb_send.setStyleSheet(
             "QPushButton { background: #FFFFFF; color: #09090B; border: none; "
-            "border-radius: 10px; padding: 5px 12px; font-size: 11px; font-weight: 700; }"
+            "border-radius: 10px; padding: 5px 13px; font-size: 11px; font-weight: 700; } "
+            "QPushButton:hover { background: #E4E4E7; }"
         )
         tb_l.addWidget(self.text_input, stretch=1)
         tb_l.addWidget(tb_send)
@@ -1452,29 +1519,32 @@ class FloatingPill(QWidget):
         dl.setSpacing(5)
         d_hdr = QHBoxLayout()
         d_tag = QLabel("HEYNOVA")
-        d_tag.setStyleSheet("color: #34D399; font-size: 9.5px; font-weight: 700; letter-spacing: 0.9px; background: transparent;")
+        d_tag.setStyleSheet("color: #34D399; font-size: 9.5px; font-weight: 700; background: transparent;")
         d_hdr.addWidget(d_tag)
         d_hdr.addStretch()
-        copy_btn = QPushButton("Copy")
-        copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        copy_btn.clicked.connect(self._copy_reply)
-        copy_btn.setStyleSheet(
+        self.copy_reply_btn = QPushButton("Copy")
+        self.copy_reply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.copy_reply_btn.clicked.connect(self._copy_reply)
+        self.copy_reply_btn.setStyleSheet(
             "QPushButton { background: rgba(255, 255, 255, 18); color: #E4E4E7; border: none; "
-            "border-radius: 8px; padding: 2px 8px; font-size: 10px; }"
+            "border-radius: 8px; padding: 2px 8px; font-size: 10px; } "
+            "QPushButton:hover { background: rgba(255, 255, 255, 34); }"
         )
         close_btn = QPushButton("✕")
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.clicked.connect(self.hide_reply)
         close_btn.setStyleSheet(
-            "QPushButton { background: transparent; color: #71717A; border: none; padding: 2px 5px; font-size: 11px; }"
+            "QPushButton { background: transparent; color: #71717A; border: none; padding: 2px 5px; font-size: 11px; } "
+            "QPushButton:hover { color: #FFFFFF; }"
         )
-        d_hdr.addWidget(copy_btn)
+        d_hdr.addWidget(self.copy_reply_btn)
         d_hdr.addWidget(close_btn)
         dl.addLayout(d_hdr)
         self.reply_card = QLabel("")
+        self.reply_card.setTextFormat(Qt.TextFormat.PlainText)
         self.reply_card.setWordWrap(True)
         self.reply_card.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.reply_card.setStyleSheet("color: #F4F4F5; font-size: 12.5px; line-height: 1.4; background: transparent;")
+        self.reply_card.setStyleSheet("color: #F4F4F5; font-size: 12.5px; background: transparent;")
         dl.addWidget(self.reply_card)
         root.addWidget(self.drawer)
 
@@ -1865,10 +1935,16 @@ class FloatingPill(QWidget):
         self._outside_ticks = 0
         if hovered:
             self._leave_timer.stop()
+            if self.drawer.isVisible() and self._hide_card_timer.isActive():
+                self._hide_card_timer.stop()
+                self._reply_hide_pending = True
             if not self._hover_watch_timer.isActive():
                 self._hover_watch_timer.start(35)
         else:
             self._hover_watch_timer.stop()
+            if self.drawer.isVisible() and self._reply_hide_pending:
+                self._reply_hide_pending = False
+                self._hide_card_timer.start(3500)
             for badge in (self.hero_eyes, self.focus_eyes, self.tucked_eyes):
                 badge.set_look(0.0, 0.0)
         self._sync_notch_layout(animate=True)
@@ -2034,28 +2110,42 @@ class FloatingPill(QWidget):
         nh = max(12.0, min(h, self._cur_h))
 
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(self._notch_color))
+        base_col = QColor(self._notch_color)
+        surf_grad = QLinearGradient(0, 0, 0, nh)
+        surf_grad.setColorAt(
+            0.0,
+            QColor(
+                min(255, base_col.red() + 14),
+                min(255, base_col.green() + 14),
+                min(255, base_col.blue() + 18),
+            ),
+        )
+        surf_grad.setColorAt(0.45, base_col)
+        surf_grad.setColorAt(1.0, base_col)
+        p.setBrush(surf_grad)
         rim_pen = {
-            "listening": QPen(QColor(249, 115, 22, 135), 1.15),
-            "thinking": QPen(QColor(167, 139, 250, 135), 1.15),
-            "speaking": QPen(QColor(56, 189, 248, 125), 1.15),
-        }.get(self._badge_state, QPen(QColor(255, 255, 255, 24 if self._hovered or self._pinned_open or self.menu_panel.isVisible() else 0), 1.0))
+            "listening": QPen(QColor(249, 115, 22, 165), 1.35),
+            "thinking": QPen(QColor(167, 139, 250, 165), 1.35),
+            "speaking": QPen(QColor(56, 189, 248, 155), 1.35),
+        }.get(self._badge_state, QPen(QColor(255, 255, 255, 32 if self._hovered or self._pinned_open or self.menu_panel.isVisible() else 0), 1.05))
 
         if self._custom_pos or self._notch_shape == "island":
             pill_l = cx - nw / 2.0 + 4.0
             pill_w = max(20.0, nw - 8.0)
-            y_top = 6.0 if (not self._custom_pos and self._notch_shape == "island") else 2.0
+            y_top = 2.0 if nh <= 16.0 else (6.0 if (not self._custom_pos and self._notch_shape == "island") else 2.0)
+            pill_h = max(4.0, nh - y_top - 2.0) if nh <= 16.0 else max(16.0, nh - y_top - 4.0)
+            rad_p = min(22.0, pill_h / 2.0)
             p.setPen(rim_pen if rim_pen.color().alpha() > 0 else Qt.PenStyle.NoPen)
-            p.drawRoundedRect(QRectF(pill_l, y_top, pill_w, max(16.0, nh - y_top - 4.0)), 22, 22)
+            p.drawRoundedRect(QRectF(pill_l, y_top, pill_w, pill_h), rad_p, rad_p)
         else:
             # Top-docked MacBook notch (scales down gracefully to a thin top line when idle)
             bottom = max(7.0, nh - 3.5)
-            ear = min(float(self._EAR), max(4.0, bottom * 0.60))
+            ear = min(float(self._EAR), max(3.0, bottom * 0.45))
             outer_l = cx - nw / 2.0
             outer_r = cx + nw / 2.0
             left = outer_l + ear
             right = outer_r - ear
-            rad = min(22.0, bottom * 0.45)
+            rad = min(22.0, max(2.0, bottom - ear))
 
             path = QPainterPath()
             path.moveTo(outer_l, 0)
@@ -2108,6 +2198,8 @@ class FloatingPill(QWidget):
 
     def _copy_reply(self) -> None:
         QApplication.clipboard().setText(self.reply_card.text())
+        self.copy_reply_btn.setText("Copied ✓")
+        QTimer.singleShot(1500, self.copy_reply_btn, lambda: self.copy_reply_btn.setText("Copy"))
 
     def _fade_in_widget(self, w: QWidget) -> None:
         # Handled smoothly by FloatingPill._content_fx without nested Qt graphics effects
@@ -2128,12 +2220,25 @@ class FloatingPill(QWidget):
             self._hold_timer.start(5000)
         self.tucked_status.setText("")
         self.hero_title.setText("HeyNova")
+        badge_cfg = {
+            "idle": ("READY", "#34D399", "rgba(52, 211, 153, 28)", "rgba(52, 211, 153, 70)"),
+            "listening": ("LISTENING", "#FB923C", "rgba(249, 115, 22, 34)", "rgba(249, 115, 22, 90)"),
+            "thinking": ("THINKING", "#C4B5FD", "rgba(167, 139, 250, 34)", "rgba(167, 139, 250, 90)"),
+            "speaking": ("SPEAKING", "#38BDF8", "rgba(56, 189, 248, 34)", "rgba(56, 189, 248, 90)"),
+        }.get(badge_state, ("READY", "#34D399", "rgba(52, 211, 153, 28)", "rgba(52, 211, 153, 70)"))
+        self.hero_badge.setText(badge_cfg[0])
+        self.hero_badge.setStyleSheet(
+            f"color: {badge_cfg[1]}; background-color: {badge_cfg[2]}; "
+            f"border: 1px solid {badge_cfg[3]}; border-radius: 7px; "
+            "padding: 1px 6px; font-size: 9px; font-weight: 700;"
+        )
+        self.quick_chips_row.setVisible(badge_state == "idle")
         self.hero_sub.setText(
             {
                 "idle": 'Click a mode, press Ctrl+Alt+Space, or say "Hey Nova".',
-                "listening": "Speak naturally — stops 1s after you finish.",
-                "thinking": 'Click a mode, press Ctrl+Alt+Space, or say "Hey Nova".',
-                "speaking": 'Click a mode, press Ctrl+Alt+Space, or say "Hey Nova".',
+                "listening": "Listening cleanly — pauses automatically when you finish.",
+                "thinking": "Working on your request...",
+                "speaking": "Speaking aloud...",
             }.get(badge_state, text)
         )
         for badge in (self.tucked_eyes, self.hero_eyes, self.focus_eyes):
@@ -2147,14 +2252,22 @@ class FloatingPill(QWidget):
 
     def show_reply(self, text: str, duration_ms: int = 8000) -> None:
         self.reply_card.setText(text)
+        self.copy_reply_btn.setText("Copy")
         if not self.drawer.isVisible():
             self.drawer.setVisible(True)
             self._fade_in_widget(self.drawer)
         self._sync_notch_layout()
         if duration_ms > 0:
-            self._hide_card_timer.start(duration_ms)
+            if self._hovered:
+                self._reply_hide_pending = True
+                self._hide_card_timer.stop()
+            else:
+                self._reply_hide_pending = False
+                self._hide_card_timer.start(duration_ms)
 
     def hide_reply(self) -> None:
+        self._reply_hide_pending = False
+        self._hide_card_timer.stop()
         self.drawer.setVisible(False)
         self._sync_notch_layout()
 
@@ -2162,6 +2275,7 @@ class FloatingPill(QWidget):
         vis = not self.text_bar_card.isVisible()
         self.text_bar_card.setVisible(vis)
         if vis:
+            self._prompt_hist_idx = len(self._prompt_history)
             self._fade_in_widget(self.text_bar_card)
         self._sync_notch_layout()
         if vis:
@@ -2172,10 +2286,31 @@ class FloatingPill(QWidget):
         text = self.text_input.text().strip()
         if not text:
             return
+        if not self._prompt_history or self._prompt_history[-1] != text:
+            self._prompt_history.append(text)
+            if len(self._prompt_history) > 20:
+                self._prompt_history = self._prompt_history[-20:]
+        self._prompt_hist_idx = len(self._prompt_history)
         self.text_input.clear()
         self.text_bar_card.setVisible(False)
         self._sync_notch_layout()
         self.text_command_submitted.emit(text)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.text_input and event.type() == event.Type.KeyPress:
+            key = event.key()
+            if key == Qt.Key.Key_Up and self._prompt_history:
+                self._prompt_hist_idx = max(0, self._prompt_hist_idx - 1)
+                self.text_input.setText(self._prompt_history[self._prompt_hist_idx])
+                return True
+            if key == Qt.Key.Key_Down and self._prompt_history:
+                self._prompt_hist_idx = min(len(self._prompt_history), self._prompt_hist_idx + 1)
+                if self._prompt_hist_idx == len(self._prompt_history):
+                    self.text_input.clear()
+                else:
+                    self.text_input.setText(self._prompt_history[self._prompt_hist_idx])
+                return True
+        return super().eventFilter(obj, event)
 
     def show_hud(self, kind: str, label: str, value: float | None = None, duration_ms: int = 1800) -> None:
         self._hud_active = True
@@ -2192,6 +2327,7 @@ class FloatingPill(QWidget):
         self._media_active = False
         self._media_peek = False
         self._media_peek_timer.stop()
+        self.media_prog.set_active(False)
         self.media_card.setVisible(False)
         self._sync_notch_layout(animate=True)
 
@@ -2204,6 +2340,7 @@ class FloatingPill(QWidget):
                 self._media_peek = False
                 self._media_last_title = ""
                 self._media_peek_timer.stop()
+                self.media_prog.set_active(False)
                 self.media_card.setVisible(False)
                 self._sync_notch_layout(animate=True)
             return
@@ -2219,6 +2356,7 @@ class FloatingPill(QWidget):
 
         self.media_title_lbl.setText(short_title)
         self.media_artist_lbl.setText(short_artist)
+        self.media_prog.set_active(True)
         self.media_prog.set_progress(progress)
 
         parts = lyric.split("\n") if lyric else []
@@ -2317,8 +2455,9 @@ class FloatingPill(QWidget):
         window = self._tp_words[self._tp_index : self._tp_index + 24]
         if not window:
             return
-        first = f"<span style='color:#64D2FF; font-weight:700;'>{window[0]}</span>"
-        self.tp_text_lbl.setText(f"{first} {' '.join(window[1:])}".strip())
+        first = f"<span style='color:#64D2FF; font-weight:700;'>{html.escape(window[0])}</span>"
+        rest = " ".join(html.escape(w) for w in window[1:])
+        self.tp_text_lbl.setText(f"{first} {rest}".strip())
 
     def start_focus_timer(self, minutes: int = 25, label: str = "Focus time") -> None:
         self._focus_total_secs = max(10, int(minutes) * 60)

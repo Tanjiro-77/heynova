@@ -1,18 +1,22 @@
-"""Crisp, zero-glitch 60 FPS Apple-clean onboarding wizard for HeyNova."""
+"""Crisp, zero-glitch 60 FPS Apple-clean onboarding & setup wizard for HeyNova."""
 
 from __future__ import annotations
 
 import ctypes
 import math
+import threading
+import time
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
+    QDesktopServices,
     QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
@@ -25,6 +29,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QStackedWidget,
     QTextEdit,
@@ -33,14 +38,153 @@ from PySide6.QtWidgets import (
 )
 
 from heynova.audio import list_input_devices
-from heynova.config import DOCS_DIR, SUPPORTED_LANGUAGES, HeyNovaConfig
-from heynova.llm import LocalLLM
+from heynova.config import APP_VERSION, DOCS_DIR, SUPPORTED_LANGUAGES, HeyNovaConfig
+from heynova.llm import (
+    LocalLLM,
+    detect_local_ai_summary,
+    install_ollama_and_model,
+    parse_api_keys,
+    recommend_ai_setup,
+)
 from heynova.startup import is_startup_enabled, register_start_menu_shortcut, set_startup_enabled
+
+_NOTCH_COLORS = (
+    "#000000",
+    "#1C1F26",
+    "#111C2D",
+    "#1D162B",
+    "#0E221A",
+    "#291320",
+    "#181533",
+    "#241814",
+    "#23121E",
+)
+_EYE_COLORS = ("#FFFFFF", "#7DD3FC", "#86EFAC", "#FDE68A", "#F9A8D4")
+
+
+class LocalAIBrainHelper(QObject):
+    """Background hardware spec inspector and Ollama/model installer shared by Wizard and Settings."""
+
+    specs_ready = Signal(dict)
+    install_progress = Signal(int, str)
+    install_done = Signal(bool, str, list)
+    test_done = Signal(bool, str)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._checking = False
+        self._installing = False
+
+    @property
+    def is_installing(self) -> bool:
+        return self._installing
+
+    @staticmethod
+    def apply_models_to_combo(combo: QComboBox, models: list[str], preferred: str = "") -> None:
+        if not models:
+            return
+        cur = preferred or combo.currentText().strip()
+        combo.clear()
+        for m in models:
+            combo.addItem(m)
+        combo.setCurrentText(cur if cur in models else models[0])
+
+    def check_specs_async(self, preferred_url: str = "") -> None:
+        if self._checking:
+            return
+        self._checking = True
+
+        def _worker() -> None:
+            try:
+                rec = recommend_ai_setup(preferred_url)
+                self.specs_ready.emit(rec)
+            except RuntimeError:
+                pass
+            finally:
+                self._checking = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def install_async(self, model: str, cfg: HeyNovaConfig | None = None) -> bool:
+        if self._installing:
+            return False
+        self._installing = True
+
+        def _safe_progress(pct: int, text: str) -> None:
+            try:
+                self.install_progress.emit(pct, text)
+            except RuntimeError:
+                pass
+
+        def _worker() -> None:
+            try:
+                ok, msg, models = install_ollama_and_model(
+                    model,
+                    on_progress=_safe_progress,
+                )
+                try:
+                    self.install_done.emit(ok, msg, models)
+                except RuntimeError:
+                    pass
+            finally:
+                self._installing = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
+
+    def test_connection_async(
+        self,
+        *,
+        base_url: str,
+        model: str,
+        provider: str,
+        gemini_api_key: str,
+        gemini_model: str,
+        gemini_fallback_keys: list[str],
+    ) -> None:
+        """Run LLM connectivity test off the GUI thread and emit test_done(ok, message)."""
+
+        def _worker() -> None:
+            t0 = time.perf_counter()
+            tester = LocalLLM(
+                base_url=base_url or "http://127.0.0.1:11434/v1",
+                model=model,
+                provider=provider,
+                gemini_api_key=gemini_api_key,
+                gemini_model=gemini_model,
+                gemini_fallback_keys=gemini_fallback_keys,
+                local_auto_fallback=True,
+            )
+            try:
+                reply = tester.chat("Reply with only: OK", "Test", max_tokens=16)
+                backend = tester.active_backend or provider
+                err = tester.last_error or "AI engine unavailable."
+            except Exception as exc:
+                reply = None
+                backend = provider
+                err = str(exc)
+            finally:
+                tester.shutdown()
+            ms = int((time.perf_counter() - t0) * 1000)
+            try:
+                if reply:
+                    self.test_done.emit(True, f"● Connected ({backend}) • {ms} ms")
+                else:
+                    self.test_done.emit(False, err)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
 
 
 def _ease_in_out_cubic(x: float) -> float:
     x = max(0.0, min(1.0, x))
     return 4 * x * x * x if x < 0.5 else 1 - ((-2 * x + 2) ** 3) / 2
+
+
+def _ease_out_cubic(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return 1.0 - (1.0 - x) ** 3
 
 
 def _load_agreement_text() -> str:
@@ -147,18 +291,37 @@ class AnimatedDotsBar(QWidget):
 
 
 class NovaMascotPill(QWidget):
-    """Floating obsidian Nova pill mascot with cursor-tracking eyes, expressive mouth & sparkles."""
+    """Floating obsidian Nova pill mascot with cursor-tracking eyes, expressive mouth & look theming."""
 
-    def __init__(self, happy: bool = False, sleepy: bool = False) -> None:
+    def __init__(
+        self,
+        happy: bool = False,
+        sleepy: bool = False,
+        notch_color: str = "#090A0F",
+        eye_color: str = "#FFFFFF",
+        shape: str = "island",
+    ) -> None:
         super().__init__()
         self.setFixedSize(164, 72)
         self.happy = happy
         self.sleepy = sleepy
         self.speaking_demo = False
+        self.notch_color = notch_color
+        self.eye_color = eye_color
+        self.shape = shape
         self._phase = 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(16)
+
+    def set_look(self, *, notch_color: str | None = None, eye_color: str | None = None, shape: str | None = None) -> None:
+        if notch_color is not None:
+            self.notch_color = notch_color
+        if eye_color is not None:
+            self.eye_color = eye_color
+        if shape is not None:
+            self.shape = shape
+        self.update()
 
     def stop_anim(self) -> None:
         self._timer.stop()
@@ -172,19 +335,51 @@ class NovaMascotPill(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx = self.width() / 2.0
         cy = self.height() / 2.0 + math.sin(self._phase * 1.25) * 2.4
-        pill_rect = QRectF(cx - 46, cy - 23, 92, 46)
+        pill_rect = QRectF(cx - 48, cy - 23, 96, 46)
+        radius = 16.0 if self.shape == "notch" else 23.0
 
         p.setPen(Qt.PenStyle.NoPen)
-        glow_col = QColor(56, 189, 248, 42) if (self.happy or self.speaking_demo) else QColor(15, 23, 42, 30)
+        eye_q = QColor(self.eye_color or "#FFFFFF")
+        if self.happy or self.speaking_demo:
+            glow_col = QColor(eye_q.red(), eye_q.green(), eye_q.blue(), 46)
+        else:
+            glow_col = QColor(15, 23, 42, 30)
         p.setBrush(glow_col)
-        p.drawRoundedRect(pill_rect.adjusted(-3, 4, 3, 8), 25, 25)
-        p.setBrush(QColor("#090A0F"))
-        rim_col = QColor(56, 189, 248, 120) if self.speaking_demo else QColor(255, 255, 255, 34)
+        p.drawRoundedRect(pill_rect.adjusted(-3, 4, 3, 8), radius + 2, radius + 2)
+
+        body_col = QColor(self.notch_color if self.notch_color != "#000000" else "#090A0F")
+        p.setBrush(body_col)
+        rim_col = (
+            QColor(56, 189, 248, 130)
+            if self.speaking_demo
+            else QColor(255, 255, 255, 42)
+        )
         p.setPen(QPen(rim_col, 1.15))
-        p.drawRoundedRect(pill_rect, 23, 23)
+        if self.shape == "notch":
+            # Subtle mini top-bezel strip + true MacBook concave-ear notch silhouette
+            bezel_h = 8.0
+            bezel_top = pill_rect.top() - 2.0
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(body_col)
+            p.drawRoundedRect(QRectF(cx - 64, bezel_top, 128, bezel_h), 4.0, 4.0)
+            p.setPen(QPen(rim_col, 1.15))
+            npath = QPainterPath()
+            left, right = pill_rect.left(), pill_rect.right()
+            top, bot = bezel_top + bezel_h - 1.0, pill_rect.bottom()
+            ear = 9.0
+            npath.moveTo(left - ear, top)
+            npath.quadTo(left, top, left, top + ear)
+            npath.lineTo(left, bot - radius)
+            npath.quadTo(left, bot, left + radius, bot)
+            npath.lineTo(right - radius, bot)
+            npath.quadTo(right, bot, right, bot - radius)
+            npath.lineTo(right, top + ear)
+            npath.quadTo(right, top, right + ear, top)
+            p.drawPath(npath)
+        else:
+            p.drawRoundedRect(pill_rect, radius, radius)
         p.setPen(Qt.PenStyle.NoPen)
 
-        # Gentle cursor-aware glance when user hovers near the mascot
         gpos = QCursor.pos()
         wcenter = self.mapToGlobal(QPoint(int(cx), int(cy)))
         cur_lx = max(-3.2, min(3.2, (gpos.x() - wcenter.x()) / 90.0))
@@ -193,7 +388,7 @@ class NovaMascotPill(QWidget):
         look_y = cur_ly * 0.65
 
         blink = math.sin(self._phase * 0.85) > 0.96
-        p.setBrush(QColor("#FFFFFF"))
+        p.setBrush(eye_q)
         if self.sleepy:
             p.drawRoundedRect(QRectF(cx - 17, cy - 1.5, 10, 2.8), 1.4, 1.4)
             p.drawRoundedRect(QRectF(cx + 7, cy - 1.5, 10, 2.8), 1.4, 1.4)
@@ -215,12 +410,12 @@ class NovaMascotPill(QWidget):
             smile = QPainterPath()
             smile.moveTo(cx - 6.5, cy + 6.5)
             smile.quadTo(cx, cy + 12.0, cx + 6.5, cy + 6.5)
-            p.setPen(QPen(QColor("#FFFFFF"), 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(eye_q, 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(smile)
             p.setPen(Qt.PenStyle.NoPen)
             for idx, (ox, oy, spd, col) in enumerate(
-                ((-27, -11, 2.2, "#FACC15"), (29, -13, 1.7, "#38BDF8"), (-33, 10, 2.5, "#34D399"))
+                ((-57, -15, 2.2, "#FACC15"), (58, -16, 1.7, "#38BDF8"), (-61, 13, 2.5, "#34D399"), (60, 12, 2.0, "#A78BFA"))
             ):
                 s = 5.4 * (0.55 + 0.45 * math.sin(self._phase * spd + idx))
                 sx, sy = cx + ox, cy + oy
@@ -239,11 +434,11 @@ class NovaMascotPill(QWidget):
 
 
 class AnimatedHeroCanvas(QWidget):
-    """Zero-glitch 60 FPS Windows 11 Bloom sky + top-docked MacBook notch showcase."""
+    """Zero-glitch 60 FPS Windows 11 Bloom + Aurora sky with top-docked Dynamic Notch showcase."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.setFixedHeight(318)
+        self.setFixedHeight(286)
         self.slide_id = "meet"
         self._t = 0.0
         self._slide_alpha = 1.0
@@ -254,9 +449,11 @@ class AnimatedHeroCanvas(QWidget):
         self._timer.start(16)
 
     def set_slide(self, slide_id: str) -> None:
+        if self.slide_id == slide_id:
+            return
         self.slide_id = slide_id
         self._t = 0.0
-        self._slide_alpha = 0.05
+        self._slide_alpha = 0.12
         self.update()
 
     def stop_anim(self) -> None:
@@ -265,19 +462,26 @@ class AnimatedHeroCanvas(QWidget):
     def _tick(self) -> None:
         self._t += 0.016
         if self._slide_alpha < 1.0:
-            self._slide_alpha = min(1.0, self._slide_alpha + 0.08)
+            self._slide_alpha = min(1.0, self._slide_alpha + 0.09)
         self.update()
 
     def _draw_bloom_sky(self, p: QPainter, w: float, h: float) -> None:
-        # Full-bleed sky (SetWindowRgn already clips the dialog smoothly -> zero white corner slivers)
-        lid_h = 26.0
+        lid_h = 22.0
         sky = QLinearGradient(0, lid_h, 0, h)
-        sky.setColorAt(0.0, QColor("#A5C2DC"))
-        sky.setColorAt(0.55, QColor("#C8DEF1"))
+        sky.setColorAt(0.0, QColor("#9EC0DE"))
+        sky.setColorAt(0.55, QColor("#CBE0F3"))
         sky.setColorAt(1.0, QColor("#FFFFFF"))
         p.fillRect(QRectF(0, 0, w, h), sky)
 
-        # Layered translucent Windows 11 Bloom petals matching the reference screenshots
+        # Ambient floating Aurora glow behind the notch
+        orb_x = w * 0.5 + math.sin(self._t * 0.65) * 42.0
+        orb = QRadialGradient(orb_x, lid_h + 74.0, 175.0)
+        orb.setColorAt(0.0, QColor(56, 189, 248, 70))
+        orb.setColorAt(0.5, QColor(99, 102, 241, 28))
+        orb.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(QRectF(0, lid_h, w, h - lid_h), orb)
+
+        # Layered translucent Windows 11 Bloom petals
         sh1 = math.sin(self._t * 0.75) * 11.0
         sh2 = math.cos(self._t * 0.60) * 9.0
         layers = (
@@ -296,20 +500,19 @@ class AnimatedHeroCanvas(QWidget):
             wg.setColorAt(0.55, c2)
             wg.setColorAt(1.0, QColor(12, 82, 178, alpha))
             path = QPainterPath()
-            path.moveTo(w * 0.24, h)
+            path.moveTo(w * 0.22, h)
             path.cubicTo(w * 0.44, by - 58, w * 0.72, by - 94 + sh, w + 24, by - 16)
             path.lineTo(w + 24, h)
             path.closeSubpath()
             p.fillPath(path, wg)
 
-        # Silky white mist fading cleanly into the text area below
-        fade = QLinearGradient(0, h * 0.56, 0, h * 0.96)
+        fade = QLinearGradient(0, h * 0.56, 0, h * 0.97)
         fade.setColorAt(0.0, QColor(255, 255, 255, 0))
-        fade.setColorAt(0.58, QColor(255, 255, 255, 205))
+        fade.setColorAt(0.58, QColor(255, 255, 255, 212))
         fade.setColorAt(1.0, QColor(255, 255, 255, 255))
         p.fillRect(QRectF(0, h * 0.54, w, h * 0.46), fade)
 
-        # Brushed-aluminum laptop lid rim across top rounded corners (eliminates black-on-white edge bleed)
+        # Brushed-aluminum laptop lid rim
         lid = QLinearGradient(0, 0, 0, lid_h)
         lid.setColorAt(0.0, QColor("#F8FAFC"))
         lid.setColorAt(0.55, QColor("#E4E8EE"))
@@ -319,12 +522,12 @@ class AnimatedHeroCanvas(QWidget):
     def _draw_bezel_notch(
         self, p: QPainter, w: float, target_nw: float, target_nh: float, radius: float = 20.0
     ) -> tuple[float, float, float]:
-        self._nw += (target_nw - self._nw) * 0.20
-        self._nh += (target_nh - self._nh) * 0.20
+        self._nw += (target_nw - self._nw) * 0.22
+        self._nh += (target_nh - self._nh) * 0.22
         nw, nh = self._nw, self._nh
         cx = w / 2.0
-        lid_h = 26.0
-        bezel_bottom = lid_h + 21.0
+        lid_h = 22.0
+        bezel_bottom = lid_h + 19.0
         ear = min(15.0, nh * 0.45)
 
         p.setPen(Qt.PenStyle.NoPen)
@@ -350,19 +553,17 @@ class AnimatedHeroCanvas(QWidget):
             pt.closeSubpath()
             return pt
 
-        # Soft ambient drop shadow beneath the notch
-        for dy, alp in ((7.0, 12), (3.5, 20)):
+        for dy, alp in ((7.0, 14), (3.5, 22)):
             p.setBrush(QColor(15, 23, 42, alp))
             p.drawPath(_notch_path(dy=dy, pad=2.0))
 
         p.setBrush(QColor("#06070B"))
         p.drawPath(_notch_path())
 
-        # Subtle centered camera lens dot in the top black bezel strip
         p.setBrush(QColor("#1A1E26"))
-        p.drawEllipse(QRectF(cx - 2.4, lid_h + 8.5, 4.8, 4.8))
+        p.drawEllipse(QRectF(cx - 2.4, lid_h + 7.2, 4.8, 4.8))
         p.setBrush(QColor("#333B4A"))
-        p.drawEllipse(QRectF(cx - 0.9, lid_h + 9.8, 1.8, 1.8))
+        p.drawEllipse(QRectF(cx - 0.9, lid_h + 8.6, 1.8, 1.8))
         return cx, bezel_bottom, nh
 
     def _draw_eyes(
@@ -372,10 +573,9 @@ class AnimatedHeroCanvas(QWidget):
         eh = 2.6 if blink else 14.0
         ew = 10.0 if blink else 9.0
         ey = cy - eh / 2.0 + look_y
-        # Subtle glow per eye so there is no visible oval halo ring
         for ex in (cx - 14.0 + look_x, cx + 14.0 + look_x):
             g = QRadialGradient(ex, cy + look_y, 13)
-            g.setColorAt(0.0, QColor(255, 255, 255, 38))
+            g.setColorAt(0.0, QColor(255, 255, 255, 40))
             g.setColorAt(1.0, QColor(255, 255, 255, 0))
             p.setBrush(g)
             p.drawEllipse(QRectF(ex - 13, cy + look_y - 13, 26, 26))
@@ -433,10 +633,9 @@ class AnimatedHeroCanvas(QWidget):
         blink = (self._t % 3.4) > 3.26
 
         if self.slide_id == "meet":
-            cx, bz, nh = self._draw_bezel_notch(p, w, 232, 66, 20)
+            cx, bz, nh = self._draw_bezel_notch(p, w, 240, 66, 20)
             if nh > 32:
                 self._draw_eyes(p, cx, bz + nh * 0.45, blink=blink, look_x=math.sin(self._t * 1.4) * 2.8)
-                # Friendly animated welcome arc below eyes on first launch
                 sw = 11.0 + math.sin(self._t * 2.6) * 1.6
                 smile = QPainterPath()
                 smile.moveTo(cx - sw / 2.0, bz + nh * 0.72)
@@ -449,9 +648,9 @@ class AnimatedHeroCanvas(QWidget):
         elif self.slide_id == "peek":
             raw = (math.sin(self._t * 1.6 - 1.2) + 1.0) / 2.0
             eased = _ease_in_out_cubic(raw)
-            cx, bz, nh = self._draw_bezel_notch(p, w, 96.0 + eased * 134.0, 5.0 + eased * 62.0, 18)
+            cx, bz, nh = self._draw_bezel_notch(p, w, 96.0 + eased * 138.0, 5.0 + eased * 62.0, 18)
             cur_x = cx + 65 - eased * 24
-            cur_y = 104 - eased * 54
+            cur_y = 98 - eased * 52
             if nh > 26:
                 lx = max(-4.0, min(4.0, (cur_x - cx) * 0.08))
                 ly = max(-2.0, min(3.0, (cur_y - (bz + nh * 0.5)) * 0.04))
@@ -462,8 +661,8 @@ class AnimatedHeroCanvas(QWidget):
             cx = w / 2.0
             self._draw_bezel_notch(p, w, 84, 5, 4)
             bob_x = math.sin(self._t * 1.1) * 44.0
-            bob_y = math.cos(self._t * 1.5) * 9.0
-            px, py = cx + bob_x, 122.0 + bob_y
+            bob_y = math.cos(self._t * 1.5) * 8.0
+            px, py = cx + bob_x, 114.0 + bob_y
             pill = QRectF(px - 75, py - 42, 150, 84)
             p.setBrush(QColor(15, 23, 42, 36))
             p.drawRoundedRect(pill.adjusted(-3, 5, 3, 8), 26, 26)
@@ -478,7 +677,7 @@ class AnimatedHeroCanvas(QWidget):
         elif self.slide_id == "voice":
             cycle = self._t % 5.2
             if cycle < 2.6:
-                cx, bz, nh = self._draw_bezel_notch(p, w, 416, 62, 20)
+                cx, bz, nh = self._draw_bezel_notch(p, w, 420, 62, 20)
                 self._draw_eyes(p, cx - self._nw * 0.36, bz + nh * 0.44, blink=blink)
                 phrase = "Make a sales deck & summarize"
                 shown = phrase[: int(min(1.0, cycle / 2.0) * len(phrase))]
@@ -495,7 +694,6 @@ class AnimatedHeroCanvas(QWidget):
             else:
                 cx, bz, nh = self._draw_bezel_notch(p, w, 250, 62, 20)
                 self._draw_eyes(p, cx - 64, bz + nh * 0.38, blink=False)
-                # Animated speaking mouth beside confirmation badge
                 open_m = 2.6 + abs(math.sin(self._t * 8.0)) * 5.8
                 p.setBrush(QColor("#FFFFFF"))
                 p.drawRoundedRect(QRectF(cx - 70, bz + nh * 0.64, 12, open_m), 4, 4)
@@ -517,7 +715,7 @@ class AnimatedHeroCanvas(QWidget):
             )
             for idx, (tag, c1, c2, lbl_t, x_pos) in enumerate(cards_data):
                 bob = math.sin(self._t * 2.2 + idx * 1.1) * 4.5
-                rect = QRectF(x_pos, 122 + bob, 116, 122)
+                rect = QRectF(x_pos, 114 + bob, 116, 118)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(15, 23, 42, 24))
                 p.drawRoundedRect(rect.adjusted(-2, 4, 2, 7), 16, 16)
@@ -534,12 +732,11 @@ class AnimatedHeroCanvas(QWidget):
 
                 p.setPen(QColor("#FFFFFF"))
                 bf = p.font()
-                bf.setPointSize(8.5)
+                bf.setPointSizeF(8.5)
                 bf.setBold(True)
                 p.setFont(bf)
                 p.drawText(QRectF(rect.left() + 12, rect.top() + 12, 54, 22), Qt.AlignmentFlag.AlignCenter, tag)
 
-                # Mini animated content lines inside each showcase card
                 p.setPen(Qt.PenStyle.NoPen)
                 for li in range(3):
                     fill_prog = max(0.25, min(1.0, 0.5 + 0.5 * math.sin(self._t * 2.5 - idx - li * 0.5)))
@@ -567,7 +764,7 @@ class AnimatedHeroCanvas(QWidget):
                 p.drawText(
                     QRectF(cx + 70, bz + 8, 150, 20),
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                    "Sun 29 Nov 18:36",
+                    "Now Playing",
                 )
                 grad_card = QLinearGradient(cx - 220, bz + 32, cx + 220, bz + 134)
                 grad_card.setColorAt(0.0, QColor(145, 58, 42, 215))
@@ -585,13 +782,13 @@ class AnimatedHeroCanvas(QWidget):
 
                 p.setPen(QColor("#FFFFFF"))
                 f2 = p.font()
-                f2.setPointSize(10.5)
+                f2.setPointSizeF(10.5)
                 f2.setBold(True)
                 p.setFont(f2)
                 p.drawText(QRectF(cx - 144, bz + 44, 150, 20), Qt.AlignmentFlag.AlignVCenter, "Golden Hour")
                 p.setPen(QColor("#CBD5E1"))
                 f3 = p.font()
-                f3.setPointSize(8.5)
+                f3.setPointSizeF(8.5)
                 p.setFont(f3)
                 p.drawText(QRectF(cx - 144, bz + 64, 150, 18), Qt.AlignmentFlag.AlignVCenter, "The Quiet Hours")
 
@@ -626,7 +823,7 @@ class AnimatedHeroCanvas(QWidget):
                 bh = 5.0 + abs(math.sin(self._t * 8.5 + i)) * 12.0
                 p.drawRoundedRect(QRectF(cx + 62 + i * 7, bz + 28 - bh / 2, 3.6, bh), 1.8, 1.8)
 
-            note_rect = QRectF(cx - 198, 118, 396, 134)
+            note_rect = QRectF(cx - 198, 110, 396, 128)
             p.setBrush(QColor(15, 23, 42, 26))
             p.drawRoundedRect(note_rect.adjusted(-2, 4, 2, 8), 14, 14)
             p.setBrush(QColor("#FFFFFF"))
@@ -647,39 +844,514 @@ class AnimatedHeroCanvas(QWidget):
             f2.setPointSize(11)
             p.setFont(f2)
             p.drawText(
-                QRectF(note_rect.left() + 16, note_rect.top() + 38, note_rect.width() - 32, 84),
+                QRectF(note_rect.left() + 16, note_rect.top() + 38, note_rect.width() - 32, 80),
                 Qt.TextFlag.TextWordWrap,
                 typed + ("|" if int(self._t * 3) % 2 == 0 else ""),
             )
 
 
+class _SlideTransitionOverlay(QWidget):
+    """Smooth 60 FPS cross-fade + subtle horizontal slide overlay inside QStackedWidget."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._old_pix: QPixmap | None = None
+        self._progress = 1.0
+        self._direction = 1
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._step)
+        self.hide()
+
+    def start_transition(self, old_pix: QPixmap, direction: int = 1) -> None:
+        self._old_pix = old_pix
+        self._direction = direction
+        self._progress = 0.0
+        self.setGeometry(self.parentWidget().rect())
+        self.show()
+        self.raise_()
+        self._timer.start(16)
+
+    def stop_anim(self) -> None:
+        self._timer.stop()
+        self._old_pix = None
+        self.hide()
+
+    def _step(self) -> None:
+        self._progress = min(1.0, self._progress + 0.085)
+        if self._progress >= 1.0:
+            self.stop_anim()
+            return
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        if self._old_pix is None:
+            return
+        eased = _ease_out_cubic(self._progress)
+        p = QPainter(self)
+        p.setOpacity(max(0.0, 1.0 - eased))
+        dx = -self._direction * 22.0 * eased
+        p.drawPixmap(QPointF(dx, 0.0), self._old_pix)
+
+
+class _StepPillBar(QWidget):
+    """Interactive 5-stage progress stepper with clickable visited steps."""
+
+    step_clicked = Signal(int)
+
+    def __init__(self, labels: tuple[str, ...]) -> None:
+        super().__init__()
+        self._labels = labels
+        self._current = 0
+        self._max_reached = 0
+        self.setFixedHeight(32)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._rects: list[QRectF] = []
+
+    def set_state(self, current: int, max_reached: int) -> None:
+        self._current = current
+        self._max_reached = max(self._max_reached, max_reached)
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        pos = event.position()
+        for idx, r in enumerate(self._rects):
+            if r.contains(pos) and idx <= self._max_reached:
+                self.step_clicked.emit(idx)
+                return
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        f = p.font()
+        f.setPointSize(9)
+        f.setBold(True)
+        p.setFont(f)
+        fm = p.fontMetrics()
+
+        widths = []
+        for idx, lbl in enumerate(self._labels):
+            prefix = "✓ " if idx < self._current else f"{idx + 1}. "
+            widths.append(fm.horizontalAdvance(prefix + lbl) + 22.0)
+
+        gap = 8.0
+        total_w = sum(widths) + gap * (len(self._labels) - 1)
+        x = (self.width() - total_w) / 2.0
+        y = 3.0
+        h = 26.0
+        self._rects = []
+
+        for idx, (lbl, pw) in enumerate(zip(self._labels, widths)):
+            rect = QRectF(x, y, pw, h)
+            self._rects.append(rect)
+            is_cur = idx == self._current
+            is_done = idx < self._current
+            is_reachable = idx <= self._max_reached
+
+            if is_cur:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#18181B"))
+                p.drawRoundedRect(rect, 13, 13)
+                p.setPen(QColor("#FFFFFF"))
+                txt = f"{idx + 1}. {lbl}"
+            elif is_done:
+                p.setPen(QPen(QColor("#BBF7D0"), 1.0))
+                p.setBrush(QColor("#ECFDF5"))
+                p.drawRoundedRect(rect, 13, 13)
+                p.setPen(QColor("#047857"))
+                txt = f"✓ {lbl}"
+            else:
+                p.setPen(QPen(QColor("#E2E8F0"), 1.0))
+                p.setBrush(QColor("#F8FAFC") if is_reachable else QColor("#FFFFFF"))
+                p.drawRoundedRect(rect, 13, 13)
+                p.setPen(QColor("#64748B") if is_reachable else QColor("#94A3B8"))
+                txt = f"{idx + 1}. {lbl}"
+
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, txt)
+            x += pw + gap
+
+
+class _TourChipButton(QAbstractButton):
+    """Interactive showcase capability pill with subtle live auto-advance progress underline."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        self.label = label
+        self._active = False
+        self._progress = 0.0
+        self._hovered = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(30)
+        self.setMinimumWidth(max(78, len(label) * 7 + 22))
+
+    def set_active(self, active: bool, progress: float = 0.0) -> None:
+        self._active = active
+        self._progress = max(0.0, min(1.0, progress))
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        if self._active:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#18181B"))
+            p.drawRoundedRect(rect, 15, 15)
+            if self._progress > 0.0:
+                bar_w = max(8.0, (rect.width() - 20.0) * self._progress)
+                p.setBrush(QColor("#38BDF8"))
+                p.drawRoundedRect(QRectF(rect.left() + 10.0, rect.bottom() - 3.2, bar_w, 2.0), 1.0, 1.0)
+            p.setPen(QColor("#FFFFFF"))
+        else:
+            p.setPen(QPen(QColor("#CBD5E1" if self._hovered else "#E2E8F0"), 1.0))
+            p.setBrush(QColor("#F1F5F9" if self._hovered else "#F8FAFC"))
+            p.drawRoundedRect(rect, 15, 15)
+            p.setPen(QColor("#0F172A" if self._hovered else "#475569"))
+
+        f = p.font()
+        f.setPointSize(9)
+        f.setBold(self._active)
+        p.setFont(f)
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.label)
+
+
+class _ColorDotButton(QAbstractButton):
+    """Crisp circular color swatch with active blue ring."""
+
+    def __init__(self, hex_color: str) -> None:
+        super().__init__()
+        self.hex_color = hex_color
+        self._selected = False
+        self.setFixedSize(24, 24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_selected(self, sel: bool) -> None:
+        self._selected = sel
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._selected:
+            p.setPen(QPen(QColor("#0EA5E9"), 2.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QRectF(1.5, 1.5, 21.0, 21.0))
+        p.setPen(QPen(QColor("#CBD5E1"), 1.0))
+        p.setBrush(QColor(self.hex_color))
+        p.drawEllipse(QRectF(4.5, 4.5, 15.0, 15.0))
+
+
+class _SegmentedPill(QWidget):
+    """Apple-clean segmented pill selector."""
+
+    changed = Signal(str)
+
+    def __init__(self, options: tuple[tuple[str, str], ...], initial: str = "") -> None:
+        super().__init__()
+        self._options = options
+        self._value = initial
+        self.setFixedHeight(34)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(3)
+        self._buttons: dict[str, QPushButton] = {}
+        for label, val in options:
+            btn = QPushButton(label)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFixedHeight(28)
+            btn.clicked.connect(lambda _=False, v=val: self.set_value(v, emit=True))
+            self._buttons[val] = btn
+            layout.addWidget(btn, stretch=1)
+        self.setStyleSheet(
+            "QWidget { background-color: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 17px; }"
+        )
+        self.set_value(initial, emit=False)
+
+    @property
+    def value(self) -> str:
+        return self._value
+
+    def set_value(self, val: str, emit: bool = False) -> None:
+        self._value = val
+        for k, btn in self._buttons.items():
+            if k == val:
+                btn.setStyleSheet(
+                    "QPushButton { background-color: #18181B; color: #FFFFFF; border: none; "
+                    "border-radius: 14px; font-size: 12px; font-weight: 600; padding: 0 10px; }"
+                )
+            else:
+                btn.setStyleSheet(
+                    "QPushButton { background: transparent; color: #475569; border: none; "
+                    "border-radius: 14px; font-size: 12px; font-weight: 500; padding: 0 10px; }"
+                    "QPushButton:hover { color: #0F172A; }"
+                )
+        if emit:
+            self.changed.emit(val)
+
+
+class _AIModeCard(QFrame):
+    """Clickable visual selection card for choosing HeyNova's AI mode."""
+
+    clicked = Signal(str)
+
+    def __init__(self, mode_id: str, title: str, subtitle: str, badge: str = "") -> None:
+        super().__init__()
+        self.mode_id = mode_id
+        self._selected = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(3)
+
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        self._dot = QLabel("○")
+        self._dot.setStyleSheet("font-size: 13px; font-weight: 800; color: #94A3B8;")
+        self._title = QLabel(title)
+        self._title.setStyleSheet("font-size: 12.5px; font-weight: 700; color: #0F172A;")
+        top.addWidget(self._dot)
+        top.addWidget(self._title, stretch=1)
+        if badge:
+            b = QLabel(badge)
+            b.setStyleSheet(
+                "background-color: #EFF6FF; color: #0284C7; border: 1px solid #BAE6FD; "
+                "border-radius: 7px; padding: 1px 7px; font-size: 9.5px; font-weight: 700;"
+            )
+            top.addWidget(b)
+        lay.addLayout(top)
+
+        sub = QLabel(subtitle)
+        sub.setWordWrap(True)
+        sub.setStyleSheet("font-size: 11px; color: #64748B; padding-left: 19px;")
+        lay.addWidget(sub)
+        self.set_selected(False)
+
+    def set_selected(self, selected: bool) -> None:
+        self._selected = selected
+        if selected:
+            self.setStyleSheet(
+                "_AIModeCard { background-color: #F8FAFC; border: 1.8px solid #18181B; border-radius: 13px; }"
+            )
+            self._dot.setText("●")
+            self._dot.setStyleSheet("font-size: 13px; font-weight: 800; color: #0EA5E9;")
+        else:
+            self.setStyleSheet(
+                "_AIModeCard { background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 13px; }"
+                "_AIModeCard:hover { border-color: #94A3B8; background-color: #F8FAFC; }"
+            )
+            self._dot.setText("○")
+            self._dot.setStyleSheet("font-size: 13px; font-weight: 800; color: #94A3B8;")
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.mode_id)
+        super().mousePressEvent(event)
+
+
+class LiveMicMeter(QWidget):
+    """Real-time 22-bar microphone visualizer powered by sounddevice while active."""
+
+    level_detected = Signal(bool)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(42)
+        self._bars = [0.06] * 22
+        self._target_level = 0.0
+        self._peak_seen = False
+        self._stream = None
+        self._device = None
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+
+    def start(self, device: int | None = None) -> tuple[bool, str]:
+        self.stop()
+        self._device = device
+        self._peak_seen = False
+        self._target_level = 0.0
+        try:
+            import numpy as np
+            import sounddevice as sd
+
+            def _cb(indata, _frames, _time_info, _status) -> None:
+                try:
+                    rms = float(np.sqrt(np.mean(np.square(indata[:, 0]))))
+                    lvl = min(1.0, rms * 16.0)
+                    self._target_level = max(self._target_level * 0.72, lvl)
+                except Exception:
+                    pass
+
+            self._stream = sd.InputStream(
+                samplerate=16000,
+                channels=1,
+                blocksize=512,
+                dtype="float32",
+                device=device,
+                callback=_cb,
+            )
+            self._stream.start()
+            self._timer.start(25)
+            return True, "Listening — speak normally to test your mic"
+        except Exception as exc:
+            self._stream = None
+            self._timer.stop()
+            self.update()
+            return False, f"Mic preview unavailable ({type(exc).__name__})"
+
+    def stop(self) -> None:
+        self._timer.stop()
+        if self._stream is not None:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+        self._target_level = 0.0
+        self._bars = [0.06] * len(self._bars)
+        self.update()
+
+    def _tick(self) -> None:
+        self._phase += 0.28
+        lvl = self._target_level
+        self._target_level *= 0.84
+        if lvl > 0.14 and not self._peak_seen:
+            self._peak_seen = True
+            self.level_detected.emit(True)
+        n = len(self._bars)
+        mid = (n - 1) / 2.0
+        for i in range(n):
+            falloff = 1.0 - (abs(i - mid) / (mid + 1.0)) * 0.55
+            jitter = 0.78 + 0.22 * math.sin(self._phase + i * 0.65)
+            desired = max(0.08, min(1.0, lvl * falloff * jitter))
+            self._bars[i] += (desired - self._bars[i]) * 0.42
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        p.setPen(QPen(QColor("#E2E8F0"), 1.0))
+        p.setBrush(QColor("#F8FAFC"))
+        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 11, 11)
+
+        n = len(self._bars)
+        pad_x = 14.0
+        usable_w = max(40.0, w - pad_x * 2.0)
+        slot = usable_w / n
+        bar_w = max(3.0, min(6.0, slot * 0.55))
+        cy = h / 2.0
+        p.setPen(Qt.PenStyle.NoPen)
+
+        for i, val in enumerate(self._bars):
+            bh = max(4.0, (h - 14.0) * val)
+            bx = pad_x + i * slot + (slot - bar_w) / 2.0
+            if val > 0.55:
+                col = QColor("#10B981")
+            elif val > 0.22:
+                col = QColor("#0EA5E9")
+            else:
+                col = QColor("#CBD5E1")
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(bx, cy - bh / 2.0, bar_w, bh), bar_w / 2.0, bar_w / 2.0)
+
+
 class SetupWizardDialog(QDialog):
-    """Crisp, zero-glitch Apple-clean onboarding wizard (runs strictly on first launch)."""
+    """God-level 5-stage 60 FPS Apple-clean onboarding & Local AI install wizard."""
 
     _WIZARD_CSS = """
     QDialog { background-color: #FFFFFF; font-family: 'Segoe UI Variable', 'Segoe UI'; }
     QLabel { color: #0F172A; background: transparent; }
     QLabel#Sub { color: #64748B; font-size: 13px; }
+    QLabel#StepBadge {
+        background-color: #F1F5F9;
+        color: #475569;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 3px 10px;
+        font-size: 11px;
+        font-weight: 700;
+    }
+    QLabel#SpecChip {
+        background-color: #F8FAFC;
+        color: #1E293B;
+        border: 1px solid #E2E8F0;
+        border-radius: 8px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 600;
+    }
     QFrame#WhitePanel {
         background-color: #FFFFFF;
         border: 1px solid #E2E8F0;
-        border-radius: 14px;
+        border-radius: 16px;
+    }
+    QFrame#PreviewPanel {
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #DCEBFB, stop:0.55 #EDF5FD, stop:1 #F8FAFC);
+        border: 1px solid #DBEAFE;
+        border-radius: 16px;
+    }
+    QFrame#AgreeBox {
+        background-color: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
     }
     QLineEdit, QComboBox {
         background-color: #F8FAFC;
         color: #0F172A;
         border: 1px solid #CBD5E1;
         border-radius: 10px;
-        padding: 7px 10px;
+        padding: 7px 12px;
         font-size: 12.5px;
     }
-    QLineEdit:focus, QComboBox:focus { border: 1.5px solid #0F172A; }
+    QComboBox {
+        padding-right: 28px;
+    }
+    QComboBox::drop-down {
+        subcontrol-origin: padding;
+        subcontrol-position: center right;
+        border: none;
+        width: 24px;
+        background: transparent;
+    }
+    QComboBox::down-arrow {
+        width: 0px;
+        height: 0px;
+        border-left: 4px solid transparent;
+        border-right: 4px solid transparent;
+        border-top: 5px solid #475569;
+        margin-right: 6px;
+    }
+    QLineEdit:focus, QComboBox:focus { border: 1.5px solid #0F172A; background-color: #FFFFFF; }
+    QProgressBar {
+        background-color: #E2E8F0;
+        border: none;
+        border-radius: 3px;
+    }
+    QProgressBar::chunk {
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #6366F1);
+        border-radius: 3px;
+    }
     QPushButton#ContinueBtn {
         background-color: #18181B;
         color: #FFFFFF;
         border: none;
-        border-radius: 21px;
-        padding: 11px 38px;
+        border-radius: 20px;
+        min-height: 40px;
+        max-height: 40px;
+        padding: 0px 34px;
         font-size: 13.5px;
         font-weight: 600;
     }
@@ -691,8 +1363,18 @@ class SetupWizardDialog(QDialog):
         border: none;
         font-size: 12.5px;
         padding: 6px 10px;
+        font-weight: 500;
     }
     QPushButton#GhostBtn:hover { color: #0F172A; }
+    QPushButton#CloseTopBtn {
+        background-color: rgba(15, 23, 42, 16);
+        color: #334155;
+        border: none;
+        border-radius: 13px;
+        font-size: 12px;
+        font-weight: 700;
+    }
+    QPushButton#CloseTopBtn:hover { background-color: rgba(15, 23, 42, 32); color: #0F172A; }
     QPushButton#SoftBtn {
         background-color: #F1F5F9;
         color: #0F172A;
@@ -703,362 +1385,130 @@ class SetupWizardDialog(QDialog):
         font-weight: 500;
     }
     QPushButton#SoftBtn:hover { background-color: #E2E8F0; }
+    QPushButton#SoftBtn:disabled { color: #94A3B8; background-color: #F8FAFC; }
+    QPushButton#PromptChip {
+        background-color: #F8FAFC;
+        color: #0F172A;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 9px 13px;
+        font-size: 12px;
+        font-weight: 500;
+        text-align: left;
+    }
+    QPushButton#PromptChip:hover {
+        background-color: #F1F5F9;
+        border-color: #94A3B8;
+    }
     """
 
     _TOUR_SLIDES = [
-        ("meet", "Meet HeyNova", "HeyNova lives at the top of your screen — built by Arnav Khari."),
-        ("peek", "Always close, never in the way", "When idle, it tucks into a thin line — point at the top and it peeks out."),
-        ("drag", "Take HeyNova anywhere", "Drag the notch out onto your desktop, with Ask, Dictate, and Write one click away."),
-        ("voice", "Just say “Hey Nova”", "Speak naturally — HeyNova listens with real-time waves and replies aloud."),
-        ("office", "PowerPoint, Excel, Word & Code", "Generate 16:9 decks, formula spreadsheets, Word/PDF reports, and tested code projects."),
-        ("features", "Music, with live lyrics", "See the song, sing along with synced lyrics, and pause or skip right from the notch."),
-        ("dictate", "Dictate anywhere", "Hold Ctrl+Alt+D or click Dictate. HeyNova types cleanly into the app you're in."),
+        ("meet", "Meet Nova", "Meet HeyNova", "Your ambient AI desktop companion — lives cleanly at the top of your screen."),
+        ("peek", "Smart Peek", "Always close, never in the way", "When idle, it tucks into a razor-thin line — glide your cursor up and it peeks out."),
+        ("drag", "Float Pill", "Take HeyNova anywhere", "Detach the notch onto your desktop with Ask, Dictate, and Write one tap away."),
+        ("voice", "Voice", 'Just say "Hey Nova"', "Speak naturally — HeyNova hears you with live waves and replies aloud."),
+        ("office", "Office & Code", "PowerPoint, Excel, Word & Code", "Generate 16:9 slide decks, live-formula workbooks, reports, and tested code."),
+        ("features", "Live Music", "Music, with synced lyrics", "See album art, follow live lyrics, and control playback right inside the notch."),
+        ("dictate", "Dictate", "Dictate cleanly anywhere", "Hold Ctrl+Alt+D or click Dictate — HeyNova types polished text in any app."),
     ]
+
+    _STAGE_LABELS = ("Welcome", "Personalize", "Privacy & Mic", "AI Brain", "Ready")
 
     def __init__(self, cfg: HeyNovaConfig, parent=None) -> None:
         super().__init__(parent)
         self.cfg = cfg
         self._drag_offset = None
         self._mascots: list[NovaMascotPill] = []
+        self._detected_local_url: str = cfg.llm_base_url or "http://127.0.0.1:11434/v1"
+        self._selected_notch_color: str = cfg.notch_color or "#000000"
+        self._selected_eye_color: str = cfg.eye_color or "#FFFFFF"
+        self._selected_notch_shape: str = cfg.notch_shape or "notch"
+        self._tour_idx = 0
+        self._tour_auto_paused = False
+        self._tour_elapsed = 0.0
 
-        # Solid crisp frameless window (no WA_TranslucentBackground -> zero UpdateLayeredWindowIndirect errors!)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setFixedSize(740, 540)
+        self.setFixedSize(860, 628)
         self.setStyleSheet(self._WIZARD_CSS)
+        self._center_on_screen()
         try:
-            rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, 741, 541, 44, 44)
+            rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, 861, 629, 44, 44)
             ctypes.windll.user32.SetWindowRgn(int(self.winId()), rgn, True)
         except Exception:
             pass
 
         shell_l = QVBoxLayout(self)
-        shell_l.setContentsMargins(0, 0, 0, 18)
+        shell_l.setContentsMargins(0, 0, 0, 16)
         shell_l.setSpacing(0)
 
+        # Clean top header strip with brand badge, clickable 5-step pills & close button
+        self.top_bar = QWidget()
+        self.top_bar.setFixedHeight(48)
+        tb_l = QHBoxLayout(self.top_bar)
+        tb_l.setContentsMargins(20, 10, 18, 4)
+        tb_l.setSpacing(10)
+
+        brand_pill = QLabel(f"HeyNova  v{APP_VERSION}")
+        brand_pill.setObjectName("StepBadge")
+        tb_l.addWidget(brand_pill)
+
+        self.stepper_bar = _StepPillBar(self._STAGE_LABELS)
+        self.stepper_bar.step_clicked.connect(self._jump_to_stage)
+        tb_l.addWidget(self.stepper_bar, stretch=1)
+
+        self.close_top_btn = QPushButton("✕")
+        self.close_top_btn.setObjectName("CloseTopBtn")
+        self.close_top_btn.setFixedSize(26, 26)
+        self.close_top_btn.setToolTip("Close setup")
+        self.close_top_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_top_btn.clicked.connect(self.reject)
+        tb_l.addWidget(self.close_top_btn)
+        shell_l.addWidget(self.top_bar)
+
+        self.stack_host = QWidget()
+        sh_l = QVBoxLayout(self.stack_host)
+        sh_l.setContentsMargins(0, 0, 0, 0)
+        sh_l.setSpacing(0)
         self.stack = QStackedWidget()
-        shell_l.addWidget(self.stack, stretch=1)
+        sh_l.addWidget(self.stack)
+        self._transition_overlay = _SlideTransitionOverlay(self.stack_host)
+        shell_l.addWidget(self.stack_host, stretch=1)
 
-        # 0: Tour Page
-        self.tour_page = QWidget()
-        tp_l = QVBoxLayout(self.tour_page)
-        tp_l.setContentsMargins(0, 0, 0, 0)
-        tp_l.setSpacing(6)
-        self.hero = AnimatedHeroCanvas()
-        tp_l.addWidget(self.hero)
-        self.tour_title = QLabel("")
-        self.tour_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.tour_title.setStyleSheet("font-size: 25px; font-weight: 800; color: #0F172A;")
-        self.tour_sub = QLabel("")
-        self.tour_sub.setObjectName("Sub")
-        self.tour_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.tour_sub.setWordWrap(True)
-        self.tour_sub.setContentsMargins(52, 0, 52, 0)
-        tp_l.addWidget(self.tour_title)
-        tp_l.addWidget(self.tour_sub)
-        tp_l.addStretch()
-        self.stack.addWidget(self.tour_page)
-
-        # 1: Personalize HeyNova + Voice Preview
-        p_title = QWidget()
-        pt_l = QVBoxLayout(p_title)
-        pt_l.setContentsMargins(48, 22, 48, 10)
-        pt_l.setSpacing(8)
-        m1 = NovaMascotPill()
-        self._preview_mascot = m1
-        self._preview_voice = None
-        self._mascots.append(m1)
-        pt_l.addWidget(m1, alignment=Qt.AlignmentFlag.AlignHCenter)
-        h_title = QLabel("Personalize your Nova")
-        h_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        h_title.setStyleSheet("font-size: 25px; font-weight: 800;")
-        s_title = QLabel("Choose how HeyNova addresses you, speaks, and behaves on your desktop.")
-        s_title.setObjectName("Sub")
-        s_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pt_l.addWidget(h_title)
-        pt_l.addWidget(s_title)
-
-        p1_cols = QHBoxLayout()
-        p1_cols.setSpacing(14)
-
-        card_t = QFrame()
-        card_t.setObjectName("WhitePanel")
-        ct_l = QVBoxLayout(card_t)
-        ct_l.setContentsMargins(16, 13, 16, 13)
-        ct_l.setSpacing(10)
-        ct_l.addWidget(QLabel("<b>How should I address you?</b>"))
-
-        self.sir_toggle = IOSToggle(cfg.user_title == "sir")
-        self.maam_toggle = IOSToggle(cfg.user_title == "maam")
-        self.sir_toggle.toggled.connect(lambda on: self.maam_toggle.setChecked(False) if on else None)
-        self.maam_toggle.toggled.connect(lambda on: self.sir_toggle.setChecked(False) if on else None)
-
-        for lbl_txt, tog in (("Sir", self.sir_toggle), ("Ma'am", self.maam_toggle)):
-            row = QHBoxLayout()
-            l = QLabel(lbl_txt)
-            l.setStyleSheet("font-size: 13.5px; font-weight: 500;")
-            row.addWidget(l)
-            row.addStretch()
-            row.addWidget(tog)
-            ct_l.addLayout(row)
-
-        hear_btn = QPushButton("🔊  Test Nova's Voice")
-        hear_btn.setObjectName("SoftBtn")
-        hear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        hear_btn.clicked.connect(self._test_voice_preview)
-        ct_l.addStretch()
-        ct_l.addWidget(hear_btn)
-
-        card_pref = QFrame()
-        card_pref.setObjectName("WhitePanel")
-        cp1_l = QVBoxLayout(card_pref)
-        cp1_l.setContentsMargins(16, 13, 16, 13)
-        cp1_l.setSpacing(10)
-        cp1_l.addWidget(QLabel("<b>Experience & Notch Behavior</b>"))
-
-        self.voice_toggle = IOSToggle(cfg.voice_enabled)
-        self.tuck_toggle = IOSToggle(cfg.idle_tuck_line)
-        self.fullscreen_toggle = IOSToggle(cfg.hide_in_fullscreen)
-        for lbl_txt, tog in (
-            ("Spoken Voice Replies", self.voice_toggle),
-            ("Auto-Tuck into Top Line When Idle", self.tuck_toggle),
-            ("Auto-Hide in Fullscreen Apps/Games", self.fullscreen_toggle),
-        ):
-            row = QHBoxLayout()
-            l = QLabel(lbl_txt)
-            l.setStyleSheet("font-size: 12.5px; font-weight: 500;")
-            row.addWidget(l)
-            row.addStretch()
-            row.addWidget(tog)
-            cp1_l.addLayout(row)
-
-        lang_row = QHBoxLayout()
-        lang_lbl = QLabel("Language")
-        lang_lbl.setStyleSheet("font-size: 12.5px; font-weight: 500;")
-        self.lang_combo = QComboBox()
-        for code, label in SUPPORTED_LANGUAGES:
-            self.lang_combo.addItem(label, code)
-        pos_l = self.lang_combo.findData(cfg.language)
-        if pos_l >= 0:
-            self.lang_combo.setCurrentIndex(pos_l)
-        lang_row.addWidget(lang_lbl)
-        lang_row.addStretch()
-        lang_row.addWidget(self.lang_combo)
-        cp1_l.addLayout(lang_row)
-        cp1_l.addStretch()
-
-        p1_cols.addWidget(card_t, stretch=1)
-        p1_cols.addWidget(card_pref, stretch=1)
-        pt_l.addSpacing(4)
-        pt_l.addLayout(p1_cols)
-        pt_l.addStretch()
-        self.stack.addWidget(p_title)
-
-        # 2: Private by design + Agreements
-        p_priv = QWidget()
-        pp_l = QVBoxLayout(p_priv)
-        pp_l.setContentsMargins(60, 24, 60, 8)
-        pp_l.setSpacing(8)
-        m2 = NovaMascotPill(sleepy=True)
-        self._mascots.append(m2)
-        pp_l.addWidget(m2, alignment=Qt.AlignmentFlag.AlignHCenter)
-        h_priv = QLabel("Private by design")
-        h_priv.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        h_priv.setStyleSheet("font-size: 25px; font-weight: 800;")
-        s_priv = QLabel("Memories, tasks, and notes stay on this PC. You're always in control.")
-        s_priv.setObjectName("Sub")
-        s_priv.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pp_l.addWidget(h_priv)
-        pp_l.addWidget(s_priv)
-
-        card_p = QFrame()
-        card_p.setObjectName("WhitePanel")
-        card_p.setMaximumWidth(430)
-        cp_l = QVBoxLayout(card_p)
-        cp_l.setContentsMargins(18, 12, 18, 12)
-        cp_l.setSpacing(11)
-
-        self.wake_toggle = IOSToggle(cfg.wake_word_enabled)
-        self.startup_toggle = IOSToggle(True if not cfg.setup_completed else is_startup_enabled())
-        self.agree_toggle = IOSToggle(cfg.accepted_eula)
-        self.agree_toggle.toggled.connect(lambda _c: self._refresh_step())
-
-        for txt, tog in (
-            ('Listen for "Hey Nova"', self.wake_toggle),
-            ("Start with Windows", self.startup_toggle),
-        ):
-            r = QHBoxLayout()
-            r.addWidget(QLabel(txt))
-            r.addStretch()
-            r.addWidget(tog)
-            cp_l.addLayout(r)
-
-        mic_r = QHBoxLayout()
-        mic_r.addWidget(QLabel("Microphone"))
-        mic_r.addStretch()
-        self.mic_combo = QComboBox()
-        self.mic_combo.setMinimumWidth(215)
-        self.mic_combo.addItem("Default microphone", None)
-        for idx, name in list_input_devices():
-            self.mic_combo.addItem(name[:30], idx)
-        mic_r.addWidget(self.mic_combo)
-        cp_l.addLayout(mic_r)
-
-        ag_r = QHBoxLayout()
-        ag_lbl = QLabel("Agree to License & Privacy Notice")
-        ag_btn = QPushButton("View")
-        ag_btn.setObjectName("SoftBtn")
-        ag_btn.clicked.connect(self._show_terms_modal)
-        ag_r.addWidget(ag_lbl)
-        ag_r.addWidget(ag_btn)
-        ag_r.addStretch()
-        ag_r.addWidget(self.agree_toggle)
-        cp_l.addLayout(ag_r)
-
-        pp_l.addSpacing(4)
-        pp_l.addWidget(card_p, alignment=Qt.AlignmentFlag.AlignHCenter)
-        pp_l.addStretch()
-        self.stack.addWidget(p_priv)
-
-        # 3: Connect Gemini Brain
-        p_brain = QWidget()
-        pb_l = QVBoxLayout(p_brain)
-        pb_l.setContentsMargins(38, 20, 38, 8)
-        pb_l.setSpacing(8)
-        m3 = NovaMascotPill()
-        self._mascots.append(m3)
-        pb_l.addWidget(m3, alignment=Qt.AlignmentFlag.AlignHCenter)
-        h_brain = QLabel("Give HeyNova a brain")
-        h_brain.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        h_brain.setStyleSheet("font-size: 25px; font-weight: 800;")
-        s_brain = QLabel("Connect your Google Gemini API key for fast voice, vision, and PC automation.")
-        s_brain.setObjectName("Sub")
-        s_brain.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pb_l.addWidget(h_brain)
-        pb_l.addWidget(s_brain)
-
-        split = QHBoxLayout()
-        split.setSpacing(14)
-
-        left_card = QFrame()
-        left_card.setObjectName("WhitePanel")
-        lc_l = QVBoxLayout(left_card)
-        lc_l.setContentsMargins(16, 14, 16, 14)
-        lc_l.setSpacing(9)
-        lc_l.addWidget(QLabel("<b>Gemini API Key</b>"))
-        self.key_edit = QLineEdit(cfg.gemini_api_key)
-        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key_edit.setPlaceholderText("Paste key from aistudio.google.com")
-        lc_l.addWidget(self.key_edit)
-        lc_l.addWidget(QLabel("<b>Model</b>"))
-        self.model_combo = QComboBox()
-        self.model_combo.setEditable(True)
-        for m in ("gemini-3.5-flash-lite", "gemini-3-flash", "gemini-2.5-flash"):
-            self.model_combo.addItem(m)
-        self.model_combo.setCurrentText(cfg.gemini_model or "gemini-3.5-flash-lite")
-        lc_l.addWidget(self.model_combo)
-
-        t_row = QHBoxLayout()
-        test_btn = QPushButton("Test Key")
-        test_btn.setObjectName("SoftBtn")
-        test_btn.clicked.connect(self._test_key)
-        self.test_lbl = QLabel("")
-        self.test_lbl.setWordWrap(True)
-        t_row.addWidget(test_btn)
-        t_row.addWidget(self.test_lbl, stretch=1)
-        lc_l.addLayout(t_row)
-        lc_l.addStretch()
-
-        right_card = QFrame()
-        right_card.setObjectName("WhitePanel")
-        rc_l = QVBoxLayout(right_card)
-        rc_l.setContentsMargins(16, 14, 16, 14)
-        rc_l.setSpacing(6)
-        rc_l.addWidget(QLabel("<b>Everything unlocked with Gemini</b>"))
-        for feat in (
-            "✓  Natural two-way voice conversation & follow-ups",
-            "✓  PowerPoint, Excel (formulas), Word & PDF creation",
-            "✓  Multi-file software coding, Git & port inspection",
-            "✓  Screen Vision, OCR, cursor tracking & automation",
-            "✓  Built-in Music, synced lyrics & ambient focus audio",
-            "✓  Total-Recall permanent local PC memory & journal",
-        ):
-            fl = QLabel(feat)
-            fl.setStyleSheet("color: #334155; font-size: 12px;")
-            rc_l.addWidget(fl)
-        rc_l.addStretch()
-
-        split.addWidget(left_card, stretch=1)
-        split.addWidget(right_card, stretch=1)
-        pb_l.addLayout(split)
-        pb_l.addStretch()
-        self.stack.addWidget(p_brain)
-
-        # 4: You're all set
-        p_done = QWidget()
-        pd_l = QVBoxLayout(p_done)
-        pd_l.setContentsMargins(48, 18, 48, 8)
-        pd_l.setSpacing(6)
-        m4 = NovaMascotPill(happy=True)
-        self._mascots.append(m4)
-        pd_l.addWidget(m4, alignment=Qt.AlignmentFlag.AlignHCenter)
-        h_done = QLabel("You're all set")
-        h_done.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        h_done.setStyleSheet("font-size: 26px; font-weight: 800;")
-        self.done_sub_lbl = QLabel("HeyNova lives at the top of your screen. Click any prompt below to copy & try:")
-        self.done_sub_lbl.setObjectName("Sub")
-        self.done_sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pd_l.addWidget(h_done)
-        pd_l.addWidget(self.done_sub_lbl)
-
-        chips = QGridLayout()
-        chips.setSpacing(8)
-        for text, r, c in (
-            ('📊  "Make a PowerPoint on AI in 2026"', 0, 0),
-            ('📈  "Create an Excel monthly budget sheet"', 0, 1),
-            ('🎵  "Play rain sounds"  or  "Play Blinding Lights"', 1, 0),
-            ('📶  "What is my Wi-Fi password?"', 1, 1),
-            ('🧹  "Organize my Downloads folder"', 2, 0),
-            ('💻  "Check my PC specs & startup apps"', 2, 1),
-        ):
-            btn_chip = QPushButton(text)
-            btn_chip.setObjectName("SoftBtn")
-            btn_chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            prompt_only = text.split('"', 1)[1].split('"', 1)[0]
-            btn_chip.clicked.connect(lambda _=False, p_txt=prompt_only: self._copy_starter_prompt(p_txt))
-            chips.addWidget(btn_chip, r, c)
-        pd_l.addSpacing(4)
-        pd_l.addLayout(chips)
-
-        hk_bar = QLabel("Shortcuts:  Ctrl+Alt+Space Ask   •   Ctrl+Alt+D Dictate   •   Ctrl+Alt+W Write   •   Ctrl+Alt+K Type")
-        hk_bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hk_bar.setStyleSheet("color: #64748B; font-size: 11px; padding-top: 4px;")
-        pd_l.addWidget(hk_bar)
-        pd_l.addStretch()
-        self.stack.addWidget(p_done)
+        self._build_stage_welcome()
+        self._build_stage_personalize()
+        self._build_stage_privacy()
+        self._build_stage_ai_brain()
+        self._build_stage_ready()
 
         # Bottom navigation
         nav_col = QVBoxLayout()
-        nav_col.setContentsMargins(28, 4, 28, 0)
-        nav_col.setSpacing(8)
+        nav_col.setContentsMargins(28, 6, 28, 0)
+        nav_col.setSpacing(6)
 
         btn_row = QHBoxLayout()
-        self.back_btn = QPushButton("‹")
+        self.back_btn = QPushButton("‹  Back")
         self.back_btn.setObjectName("GhostBtn")
-        self.back_btn.setStyleSheet("font-size: 22px; color: #64748B; background: transparent; border: none;")
-        self.back_btn.setFixedWidth(40)
+        self.back_btn.setFixedWidth(74)
+        self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.back_btn.clicked.connect(self._prev)
+        sp_b = self.back_btn.sizePolicy()
+        sp_b.setRetainSizeWhenHidden(True)
+        self.back_btn.setSizePolicy(sp_b)
 
-        self.continue_btn = QPushButton("Continue")
+        self.continue_btn = QPushButton("Get Started  →")
         self.continue_btn.setObjectName("ContinueBtn")
-        self.continue_btn.setMinimumWidth(230)
+        self.continue_btn.setMinimumWidth(240)
         self.continue_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.continue_btn.clicked.connect(self._next)
 
         self.skip_btn = QPushButton("Skip")
         self.skip_btn.setObjectName("GhostBtn")
-        self.skip_btn.setFixedWidth(52)
+        self.skip_btn.setFixedWidth(74)
         self.skip_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.skip_btn.clicked.connect(self._skip_tour)
+        self.skip_btn.clicked.connect(self._skip_stage)
+        sp_s = self.skip_btn.sizePolicy()
+        sp_s.setRetainSizeWhenHidden(True)
+        self.skip_btn.setSizePolicy(sp_s)
 
         btn_row.addWidget(self.back_btn)
         btn_row.addStretch()
@@ -1067,13 +1517,702 @@ class SetupWizardDialog(QDialog):
         btn_row.addWidget(self.skip_btn)
         nav_col.addLayout(btn_row)
 
-        self.dots_bar = AnimatedDotsBar(count=5)
+        self.dots_bar = AnimatedDotsBar(count=len(self._STAGE_LABELS))
         nav_col.addWidget(self.dots_bar, alignment=Qt.AlignmentFlag.AlignHCenter)
         shell_l.addLayout(nav_col)
 
+        self._tour_timer = QTimer(self)
+        self._tour_timer.timeout.connect(self._tick_tour_auto)
+        self._tour_timer.start(40)
+
         self._step_idx = 0
-        self._total_steps = len(self._TOUR_SLIDES) + 4
-        self._refresh_step()
+        self._max_stage = 0
+        self._total_steps = len(self._STAGE_LABELS)
+        self._select_tour_slide(0, user_initiated=False)
+        self._refresh_step(animate=False)
+
+    def _center_on_screen(self) -> None:
+        try:
+            screen = QApplication.primaryScreen()
+            if screen is not None:
+                geo = screen.availableGeometry()
+                self.move(
+                    geo.center().x() - self.width() // 2,
+                    geo.center().y() - self.height() // 2,
+                )
+        except Exception:
+            pass
+
+    # ── Stage 0: Welcome & Interactive Showcase ────────────────────────────────
+
+    def _build_stage_welcome(self) -> None:
+        page = QWidget()
+        l = QVBoxLayout(page)
+        l.setContentsMargins(0, 0, 0, 0)
+        l.setSpacing(10)
+
+        self.hero = AnimatedHeroCanvas()
+        l.addWidget(self.hero)
+
+        chips_row = QHBoxLayout()
+        chips_row.setContentsMargins(24, 0, 24, 0)
+        chips_row.setSpacing(6)
+        chips_row.addStretch()
+        self._tour_chips: list[_TourChipButton] = []
+        for idx, (_sid, chip_lbl, _title, _sub) in enumerate(self._TOUR_SLIDES):
+            chip = _TourChipButton(chip_lbl)
+            chip.clicked.connect(lambda _=False, i=idx: self._select_tour_slide(i, user_initiated=True))
+            self._tour_chips.append(chip)
+            chips_row.addWidget(chip)
+        chips_row.addStretch()
+        l.addLayout(chips_row)
+
+        self.tour_title = QLabel("")
+        self.tour_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tour_title.setStyleSheet("font-size: 26px; font-weight: 800; color: #0F172A;")
+        self.tour_sub = QLabel("")
+        self.tour_sub.setObjectName("Sub")
+        self.tour_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tour_sub.setWordWrap(True)
+        self.tour_sub.setContentsMargins(72, 0, 72, 0)
+        l.addWidget(self.tour_title)
+        l.addWidget(self.tour_sub)
+        l.addStretch()
+        self.stack.addWidget(page)
+
+    def _select_tour_slide(self, idx: int, user_initiated: bool = False) -> None:
+        self._tour_idx = max(0, min(len(self._TOUR_SLIDES) - 1, idx))
+        self._tour_elapsed = 0.0
+        if user_initiated:
+            self._tour_auto_paused = True
+        slide_id, _chip_lbl, title, sub = self._TOUR_SLIDES[self._tour_idx]
+        self.hero.set_slide(slide_id)
+        self.tour_title.setText(title)
+        self.tour_sub.setText(sub)
+        for i, chip in enumerate(self._tour_chips):
+            chip.set_active(i == self._tour_idx, 0.0)
+
+    def _tick_tour_auto(self) -> None:
+        if self._step_idx != 0 or self._tour_auto_paused:
+            return
+        self._tour_elapsed += 0.04
+        cycle_s = 4.4
+        prog = min(1.0, self._tour_elapsed / cycle_s)
+        self._tour_chips[self._tour_idx].set_active(True, prog)
+        if self._tour_elapsed >= cycle_s:
+            nxt = (self._tour_idx + 1) % len(self._TOUR_SLIDES)
+            self._select_tour_slide(nxt, user_initiated=False)
+
+    # ── Stage 1: Personalize & Live Notch Look ─────────────────────────────────
+
+    def _build_stage_personalize(self) -> None:
+        page = QWidget()
+        l = QVBoxLayout(page)
+        l.setContentsMargins(42, 8, 42, 4)
+        l.setSpacing(10)
+
+        h = QLabel("Personalize your Nova")
+        h.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        h.setStyleSheet("font-size: 24px; font-weight: 800;")
+        s = QLabel("Customize how HeyNova looks, addresses you, and speaks on your desktop.")
+        s.setObjectName("Sub")
+        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l.addWidget(h)
+        l.addWidget(s)
+
+        # Live interactive Notch Look preview strip
+        preview_card = QFrame()
+        preview_card.setObjectName("PreviewPanel")
+        pv_l = QHBoxLayout(preview_card)
+        pv_l.setContentsMargins(18, 8, 18, 8)
+        pv_l.setSpacing(16)
+
+        self._preview_mascot = NovaMascotPill(
+            notch_color=self._selected_notch_color,
+            eye_color=self._selected_eye_color,
+            shape=self._selected_notch_shape,
+        )
+        self._preview_voice = None
+        self._mascots.append(self._preview_mascot)
+        pv_l.addWidget(self._preview_mascot)
+
+        pv_right = QVBoxLayout()
+        pv_right.setSpacing(6)
+        pv_title = QLabel("<b>Live Notch Appearance</b>")
+        pv_title.setStyleSheet("font-size: 12.5px; color: #0F172A;")
+        pv_right.addWidget(pv_title)
+
+        shape_row = QHBoxLayout()
+        shape_row.setSpacing(8)
+        shape_lbl = QLabel("Shape")
+        shape_lbl.setStyleSheet("font-size: 11.5px; color: #475569; font-weight: 600;")
+        self.shape_seg = _SegmentedPill((("Notch", "notch"), ("Dynamic Island", "island")), self._selected_notch_shape)
+        self.shape_seg.changed.connect(self._on_look_updated)
+        shape_row.addWidget(shape_lbl)
+        shape_row.addWidget(self.shape_seg)
+        shape_row.addStretch()
+
+        hear_btn = QPushButton("🔊  Test Voice")
+        hear_btn.setObjectName("SoftBtn")
+        hear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        hear_btn.clicked.connect(self._test_voice_preview)
+        shape_row.addWidget(hear_btn)
+        pv_right.addLayout(shape_row)
+
+        swatches_row = QHBoxLayout()
+        swatches_row.setSpacing(4)
+        c_lbl = QLabel("Body")
+        c_lbl.setStyleSheet("font-size: 11px; color: #64748B; font-weight: 600;")
+        swatches_row.addWidget(c_lbl)
+        self._notch_swatches: list[_ColorDotButton] = []
+        for hx in _NOTCH_COLORS:
+            sw = _ColorDotButton(hx)
+            sw.set_selected(hx.lower() == self._selected_notch_color.lower())
+            sw.clicked.connect(lambda _=False, c=hx: self._set_notch_color(c))
+            self._notch_swatches.append(sw)
+            swatches_row.addWidget(sw)
+
+        swatches_row.addSpacing(10)
+        e_lbl = QLabel("Eyes")
+        e_lbl.setStyleSheet("font-size: 11px; color: #64748B; font-weight: 600;")
+        swatches_row.addWidget(e_lbl)
+        self._eye_swatches: list[_ColorDotButton] = []
+        for hx in _EYE_COLORS:
+            sw = _ColorDotButton(hx)
+            sw.set_selected(hx.lower() == self._selected_eye_color.lower())
+            sw.clicked.connect(lambda _=False, c=hx: self._set_eye_color(c))
+            self._eye_swatches.append(sw)
+            swatches_row.addWidget(sw)
+        swatches_row.addStretch()
+        pv_right.addLayout(swatches_row)
+
+        pv_l.addLayout(pv_right, stretch=1)
+        l.addWidget(preview_card)
+
+        cols = QHBoxLayout()
+        cols.setSpacing(14)
+
+        card_t = QFrame()
+        card_t.setObjectName("WhitePanel")
+        ct_l = QVBoxLayout(card_t)
+        ct_l.setContentsMargins(18, 12, 18, 12)
+        ct_l.setSpacing(10)
+        ct_l.addWidget(QLabel("<b>Identity & Language</b>"))
+
+        addr_lbl = QLabel("How should Nova address you?")
+        addr_lbl.setStyleSheet("font-size: 12px; color: #475569;")
+        ct_l.addWidget(addr_lbl)
+        self.title_seg = _SegmentedPill(
+            (("No Title", ""), ("Sir", "sir"), ("Ma'am", "maam")),
+            self.cfg.user_title or "",
+        )
+        ct_l.addWidget(self.title_seg)
+
+        lang_row = QHBoxLayout()
+        lang_lbl = QLabel("Language")
+        lang_lbl.setStyleSheet("font-size: 12.5px; font-weight: 500;")
+        self.lang_combo = QComboBox()
+        for code, label in SUPPORTED_LANGUAGES:
+            self.lang_combo.addItem(label, code)
+        pos_l = self.lang_combo.findData(self.cfg.language)
+        if pos_l >= 0:
+            self.lang_combo.setCurrentIndex(pos_l)
+        lang_row.addWidget(lang_lbl)
+        lang_row.addStretch()
+        lang_row.addWidget(self.lang_combo)
+        ct_l.addLayout(lang_row)
+
+        self.voice_preview_lbl = QLabel("Tap 'Test Voice' above to preview Nova's voice.")
+        self.voice_preview_lbl.setWordWrap(True)
+        self.voice_preview_lbl.setStyleSheet("color: #64748B; font-size: 11px;")
+        ct_l.addWidget(self.voice_preview_lbl)
+        ct_l.addStretch()
+
+        card_pref = QFrame()
+        card_pref.setObjectName("WhitePanel")
+        cp_l = QVBoxLayout(card_pref)
+        cp_l.setContentsMargins(18, 12, 18, 12)
+        cp_l.setSpacing(11)
+        cp_l.addWidget(QLabel("<b>Desktop & Voice Behavior</b>"))
+
+        self.voice_toggle = IOSToggle(self.cfg.voice_enabled)
+        self.tuck_toggle = IOSToggle(self.cfg.idle_tuck_line)
+        self.fullscreen_toggle = IOSToggle(self.cfg.hide_in_fullscreen)
+        for lbl_txt, sub_txt, tog in (
+            ("Spoken Voice Replies", "Read answers aloud with expressive tones", self.voice_toggle),
+            ("Auto-Tuck When Idle", "Collapse into a subtle top line until needed", self.tuck_toggle),
+            ("Hide in Fullscreen Apps", "Stay out of the way during games & videos", self.fullscreen_toggle),
+        ):
+            row = QHBoxLayout()
+            col = QVBoxLayout()
+            col.setSpacing(1)
+            t = QLabel(f"<b>{lbl_txt}</b>")
+            t.setStyleSheet("font-size: 12.5px;")
+            sb = QLabel(sub_txt)
+            sb.setStyleSheet("color: #64748B; font-size: 11px;")
+            col.addWidget(t)
+            col.addWidget(sb)
+            row.addLayout(col, stretch=1)
+            row.addWidget(tog)
+            cp_l.addLayout(row)
+        cp_l.addStretch()
+
+        cols.addWidget(card_t, stretch=1)
+        cols.addWidget(card_pref, stretch=1)
+        l.addLayout(cols)
+        l.addStretch()
+        self.stack.addWidget(page)
+
+    def _on_look_updated(self, shape: str) -> None:
+        self._selected_notch_shape = shape
+        self._sync_mascot_looks()
+
+    def _set_notch_color(self, hex_col: str) -> None:
+        self._selected_notch_color = hex_col
+        for sw in self._notch_swatches:
+            sw.set_selected(sw.hex_color.lower() == hex_col.lower())
+        self._sync_mascot_looks()
+
+    def _set_eye_color(self, hex_col: str) -> None:
+        self._selected_eye_color = hex_col
+        for sw in self._eye_swatches:
+            sw.set_selected(sw.hex_color.lower() == hex_col.lower())
+        self._sync_mascot_looks()
+
+    def _sync_mascot_looks(self) -> None:
+        for m in self._mascots:
+            m.set_look(
+                notch_color=self._selected_notch_color,
+                eye_color=self._selected_eye_color,
+                shape=self._selected_notch_shape,
+            )
+
+    # ── Stage 2: Privacy & Live Mic Studio ─────────────────────────────────────
+
+    def _build_stage_privacy(self) -> None:
+        page = QWidget()
+        l = QVBoxLayout(page)
+        l.setContentsMargins(42, 8, 42, 4)
+        l.setSpacing(10)
+
+        m2 = NovaMascotPill(
+            sleepy=True,
+            notch_color=self._selected_notch_color,
+            eye_color=self._selected_eye_color,
+            shape=self._selected_notch_shape,
+        )
+        self._mascots.append(m2)
+        l.addWidget(m2, alignment=Qt.AlignmentFlag.AlignHCenter)
+
+        h = QLabel("Private by design & mic check")
+        h.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        h.setStyleSheet("font-size: 24px; font-weight: 800;")
+        s = QLabel("Your memories, chat history, and files stay locally on your PC.")
+        s.setObjectName("Sub")
+        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l.addWidget(h)
+        l.addWidget(s)
+
+        trust_row = QHBoxLayout()
+        trust_row.setSpacing(8)
+        trust_row.addStretch()
+        for pill_txt in ("🔒 Local Storage Only", "🚫 Zero Telemetry", "🛡️ Risky Action Confirmations"):
+            chip = QLabel(pill_txt)
+            chip.setObjectName("SpecChip")
+            trust_row.addWidget(chip)
+        trust_row.addStretch()
+        l.addLayout(trust_row)
+
+        cols = QHBoxLayout()
+        cols.setSpacing(14)
+
+        # Left: Live Mic Studio + Wake Word + Startup
+        mic_card = QFrame()
+        mic_card.setObjectName("WhitePanel")
+        mc_l = QVBoxLayout(mic_card)
+        mc_l.setContentsMargins(18, 12, 18, 12)
+        mc_l.setSpacing(10)
+        mc_l.addWidget(QLabel("<b>Microphone & Activation</b>"))
+
+        mic_r = QHBoxLayout()
+        mic_r.addWidget(QLabel("Input Device"))
+        self.mic_combo = QComboBox()
+        self.mic_combo.addItem("Default microphone", None)
+        for idx, name in list_input_devices():
+            self.mic_combo.addItem(name[:34], idx)
+        if self.cfg.mic_device is not None:
+            m_pos = self.mic_combo.findData(self.cfg.mic_device)
+            if m_pos >= 0:
+                self.mic_combo.setCurrentIndex(m_pos)
+        self.mic_combo.currentIndexChanged.connect(self._restart_mic_preview_if_active)
+        mic_r.addWidget(self.mic_combo, stretch=1)
+        mc_l.addLayout(mic_r)
+
+        self.mic_meter = LiveMicMeter()
+        self.mic_meter.level_detected.connect(self._on_mic_signal_detected)
+        mc_l.addWidget(self.mic_meter)
+
+        self.mic_status_lbl = QLabel("Listening — speak normally to test your mic")
+        self.mic_status_lbl.setStyleSheet("font-size: 11px; color: #64748B; font-weight: 600;")
+        mc_l.addWidget(self.mic_status_lbl)
+
+        self.wake_toggle = IOSToggle(self.cfg.wake_word_enabled)
+        self.startup_toggle = IOSToggle(True if not self.cfg.setup_completed else is_startup_enabled())
+        for txt, sub_txt, tog in (
+            ('Listen for "Hey Nova"', "Hands-free activation even in standby", self.wake_toggle),
+            ("Start with Windows", "Keep HeyNova ready silently in tray", self.startup_toggle),
+        ):
+            r = QHBoxLayout()
+            col = QVBoxLayout()
+            col.setSpacing(1)
+            t_lbl = QLabel(f"<b>{txt}</b>")
+            t_lbl.setStyleSheet("font-size: 12px;")
+            s_lbl = QLabel(sub_txt)
+            s_lbl.setStyleSheet("color: #64748B; font-size: 11px;")
+            col.addWidget(t_lbl)
+            col.addWidget(s_lbl)
+            r.addLayout(col, stretch=1)
+            r.addWidget(tog)
+            mc_l.addLayout(r)
+        mc_l.addStretch()
+
+        # Right: License & Privacy Agreement
+        priv_card = QFrame()
+        priv_card.setObjectName("WhitePanel")
+        pc_l = QVBoxLayout(priv_card)
+        pc_l.setContentsMargins(18, 12, 18, 12)
+        pc_l.setSpacing(10)
+        pc_l.addWidget(QLabel("<b>License & Privacy Notice</b>"))
+
+        for pt in (
+            "• Notes, memories, reminders & clipboard stay in %LOCALAPPDATA%\\HeyNova.",
+            "• Cloud AI requests go only to your configured Gemini key.",
+            "• Local AI & local speech run 100% offline on your hardware.",
+            "• Destructive actions always ask for your confirmation first.",
+        ):
+            pl = QLabel(pt)
+            pl.setWordWrap(True)
+            pl.setStyleSheet("font-size: 11.5px; color: #334155;")
+            pc_l.addWidget(pl)
+
+        ag_btn = QPushButton("Read Full Terms && Privacy Notice")
+        ag_btn.setObjectName("SoftBtn")
+        ag_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        ag_btn.clicked.connect(self._show_terms_modal)
+        pc_l.addWidget(ag_btn)
+        pc_l.addStretch()
+
+        ag_box = QFrame()
+        ag_box.setObjectName("AgreeBox")
+        ab_l = QHBoxLayout(ag_box)
+        ab_l.setContentsMargins(12, 8, 12, 8)
+        ab_col = QVBoxLayout()
+        ab_col.setSpacing(1)
+        ab_t = QLabel("<b>I accept the License & Privacy Notice</b>")
+        ab_t.setStyleSheet("font-size: 12px;")
+        self.agree_status_lbl = QLabel("Agreed ✓" if self.cfg.accepted_eula else "Required to continue")
+        ab_col.addWidget(ab_t)
+        ab_col.addWidget(self.agree_status_lbl)
+        self.agree_toggle = IOSToggle(self.cfg.accepted_eula)
+        self.agree_toggle.toggled.connect(lambda _c: self._refresh_step(animate=False))
+        ab_l.addLayout(ab_col, stretch=1)
+        ab_l.addWidget(self.agree_toggle)
+        pc_l.addWidget(ag_box)
+
+        cols.addWidget(mic_card, stretch=1)
+        cols.addWidget(priv_card, stretch=1)
+        l.addLayout(cols)
+        l.addStretch()
+        self.stack.addWidget(page)
+
+    def _on_mic_signal_detected(self, _ok: bool) -> None:
+        self.mic_status_lbl.setStyleSheet("font-size: 11px; color: #16A34A; font-weight: 700;")
+        self.mic_status_lbl.setText("● Microphone signal detected — loud & clear ✓")
+
+    def _restart_mic_preview_if_active(self) -> None:
+        if self._step_idx == 2:
+            ok, msg = self.mic_meter.start(self.mic_combo.currentData())
+            self.mic_status_lbl.setStyleSheet(
+                "font-size: 11px; color: #0284C7; font-weight: 600;"
+                if ok
+                else "font-size: 11px; color: #D97706; font-weight: 600;"
+            )
+            self.mic_status_lbl.setText(msg)
+
+    # ── Stage 3: Smart AI Brain Setup ──────────────────────────────────────────
+
+    def _build_stage_ai_brain(self) -> None:
+        page = QWidget()
+        l = QVBoxLayout(page)
+        l.setContentsMargins(38, 6, 38, 4)
+        l.setSpacing(8)
+
+        h = QLabel("Choose your AI Brain")
+        h.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        h.setStyleSheet("font-size: 24px; font-weight: 800;")
+        s = QLabel("HeyNova inspects your PC specs automatically for Local AI or pairs seamlessly with Gemini.")
+        s.setObjectName("Sub")
+        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l.addWidget(h)
+        l.addWidget(s)
+
+        spec_row = QHBoxLayout()
+        spec_row.setSpacing(6)
+        spec_row.addStretch()
+        self.spec_ram_chip = QLabel("RAM: Checking...")
+        self.spec_disk_chip = QLabel("Disk: ...")
+        self.spec_gpu_chip = QLabel("GPU: ...")
+        for chip_w in (self.spec_ram_chip, self.spec_disk_chip, self.spec_gpu_chip):
+            chip_w.setObjectName("SpecChip")
+            spec_row.addWidget(chip_w)
+        self.hw_banner_lbl = QLabel("Scanning hardware...")
+        self.hw_banner_lbl.setObjectName("SpecChip")
+        spec_row.addWidget(self.hw_banner_lbl)
+        spec_row.addStretch()
+        l.addLayout(spec_row)
+
+        # 3 visual selectable mode cards
+        modes_row = QHBoxLayout()
+        modes_row.setSpacing(10)
+        self._mode_cards: dict[str, _AIModeCard] = {}
+        mode_defs = (
+            ("auto", "Hybrid Zero-Limit", "Fast Gemini Cloud + automatic Local AI fallback.", "Recommended"),
+            ("local", "100% Local Offline", "Private Ollama on your PC — no API key needed.", ""),
+            ("gemini", "Gemini Cloud Only", "Ultra-lightweight — ideal for thin laptops.", ""),
+        )
+        for mid, mtitle, msub, mbadge in mode_defs:
+            card = _AIModeCard(mid, mtitle, msub, mbadge)
+            card.clicked.connect(self._select_ai_mode)
+            self._mode_cards[mid] = card
+            modes_row.addWidget(card, stretch=1)
+        l.addLayout(modes_row)
+
+        self._selected_ai_mode: str = self.cfg.ai_provider if self.cfg.ai_provider in self._mode_cards else "auto"
+        self._select_ai_mode(self._selected_ai_mode)
+
+        # Configuration Panel
+        cfg_card = QFrame()
+        cfg_card.setObjectName("WhitePanel")
+        cc_l = QVBoxLayout(cfg_card)
+        cc_l.setContentsMargins(18, 12, 18, 12)
+        cc_l.setSpacing(9)
+
+        # Row 1: Gemini API Key + Get Free Key + Model
+        gem_hdr = QHBoxLayout()
+        gem_hdr.addWidget(QLabel("<b>Google Gemini API Key(s) & Model</b>"))
+        self.key_count_lbl = QLabel("")
+        self.key_count_lbl.setStyleSheet("font-size: 11px; color: #0284C7; font-weight: 700;")
+        gem_hdr.addWidget(self.key_count_lbl)
+        gem_hdr.addStretch()
+        get_key_btn = QPushButton("Get Free Key ↗")
+        get_key_btn.setObjectName("SoftBtn")
+        get_key_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        get_key_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://aistudio.google.com/apikey")))
+        gem_hdr.addWidget(get_key_btn)
+        cc_l.addLayout(gem_hdr)
+
+        gem_r = QHBoxLayout()
+        gem_r.setSpacing(6)
+        existing_keys = ", ".join(parse_api_keys([self.cfg.gemini_api_key, *self.cfg.gemini_fallback_keys]))
+        self.key_edit = QLineEdit(existing_keys)
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_edit.setPlaceholderText("Paste Gemini key(s), comma-separated (optional if Local)")
+        self.key_edit.textChanged.connect(self._update_key_counter)
+        self.key_vis_btn = QPushButton("Show")
+        self.key_vis_btn.setObjectName("SoftBtn")
+        self.key_vis_btn.setCheckable(True)
+        self.key_vis_btn.toggled.connect(
+            lambda on: (
+                self.key_edit.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password),
+                self.key_vis_btn.setText("Hide" if on else "Show"),
+            )
+        )
+        self.model_combo = QComboBox()
+        self.model_combo.setEditable(True)
+        self.model_combo.setMinimumWidth(195)
+        for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash"):
+            self.model_combo.addItem(m)
+        self.model_combo.setCurrentText(self.cfg.gemini_model or "gemini-3.5-flash-lite")
+        gem_r.addWidget(self.key_edit, stretch=1)
+        gem_r.addWidget(self.key_vis_btn)
+        gem_r.addWidget(self.model_combo)
+        cc_l.addLayout(gem_r)
+        self._update_key_counter()
+
+        # Row 2: Local AI (Ollama)
+        cc_l.addWidget(QLabel("<b>Local AI Engine (Ollama)</b>"))
+        loc_r = QHBoxLayout()
+        loc_r.setSpacing(6)
+        self.wiz_local_model = QComboBox()
+        self.wiz_local_model.setEditable(True)
+        self.wiz_local_model.setMinimumWidth(175)
+        for lm in ("qwen2.5:7b", "llama3.2:3b", "qwen2.5:1.5b", "llama3.1:8b", "mistral"):
+            self.wiz_local_model.addItem(lm)
+        if self.cfg.llm_model:
+            self.wiz_local_model.setCurrentText(self.cfg.llm_model)
+
+        self.wiz_install_btn = QPushButton("Install Local AI")
+        self.wiz_install_btn.setObjectName("SoftBtn")
+        self.wiz_install_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.wiz_install_btn.clicked.connect(self._install_local_ai)
+        detect_local_btn = QPushButton("Detect")
+        detect_local_btn.setObjectName("SoftBtn")
+        detect_local_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        detect_local_btn.clicked.connect(self._detect_local_ai)
+        self.test_ai_btn = QPushButton("Test Connection")
+        self.test_ai_btn.setObjectName("SoftBtn")
+        self.test_ai_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_ai_btn.clicked.connect(self._test_key)
+
+        loc_r.addWidget(self.wiz_local_model, stretch=1)
+        loc_r.addWidget(self.wiz_install_btn)
+        loc_r.addWidget(detect_local_btn)
+        loc_r.addWidget(self.test_ai_btn)
+        cc_l.addLayout(loc_r)
+
+        self.wiz_progress = QProgressBar()
+        self.wiz_progress.setFixedHeight(7)
+        self.wiz_progress.setTextVisible(False)
+        self.wiz_progress.setRange(0, 100)
+        self.wiz_progress.setVisible(False)
+        cc_l.addWidget(self.wiz_progress)
+
+        self.test_lbl = QLabel("")
+        self.test_lbl.setWordWrap(True)
+        self.test_lbl.setStyleSheet("font-size: 11.5px; color: #475569;")
+        cc_l.addWidget(self.test_lbl)
+
+        l.addWidget(cfg_card)
+        l.addStretch()
+        self.stack.addWidget(page)
+
+        self._ai_helper = LocalAIBrainHelper(self)
+        self._ai_helper.specs_ready.connect(self._on_specs_ready)
+        self._ai_helper.install_progress.connect(self._on_install_progress)
+        self._ai_helper.install_done.connect(self._on_install_done)
+        self._ai_helper.test_done.connect(self._on_test_done)
+        self._ai_helper.check_specs_async(self.cfg.llm_base_url)
+
+    def _select_ai_mode(self, mode_id: str) -> None:
+        self._selected_ai_mode = mode_id
+        for mid, card in self._mode_cards.items():
+            card.set_selected(mid == mode_id)
+
+    def _update_key_counter(self) -> None:
+        keys = parse_api_keys(self.key_edit.text())
+        if not keys:
+            self.key_count_lbl.setText("")
+        elif len(keys) == 1:
+            self.key_count_lbl.setText("• 1 key added")
+        else:
+            self.key_count_lbl.setText(f"• {len(keys)} keys (auto-rotates)")
+
+    # ── Stage 4: Grand Finale — Ready to Fly ───────────────────────────────────
+
+    def _build_stage_ready(self) -> None:
+        page = QWidget()
+        l = QVBoxLayout(page)
+        l.setContentsMargins(42, 8, 42, 4)
+        l.setSpacing(8)
+
+        m4 = NovaMascotPill(
+            happy=True,
+            notch_color=self._selected_notch_color,
+            eye_color=self._selected_eye_color,
+            shape=self._selected_notch_shape,
+        )
+        self._mascots.append(m4)
+        l.addWidget(m4, alignment=Qt.AlignmentFlag.AlignHCenter)
+
+        self.done_title_lbl = QLabel("You're all set")
+        self.done_title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.done_title_lbl.setStyleSheet("font-size: 26px; font-weight: 800;")
+        self.done_sub_lbl = QLabel("HeyNova docks cleanly at the top of your screen. Click any prompt below to try it:")
+        self.done_sub_lbl.setObjectName("Sub")
+        self.done_sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l.addWidget(self.done_title_lbl)
+        l.addWidget(self.done_sub_lbl)
+
+        # Personalized setup summary strip
+        summary_row = QHBoxLayout()
+        summary_row.setSpacing(8)
+        summary_row.addStretch()
+        self.sum_lang_chip = QLabel("")
+        self.sum_ai_chip = QLabel("")
+        self.sum_wake_chip = QLabel("")
+        self.sum_start_chip = QLabel("")
+        for sc in (self.sum_lang_chip, self.sum_ai_chip, self.sum_wake_chip, self.sum_start_chip):
+            sc.setObjectName("SpecChip")
+            summary_row.addWidget(sc)
+        summary_row.addStretch()
+        l.addLayout(summary_row)
+
+        chips = QGridLayout()
+        chips.setSpacing(8)
+        for text, r, c in (
+            ('☀️  "Daily briefing"', 0, 0),
+            ('📊  "Make a PowerPoint on AI trends"', 0, 1),
+            ('📈  "Create an Excel monthly budget"', 1, 0),
+            ('💾  "Check disk space && Wi-Fi password"', 1, 1),
+            ('🎵  "Play rain sounds"', 2, 0),
+            ('📄  "Screenshots to PDF"', 2, 1),
+        ):
+            btn_chip = QPushButton(text)
+            btn_chip.setObjectName("PromptChip")
+            btn_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            prompt_only = text.split('"', 1)[1].split('"', 1)[0]
+            btn_chip.clicked.connect(lambda _=False, p_txt=prompt_only: self._copy_starter_prompt(p_txt))
+            chips.addWidget(btn_chip, r, c)
+        l.addSpacing(2)
+        l.addLayout(chips)
+
+        self.copied_toast_lbl = QLabel("")
+        self.copied_toast_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.copied_toast_lbl.setStyleSheet(
+            "color: #065F46; background-color: #ECFDF5; border: 1px solid #A7F3D0; "
+            "border-radius: 9px; padding: 4px 12px; font-size: 11.5px; font-weight: 600;"
+        )
+        self.copied_toast_lbl.setVisible(False)
+        l.addWidget(self.copied_toast_lbl, alignment=Qt.AlignmentFlag.AlignHCenter)
+
+        hk_row = QHBoxLayout()
+        hk_row.setSpacing(10)
+        hk_row.addStretch()
+        for keys_txt, action_txt in (
+            ("Ctrl+Alt+Space", "Ask"),
+            ("Ctrl+Alt+D", "Dictate"),
+            ("Ctrl+Alt+W", "Write"),
+            ("Ctrl+Alt+K", "Type"),
+        ):
+            kb = QLabel(
+                f"<span style='background:#F1F5F9;border:1px solid #CBD5E1;border-radius:5px;"
+                f"padding:2px 6px;font-weight:700;color:#0F172A;'>{keys_txt}</span>"
+                f" <span style='color:#64748B;'>{action_txt}</span>"
+            )
+            kb.setStyleSheet("font-size: 11px;")
+            hk_row.addWidget(kb)
+        hk_row.addStretch()
+        l.addLayout(hk_row)
+        l.addStretch()
+        self.stack.addWidget(page)
+
+    def _refresh_summary_strip(self) -> None:
+        title = self.title_seg.value
+        if title == "sir":
+            self.done_title_lbl.setText("You're all set, Sir")
+        elif title == "maam":
+            self.done_title_lbl.setText("You're all set, Ma'am")
+        else:
+            self.done_title_lbl.setText("You're all set")
+
+        lang_txt = self.lang_combo.currentText().split(" (", 1)[0]
+        mode_map = {"auto": "Hybrid AI", "local": "Local Offline AI", "gemini": "Gemini Cloud"}
+        self.sum_lang_chip.setText(f"🗣️ {lang_txt}")
+        self.sum_ai_chip.setText(f"🧠 {mode_map.get(self._selected_ai_mode, 'Hybrid AI')}")
+        self.sum_wake_chip.setText("🎙️ 'Hey Nova' On" if self.wake_toggle.isChecked() else "🎙️ Hotkey Mode")
+        self.sum_start_chip.setText("🚀 Auto-Start On" if self.startup_toggle.isChecked() else "🚀 Manual Launch")
+
+    # ── Actions & Backend Hooks ────────────────────────────────────────────────
 
     def _test_voice_preview(self) -> None:
         from heynova.voice import VoicePlayer
@@ -1084,7 +2223,8 @@ class SetupWizardDialog(QDialog):
             self._preview_voice = VoicePlayer(enabled=True, language=lang_code)
         else:
             self._preview_voice.language = lang_code
-        title_txt = "Sir" if self.sir_toggle.isChecked() else ("Ma'am" if self.maam_toggle.isChecked() else "")
+        title_val = self.title_seg.value
+        title_txt = "Sir" if title_val == "sir" else ("Ma'am" if title_val == "maam" else "")
         samples = {
             "hi": "नमस्ते, मैं हेनोवा हूँ। जब भी आपको ज़रूरत हो मैं तैयार हूँ।",
             "ja": "こんにちは、ヘイノヴァです。いつでもお手伝いします。",
@@ -1095,99 +2235,290 @@ class SetupWizardDialog(QDialog):
             lang_code.split("-")[0].lower(),
             f"Hello {title_txt}, I am HeyNova, ready whenever you need me.".replace(" ,", ","),
         )
+        self.voice_preview_lbl.setText("Playing voice sample...")
         self._preview_voice.speak_text(greeting)
         if not hasattr(self, "_preview_reset_timer"):
             self._preview_reset_timer = QTimer(self)
             self._preview_reset_timer.setSingleShot(True)
-            self._preview_reset_timer.timeout.connect(lambda: setattr(self._preview_mascot, "speaking_demo", False))
+            self._preview_reset_timer.timeout.connect(
+                lambda: (
+                    setattr(self._preview_mascot, "speaking_demo", False),
+                    self.voice_preview_lbl.setText("Tap 'Test Voice' above to preview Nova's voice."),
+                )
+            )
         self._preview_reset_timer.start(3400)
 
     def _copy_starter_prompt(self, prompt_text: str) -> None:
         QApplication.clipboard().setText(prompt_text)
-        self.done_sub_lbl.setText(f'Copied "{prompt_text}" — press Ctrl+Alt+K anytime to try it!')
+        self.copied_toast_lbl.setText(f'✓ Copied "{prompt_text}" — press Ctrl+Alt+K anytime to try it!')
+        self.copied_toast_lbl.setVisible(True)
+        QTimer.singleShot(3000, self.copied_toast_lbl, lambda: self.copied_toast_lbl.setVisible(False))
 
     def _show_terms_modal(self) -> None:
         dlg = QDialog(self)
         dlg.setWindowTitle("HeyNova License & Privacy Notice")
-        dlg.resize(520, 420)
-        dlg.setStyleSheet("QDialog { background: #FFFFFF; } QTextEdit { color: #0F172A; background: #F8FAFC; }")
+        dlg.resize(560, 440)
+        dlg.setStyleSheet(
+            "QDialog { background: #FFFFFF; } "
+            "QTextEdit { color: #0F172A; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px; }"
+        )
         l = QVBoxLayout(dlg)
         te = QTextEdit()
         te.setReadOnly(True)
         te.setPlainText(_load_agreement_text())
         l.addWidget(te)
         ok = QPushButton("Close")
+        ok.setObjectName("SoftBtn")
         ok.clicked.connect(dlg.accept)
-        l.addWidget(ok)
+        l.addWidget(ok, alignment=Qt.AlignmentFlag.AlignRight)
         dlg.exec()
 
-    def _test_key(self) -> None:
-        key = self.key_edit.text().strip().strip('"').strip("'")
-        model = self.model_combo.currentText().strip() or "gemini-3.5-flash-lite"
-        tester = LocalLLM(provider="gemini", gemini_api_key=key, gemini_model=model)
-        reply = tester.chat("Reply with only: OK", "Test", max_tokens=16)
-        if reply:
-            self.test_lbl.setStyleSheet("color: #16A34A; font-weight: 600;")
-            self.test_lbl.setText(f"● Connected ({model})")
-        else:
-            self.test_lbl.setStyleSheet("color: #DC2626;")
-            self.test_lbl.setText(tester.last_error or "Invalid key.")
+    def _on_specs_ready(self, rec: dict) -> None:
+        specs = rec.get("specs") if isinstance(rec.get("specs"), dict) else {}
+        ram_gb = specs.get("ram_gb")
+        disk_gb = specs.get("free_disk_gb")
+        gpu_name = str(specs.get("gpu_name") or "Integrated GPU")
+        self.spec_ram_chip.setText(f"RAM: {ram_gb} GB" if ram_gb is not None else "RAM: N/A")
+        self.spec_disk_chip.setText(f"Disk: {disk_gb} GB free" if disk_gb is not None else "Disk: N/A")
+        self.spec_gpu_chip.setText(f"GPU: {gpu_name[:22]}")
 
-    def _refresh_step(self) -> None:
-        n_tour = len(self._TOUR_SLIDES)
-        if self._step_idx < n_tour:
-            slide_id, title, sub = self._TOUR_SLIDES[self._step_idx]
-            self.hero.set_slide(slide_id)
-            self.tour_title.setText(title)
-            self.tour_sub.setText(sub)
-            self.stack.setCurrentIndex(0)
-            self.skip_btn.setVisible(True)
+        if not rec.get("can_run_local"):
+            self.hw_banner_lbl.setText("Gemini Recommended")
+            self.hw_banner_lbl.setStyleSheet(
+                "font-size: 11px; font-weight: 700; color: #92400E; "
+                "background-color: #FEF3C7; border: 1px solid #FDE68A; "
+                "border-radius: 8px; padding: 4px 10px;"
+            )
+            self.wiz_install_btn.setEnabled(False)
+            self.wiz_install_btn.setText("Needs 6GB+ RAM")
+            if not self.cfg.setup_completed:
+                self._select_ai_mode("gemini")
+            if not self.test_lbl.text():
+                self.test_lbl.setStyleSheet("color: #B45309; font-size: 11.5px;")
+                self.test_lbl.setText(str(rec.get("detail") or ""))
+            return
+
+        self.hw_banner_lbl.setText("Local AI Ready ✓" if rec.get("installed_models") else "Local AI Capable ✓")
+        self.hw_banner_lbl.setStyleSheet(
+            "font-size: 11px; font-weight: 700; color: #065F46; "
+            "background-color: #ECFDF5; border: 1px solid #A7F3D0; "
+            "border-radius: 8px; padding: 4px 10px;"
+        )
+        self._detected_local_url = self.cfg.llm_base_url or "http://127.0.0.1:11434/v1"
+        srv_url = str(rec.get("server_url") or "")
+        if srv_url:
+            self._detected_local_url = srv_url
+        models = list(rec.get("installed_models") or [])
+        rec_model = str(rec.get("recommended_model") or "qwen2.5:7b")
+        if models:
+            LocalAIBrainHelper.apply_models_to_combo(self.wiz_local_model, models, rec_model)
+            self.wiz_install_btn.setEnabled(True)
+            self.wiz_install_btn.setText("Ready ✓")
+            if not self.cfg.setup_completed and not self.key_edit.text().strip():
+                self._select_ai_mode("local")
+            self.test_lbl.setStyleSheet("color: #16A34A; font-size: 11.5px; font-weight: 600;")
+            self.test_lbl.setText(str(rec.get("detail") or ""))
+        else:
+            self.wiz_local_model.setCurrentText(rec_model)
+            self.wiz_install_btn.setEnabled(True)
+            size_gb = float(rec.get("approx_size_gb") or 2.0)
+            self.wiz_install_btn.setText(f"Install {rec_model} (~{size_gb:.1f} GB)")
+            if not self.test_lbl.text():
+                self.test_lbl.setStyleSheet("color: #475569; font-size: 11.5px;")
+                self.test_lbl.setText(str(rec.get("detail") or ""))
+
+    def _detect_local_ai(self) -> None:
+        desired = self.wiz_local_model.currentText().strip() or "qwen2.5:7b"
+        base_url = getattr(self, "_detected_local_url", self.cfg.llm_base_url)
+        ok, msg, url, models = detect_local_ai_summary(base_url, desired)
+        if url:
+            self._detected_local_url = url
+        if models:
+            LocalAIBrainHelper.apply_models_to_combo(self.wiz_local_model, models)
+            self._select_ai_mode("local" if not self.key_edit.text().strip() else "auto")
+        self.test_lbl.setStyleSheet(
+            "color: #16A34A; font-size: 11.5px; font-weight: 600;"
+            if ok
+            else "color: #D97706; font-size: 11.5px;"
+        )
+        self.test_lbl.setText(msg)
+
+    def _install_local_ai(self) -> None:
+        model = self.wiz_local_model.currentText().strip() or "qwen2.5:7b"
+        if not self._ai_helper.install_async(model):
+            return
+        self.wiz_install_btn.setEnabled(False)
+        self.wiz_install_btn.setText("Installing...")
+        self.wiz_progress.setRange(0, 100)
+        self.wiz_progress.setValue(2)
+        self.wiz_progress.setVisible(True)
+        self.test_lbl.setStyleSheet("color: #2563EB; font-size: 11.5px; font-weight: 600;")
+        self.test_lbl.setText(f"Starting setup for {model}...")
+
+    def _on_install_progress(self, pct: int, msg: str) -> None:
+        self.wiz_progress.setVisible(True)
+        if pct < 0:
+            self.wiz_progress.setRange(0, 0)
+        else:
+            self.wiz_progress.setRange(0, 100)
+            self.wiz_progress.setValue(pct)
+        self.test_lbl.setStyleSheet("color: #2563EB; font-size: 11.5px; font-weight: 600;")
+        self.test_lbl.setText(msg)
+
+    def _on_install_done(self, ok: bool, msg: str, models: list) -> None:
+        self.wiz_progress.setRange(0, 100)
+        self.wiz_progress.setValue(100 if ok else 0)
+        self.wiz_progress.setVisible(ok)
+        self.wiz_install_btn.setEnabled(True)
+        self.wiz_install_btn.setText("Ready ✓" if ok else "Retry Install")
+        if ok and models:
+            self._detected_local_url = "http://127.0.0.1:11434/v1"
+            LocalAIBrainHelper.apply_models_to_combo(self.wiz_local_model, models)
+            if not self.key_edit.text().strip():
+                self._select_ai_mode("local")
+        self.test_lbl.setStyleSheet(
+            "color: #16A34A; font-size: 11.5px; font-weight: 600;"
+            if ok
+            else "color: #DC2626; font-size: 11.5px; font-weight: 600;"
+        )
+        self.test_lbl.setText(msg)
+
+    def _test_key(self) -> None:
+        provider = self._selected_ai_mode
+        keys = parse_api_keys(self.key_edit.text())
+        primary = keys[0] if keys else ""
+        backups = keys[1:] if len(keys) > 1 else []
+        model = self.model_combo.currentText().strip() or "gemini-3.5-flash-lite"
+        local_model = self.wiz_local_model.currentText().strip() or "qwen2.5:7b"
+        base_url = getattr(self, "_detected_local_url", self.cfg.llm_base_url) or "http://127.0.0.1:11434/v1"
+        self.test_ai_btn.setEnabled(False)
+        self.test_ai_btn.setText("Testing...")
+        self.test_lbl.setStyleSheet("color: #2563EB; font-size: 11.5px; font-weight: 600;")
+        self.test_lbl.setText(f"Testing connection ({provider})...")
+        self._ai_helper.test_connection_async(
+            base_url=base_url,
+            model=local_model,
+            provider=provider,
+            gemini_api_key=primary,
+            gemini_model=model,
+            gemini_fallback_keys=backups,
+        )
+
+    def _on_test_done(self, ok: bool, msg: str) -> None:
+        self.test_ai_btn.setEnabled(True)
+        self.test_ai_btn.setText("Test Connection")
+        self.test_lbl.setStyleSheet(
+            "color: #16A34A; font-size: 11.5px; font-weight: 600;"
+            if ok
+            else "color: #DC2626; font-size: 11.5px; font-weight: 600;"
+        )
+        self.test_lbl.setText(msg)
+
+    # ── Navigation & Transitions ───────────────────────────────────────────────
+
+    def _switch_stack_with_fade(self, target_idx: int, direction: int) -> None:
+        cur_w = self.stack.currentWidget()
+        if cur_w is not None and self.isVisible() and cur_w != self.stack.widget(target_idx):
+            snap = cur_w.grab()
+            self.stack.setCurrentIndex(target_idx)
+            self._transition_overlay.start_transition(snap, direction=direction)
+        else:
+            self.stack.setCurrentIndex(target_idx)
+
+    def _refresh_step(self, animate: bool = True, direction: int = 1) -> None:
+        self._max_stage = max(self._max_stage, self._step_idx)
+        self.stepper_bar.set_state(self._step_idx, self._max_stage)
+
+        if animate:
+            self._switch_stack_with_fade(self._step_idx, direction)
+        else:
+            self.stack.setCurrentIndex(self._step_idx)
+
+        # Manage live mic stream only when on Privacy & Mic stage
+        if self._step_idx == 2:
+            self._restart_mic_preview_if_active()
+        else:
+            self.mic_meter.stop()
+
+        if self._step_idx == 4:
+            self._refresh_summary_strip()
+
+        self.skip_btn.setVisible(self._step_idx in (1, 3))
+        self.back_btn.setVisible(self._step_idx > 0)
+
+        if self._step_idx == 0:
+            self.continue_btn.setEnabled(True)
+            self.continue_btn.setText("Get Started  →")
+        elif self._step_idx == 2:
+            agreed = self.agree_toggle.isChecked()
+            self.agree_status_lbl.setText("Agreed ✓" if agreed else "Required to continue")
+            self.agree_status_lbl.setStyleSheet(
+                "color: #16A34A; font-size: 11px; font-weight: 700;"
+                if agreed
+                else "color: #D97706; font-size: 11px; font-weight: 700;"
+            )
+            self.continue_btn.setEnabled(agreed)
+            self.continue_btn.setText("Agree && Continue")
+        elif self._step_idx == 4:
+            self.continue_btn.setEnabled(True)
+            self.continue_btn.setText("Launch HeyNova  →")
+        else:
             self.continue_btn.setEnabled(True)
             self.continue_btn.setText("Continue")
-        else:
-            offset = self._step_idx - n_tour
-            self.stack.setCurrentIndex(1 + offset)
-            self.skip_btn.setVisible(offset < 3)
-            if offset == 1:
-                self.continue_btn.setEnabled(self.agree_toggle.isChecked())
-                self.continue_btn.setText("Agree & Continue")
-            elif offset == 3:
-                self.continue_btn.setEnabled(True)
-                self.continue_btn.setText("Start using HeyNova")
-            else:
-                self.continue_btn.setEnabled(True)
-                self.continue_btn.setText("Continue")
 
-        self.back_btn.setVisible(self._step_idx > 0)
-        active_dot = min(4, int((self._step_idx / max(1, self._total_steps - 1)) * 4 + 0.25))
-        self.dots_bar.set_active(active_dot)
+        self.dots_bar.set_active(self._step_idx)
+
+    def _jump_to_stage(self, idx: int) -> None:
+        if idx == self._step_idx or idx < 0 or idx >= self._total_steps:
+            return
+        # Don't allow jumping past Privacy stage unless EULA is accepted
+        if idx > 2 and not self.agree_toggle.isChecked():
+            idx = 2
+        direction = 1 if idx > self._step_idx else -1
+        self._step_idx = idx
+        self._refresh_step(animate=True, direction=direction)
+
+    def keyPressEvent(self, event) -> None:
+        key = event.key()
+        if not isinstance(self.focusWidget(), (QLineEdit, QComboBox)):
+            if key == Qt.Key.Key_Right:
+                if self._step_idx == 0 and self._tour_idx < len(self._TOUR_SLIDES) - 1:
+                    self._select_tour_slide(self._tour_idx + 1, user_initiated=True)
+                    return
+                if self.continue_btn.isEnabled():
+                    self._next()
+                    return
+            if key == Qt.Key.Key_Left:
+                if self._step_idx == 0 and self._tour_idx > 0:
+                    self._select_tour_slide(self._tour_idx - 1, user_initiated=True)
+                    return
+                if self._step_idx > 0:
+                    self._prev()
+                    return
+        super().keyPressEvent(event)
 
     def _prev(self) -> None:
         if self._step_idx > 0:
             self._step_idx -= 1
-            self._refresh_step()
+            self._refresh_step(animate=True, direction=-1)
 
-    def _skip_tour(self) -> None:
-        n_tour = len(self._TOUR_SLIDES)
-        if self._step_idx < n_tour:
-            self._step_idx = n_tour
-            self._refresh_step()
-        elif self._step_idx == n_tour:
+    def _skip_stage(self) -> None:
+        if self._step_idx in (1, 3):
             self._step_idx += 1
-            self._refresh_step()
-        elif self._step_idx == n_tour + 2:
-            self._step_idx += 1
-            self._refresh_step()
+            self._refresh_step(animate=True, direction=1)
 
     def _next(self) -> None:
         if self._step_idx < self._total_steps - 1:
             self._step_idx += 1
-            self._refresh_step()
+            self._refresh_step(animate=True, direction=1)
             return
         self._finish()
 
     def _stop_all_anims(self) -> None:
+        self._tour_timer.stop()
         self.hero.stop_anim()
+        self.mic_meter.stop()
+        self._transition_overlay.stop_anim()
         for m in self._mascots:
             m.stop_anim()
         if hasattr(self, "_preview_reset_timer"):
@@ -1197,23 +2528,32 @@ class SetupWizardDialog(QDialog):
 
     def _finish(self) -> None:
         self._stop_all_anims()
-        if self.sir_toggle.isChecked():
-            self.cfg.user_title = "sir"
-        elif self.maam_toggle.isChecked():
-            self.cfg.user_title = "maam"
-        else:
-            self.cfg.user_title = ""
+        self.cfg.user_title = self.title_seg.value
+        self.cfg.notch_shape = self._selected_notch_shape
+        self.cfg.notch_color = self._selected_notch_color
+        self.cfg.eye_color = self._selected_eye_color
 
         self.cfg.voice_enabled = self.voice_toggle.isChecked()
         self.cfg.language = str(self.lang_combo.currentData() or "auto")
         self.cfg.idle_tuck_line = self.tuck_toggle.isChecked()
         self.cfg.hide_in_fullscreen = self.fullscreen_toggle.isChecked()
         self.cfg.accepted_eula = self.agree_toggle.isChecked()
+        was_completed = self.cfg.setup_completed
         self.cfg.setup_completed = True
-        self.cfg.ai_provider = "gemini"
-        self.cfg.stt_mode = "gemini"
-        self.cfg.gemini_api_key = self.key_edit.text().strip().strip('"').strip("'")
+        provider = self._selected_ai_mode
+        self.cfg.ai_provider = provider
+        if not was_completed:
+            self.cfg.stt_mode = "local" if provider == "local" else "gemini"
+            self.cfg.local_auto_fallback = True
+            self.cfg.stt_auto_fallback = True
+        det_url = getattr(self, "_detected_local_url", "").strip()
+        if det_url:
+            self.cfg.llm_base_url = det_url
+        keys = parse_api_keys(self.key_edit.text())
+        self.cfg.gemini_api_key = keys[0] if keys else ""
+        self.cfg.gemini_fallback_keys = keys[1:]
         self.cfg.gemini_model = self.model_combo.currentText().strip() or "gemini-3.5-flash-lite"
+        self.cfg.llm_model = self.wiz_local_model.currentText().strip() or "qwen2.5:7b"
         self.cfg.mic_device = self.mic_combo.currentData()
         self.cfg.wake_word_enabled = self.wake_toggle.isChecked()
         self.cfg.save()
@@ -1226,7 +2566,7 @@ class SetupWizardDialog(QDialog):
         super().reject()
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 80:
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 56:
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
 
     def mouseMoveEvent(self, event) -> None:

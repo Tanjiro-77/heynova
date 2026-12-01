@@ -1,13 +1,22 @@
-"""AI client supporting Google Gemini API and local OpenAI-compatible servers."""
+"""Unified AI client supporting Gemini (multi-key + model rotation) and unlimited Local AI (Ollama / llama-server)."""
 
 from __future__ import annotations
 
 import base64
+import ctypes
 import io
+import json
 import os
+import re
+import shutil
 import subprocess
+import tempfile
 import threading
+import time
 import wave
+import webbrowser
+from collections.abc import Callable
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -15,51 +24,692 @@ import numpy as np
 from heynova.config import MODELS_DIR, RUNTIME_DIR
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+GEMINI_FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+LOCAL_AI_CANDIDATES: tuple[tuple[str, str], ...] = (
+    ("Ollama", "http://127.0.0.1:11434/v1"),
+    ("llama-server", "http://127.0.0.1:8080/v1"),
+    ("LM Studio", "http://127.0.0.1:1234/v1"),
+)
+
+
+def parse_api_keys(raw: str | list[str] | None) -> list[str]:
+    """Split single or multi-line/comma-separated API keys into a deduplicated ordered list."""
+    if not raw:
+        return []
+    chunks = raw if isinstance(raw, list) else re.split(r"[\r\n,;]+", raw)
+    keys: list[str] = []
+    seen: set[str] = set()
+    for part in chunks:
+        cleaned = str(part).strip().strip('"').strip("'")
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            keys.append(cleaned)
+    return keys
+
+
+def find_ollama_exe() -> str | None:
+    """Locate Ollama executable if installed on Windows."""
+    found = shutil.which("ollama")
+    if found:
+        return found
+    local_app = Path(os.environ.get("LOCALAPPDATA", ""))
+    prog_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    for cand in (
+        local_app / "Programs" / "Ollama" / "ollama.exe",
+        prog_files / "Ollama" / "ollama.exe",
+    ):
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_uint32),
+        ("dwMemoryLoad", ctypes.c_uint32),
+        ("ullTotalPhys", ctypes.c_uint64),
+        ("ullAvailPhys", ctypes.c_uint64),
+        ("ullTotalPageFile", ctypes.c_uint64),
+        ("ullAvailPageFile", ctypes.c_uint64),
+        ("ullTotalVirtual", ctypes.c_uint64),
+        ("ullAvailVirtual", ctypes.c_uint64),
+        ("sullAvailExtendedVirtual", ctypes.c_uint64),
+    ]
+
+
+def get_pc_ai_specs() -> dict[str, object]:
+    """Read Windows physical RAM, free disk space, CPU cores, and optional NVIDIA VRAM."""
+    ram_gb = 0.0
+    try:
+        stat = _MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            ram_gb = round(stat.ullTotalPhys / (1024**3), 1)
+    except Exception:
+        pass
+
+    disk_target = Path(os.environ.get("OLLAMA_MODELS") or Path.home())
+    while not disk_target.exists() and disk_target.parent != disk_target:
+        disk_target = disk_target.parent
+    free_disk_gb = 0.0
+    try:
+        free_disk_gb = round(shutil.disk_usage(disk_target).free / (1024**3), 1)
+    except Exception:
+        pass
+
+    gpu_name = ""
+    vram_gb = 0.0
+    nvsmi = shutil.which("nvidia-smi") or r"C:\Windows\System32\nvidia-smi.exe"
+    if nvsmi and Path(nvsmi).is_file():
+        try:
+            res = subprocess.run(
+                [nvsmi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                parts = [p.strip() for p in res.stdout.strip().splitlines()[0].split(",")]
+                gpu_name = parts[0] if parts else ""
+                if len(parts) > 1:
+                    vram_gb = round(float(parts[1]) / 1024.0, 1)
+        except Exception:
+            pass
+
+    return {
+        "ram_gb": ram_gb,
+        "free_disk_gb": free_disk_gb,
+        "cpu_cores": os.cpu_count() or 4,
+        "gpu_name": gpu_name,
+        "vram_gb": vram_gb,
+        "ollama_installed": bool(find_ollama_exe()),
+    }
+
+
+def recommend_ai_setup(
+    preferred_url: str = "", specs: dict[str, object] | None = None
+) -> dict[str, object]:
+    """Inspect PC specs + Ollama status and return recommended AI mode and local model."""
+    hw = specs or get_pc_ai_specs()
+    ram_gb = float(hw.get("ram_gb") or 0.0)
+    free_gb = float(hw.get("free_disk_gb") or 0.0)
+    vram_gb = float(hw.get("vram_gb") or 0.0)
+    gpu_name = str(hw.get("gpu_name") or "")
+    ollama_installed = bool(hw.get("ollama_installed"))
+
+    srv_label, srv_url, installed_models = detect_local_ai_server(preferred_url)
+    hw_bits = [f"{ram_gb:.1f} GB RAM", f"{free_gb:.0f} GB free"]
+    if gpu_name and vram_gb > 0:
+        hw_bits.append(f"{gpu_name} ({vram_gb:.1f} GB VRAM)")
+    hw_summary = " • ".join(hw_bits)
+
+    if ram_gb < 6.0 or free_gb < 4.0:
+        return {
+            **hw,
+            "hw_summary": hw_summary,
+            "can_run_local": False,
+            "model_ready": False,
+            "installed_models": installed_models,
+            "server_label": srv_label or "",
+            "server_url": srv_url or "",
+            "recommended_provider": "gemini",
+            "recommended_model": "",
+            "approx_size_gb": 0.0,
+            "headline": f"PC Specs ({hw_summary}) → Gemini Cloud AI Recommended",
+            "detail": "Local AI models require at least 6 GB RAM and 4 GB free disk space. Gemini keeps HeyNova fast on this laptop.",
+        }
+
+    if (ram_gb >= 15.0 or vram_gb >= 6.0) and free_gb >= 8.0:
+        rec_model, size_gb, tier = "qwen2.5:7b", 4.7, "Full Power Local AI"
+    elif ram_gb >= 7.5 and free_gb >= 5.0:
+        rec_model, size_gb, tier = "llama3.2:3b", 2.0, "Balanced Fast Local AI"
+    else:
+        rec_model, size_gb, tier = "qwen2.5:1.5b", 1.0, "Ultra-Light Local AI"
+
+    model_ready = bool(installed_models) or bool(srv_url and ":8080" in srv_url)
+    active_model = rec_model if (rec_model in installed_models or not installed_models) else installed_models[0]
+
+    if model_ready:
+        headline = f"PC Specs ({hw_summary}) → Local AI Ready ({active_model})"
+        detail = f"{srv_label or 'Local AI'} is already running with {', '.join(installed_models[:3]) or active_model}."
+    elif ollama_installed:
+        headline = f"PC Specs ({hw_summary}) → Recommended: {rec_model} (~{size_gb:.1f} GB)"
+        detail = f"Ollama is installed ({tier}). Click 'Install Local AI' to download {rec_model} for unlimited offline use."
+    else:
+        headline = f"PC Specs ({hw_summary}) → Recommended: {rec_model} (~{size_gb:.1f} GB)"
+        detail = f"Ollama is not installed ({tier}). Click 'Install Local AI' to auto-install Ollama + {rec_model}, or use Gemini anytime."
+
+    return {
+        **hw,
+        "hw_summary": hw_summary,
+        "can_run_local": True,
+        "model_ready": model_ready,
+        "installed_models": installed_models,
+        "server_label": srv_label or "",
+        "server_url": srv_url or "http://127.0.0.1:11434/v1",
+        "recommended_provider": "auto",
+        "recommended_model": active_model,
+        "approx_size_gb": size_gb,
+        "headline": headline,
+        "detail": detail,
+    }
+
+
+def probe_openai_models(
+    base_url: str, api_key: str = "", timeout_s: float = 0.7
+) -> tuple[bool, list[str]]:
+    """Query an OpenAI-compatible `/models` endpoint and return (online, model_ids)."""
+    url = base_url.strip().rstrip("/")
+    if not url:
+        return False, []
+    headers: dict[str, str] = {}
+    if api_key.strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+    try:
+        with httpx.Client(timeout=timeout_s) as client:
+            r = client.get(f"{url}/models", headers=headers)
+            if r.status_code != 200:
+                return False, []
+            data = r.json()
+            models = [
+                str(m["id"])
+                for m in (data.get("data") or [])
+                if isinstance(m, dict) and m.get("id")
+            ]
+            return True, models
+    except Exception:
+        return False, []
+
+
+def detect_local_ai_server(
+    preferred_url: str = "",
+) -> tuple[str | None, str | None, list[str]]:
+    """Probe preferred URL and common local AI servers (Ollama, llama-server, LM Studio)."""
+    candidates: list[tuple[str, str]] = []
+    pref = preferred_url.strip().rstrip("/")
+    if pref:
+        candidates.append(("Custom Local", pref))
+    for label, url in LOCAL_AI_CANDIDATES:
+        if url != pref:
+            candidates.append((label, url))
+
+    for label, url in candidates:
+        online, models = probe_openai_models(url)
+        if online:
+            return label, url, models
+    return None, None, []
+
+
+def detect_local_ai_summary(
+    preferred_url: str = "", desired_model: str = "qwen2.5:7b"
+) -> tuple[bool, str, str | None, list[str]]:
+    """Return (ready, status_message, detected_url, model_ids) for Settings/Wizard UI."""
+    label, url, models = detect_local_ai_server(preferred_url)
+    target_model = (desired_model or "qwen2.5:7b").strip()
+    if url and models:
+        return (
+            True,
+            f"● Detected {label} ({', '.join(models[:3])}) — Unlimited Offline AI",
+            url,
+            models,
+        )
+    if url and (label == "llama-server" or ":8080" in url):
+        return (True, f"● Connected to {label} at {url} — Unlimited Offline AI", url, models)
+    if url:
+        return (
+            False,
+            f"{label} is running with no models yet. Click 'Setup Ollama' to pull {target_model}.",
+            url,
+            [],
+        )
+    if find_ollama_exe():
+        return (
+            False,
+            f"Ollama is installed. Click 'Setup Ollama' to start & pull {target_model}.",
+            "http://127.0.0.1:11434/v1",
+            [],
+        )
+    return (
+        False,
+        "No local AI running. Click 'Setup Ollama' to install free unlimited offline AI.",
+        preferred_url or "http://127.0.0.1:11434/v1",
+        [],
+    )
+
+
+def open_ollama_setup(model: str = "qwen2.5:7b") -> str:
+    """Guide user to install Ollama or pull a local model in PowerShell cleanly."""
+    clean_model = model.strip() or "qwen2.5:7b"
+    if not re.fullmatch(r"[A-Za-z0-9._:/-]+", clean_model) or clean_model == "local-model":
+        clean_model = "qwen2.5:7b"
+
+    ollama_exe = find_ollama_exe()
+    if ollama_exe:
+        online, _ = probe_openai_models("http://127.0.0.1:11434/v1", timeout_s=0.6)
+        if not online:
+            try:
+                subprocess.Popen(
+                    [ollama_exe, "serve"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            except Exception:
+                pass
+        try:
+            subprocess.Popen(
+                ["powershell", "-NoExit", "-Command", f"& '{ollama_exe}' pull {clean_model}"],
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+            )
+            return f"Downloading '{clean_model}' in PowerShell. Click Auto-Detect once finished!"
+        except Exception:
+            return f"Run in PowerShell: ollama pull {clean_model}"
+
+    webbrowser.open("https://ollama.com/download")
+    return f"Opened ollama.com/download (or run: winget install Ollama.Ollama && ollama pull {clean_model})."
+
+
+def install_ollama_and_model(
+    model: str = "qwen2.5:7b",
+    on_progress: Callable[[int, str], None] | None = None,
+) -> tuple[bool, str, list[str]]:
+    """Install Ollama silently if absent, start service, and pull model with live progress."""
+
+    def _emit(pct: int, msg: str) -> None:
+        if on_progress is not None:
+            on_progress(pct, msg)
+
+    clean_model = model.strip() or "qwen2.5:7b"
+    if not re.fullmatch(r"[A-Za-z0-9._:/-]+", clean_model) or clean_model == "local-model":
+        clean_model = "qwen2.5:7b"
+
+    ollama_exe = find_ollama_exe()
+    if not ollama_exe:
+        installer_path = Path(tempfile.gettempdir()) / "OllamaSetup.exe"
+        _emit(2, "Downloading official Ollama installer...")
+        try:
+            with httpx.stream(
+                "GET",
+                "https://ollama.com/download/OllamaSetup.exe",
+                follow_redirects=True,
+                timeout=60.0,
+            ) as resp:
+                if resp.status_code != 200:
+                    return False, f"Could not download Ollama installer (HTTP {resp.status_code}).", []
+                total = int(resp.headers.get("content-length") or 0)
+                downloaded = 0
+                with open(installer_path, "wb") as fh:
+                    for chunk in resp.iter_bytes(chunk_size=131072):
+                        if not chunk:
+                            continue
+                        fh.write(chunk)
+                        downloaded += len(chunk)
+                        if total > 0:
+                            pct = min(40, max(2, int((downloaded / total) * 40)))
+                            mb_done = downloaded / (1024 * 1024)
+                            mb_tot = total / (1024 * 1024)
+                            _emit(pct, f"Downloading Ollama ({mb_done:.0f}/{mb_tot:.0f} MB)...")
+        except Exception as exc:
+            return False, f"Failed to download Ollama installer: {exc}", []
+
+        _emit(42, "Installing Ollama on Windows...")
+        try:
+            res = subprocess.run(
+                [str(installer_path), "/SP-", "/SILENT", "/NORESTART"],
+                capture_output=True,
+                timeout=300,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            for _ in range(10):
+                ollama_exe = find_ollama_exe()
+                if ollama_exe:
+                    break
+                time.sleep(0.5)
+            if not ollama_exe and res.returncode != 0:
+                subprocess.Popen([str(installer_path)])
+                return False, "Complete the Ollama setup window, then click Auto-Detect.", []
+        except Exception as exc:
+            return False, f"Ollama installation failed: {exc}", []
+        finally:
+            try:
+                installer_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    if not ollama_exe:
+        return False, "Ollama installed, but executable was not found. Restart HeyNova or click Auto-Detect.", []
+
+    _emit(46, "Starting local Ollama service...")
+    online, existing_models = probe_openai_models("http://127.0.0.1:11434/v1", timeout_s=0.8)
+    if not online:
+        try:
+            subprocess.Popen(
+                [ollama_exe, "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except Exception as exc:
+            return False, f"Could not start Ollama service: {exc}", []
+        for _ in range(24):
+            time.sleep(0.5)
+            online, existing_models = probe_openai_models("http://127.0.0.1:11434/v1", timeout_s=0.8)
+            if online:
+                break
+
+    if not online:
+        return False, "Ollama service did not start in time. Open Ollama once and retry.", []
+
+    if clean_model in existing_models:
+        _emit(100, f"● {clean_model} is already installed and ready!")
+        return True, f"● {clean_model} is ready for Unlimited Local AI!", existing_models
+
+    _emit(50, f"Downloading {clean_model} (this runs locally once)...")
+    try:
+        with httpx.Client(timeout=None) as client:
+            with client.stream(
+                "POST",
+                "http://127.0.0.1:11434/api/pull",
+                json={"name": clean_model, "stream": True},
+            ) as r:
+                if r.status_code != 200:
+                    return False, f"Ollama pull error ({r.status_code}).", existing_models
+                for line in r.iter_lines():
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    if obj.get("error"):
+                        return False, f"Ollama pull failed: {obj['error']}", existing_models
+                    status = str(obj.get("status") or "downloading")
+                    completed = int(obj.get("completed") or 0)
+                    total = int(obj.get("total") or 0)
+                    if total > 0:
+                        dl_pct = int((completed / total) * 100)
+                        overall = min(99, 50 + int((completed / total) * 49))
+                        gb_done = completed / (1024**3)
+                        gb_tot = total / (1024**3)
+                        _emit(
+                            overall,
+                            f"Downloading {clean_model}: {dl_pct}% ({gb_done:.2f}/{gb_tot:.2f} GB)",
+                        )
+                    else:
+                        _emit(-1, f"{clean_model}: {status}...")
+    except Exception as exc:
+        return False, f"Failed downloading {clean_model}: {exc}", existing_models
+
+    ok, models = probe_openai_models("http://127.0.0.1:11434/v1", timeout_s=1.5)
+    if ok and models:
+        _emit(100, f"● {clean_model} installed — Unlimited Local AI Ready!")
+        return True, f"● {clean_model} installed — Unlimited Local AI Ready!", models
+    return False, f"Finished pulling {clean_model}, click Auto-Detect to verify.", models
 
 
 class LocalLLM:
-    """Unified AI client for Gemini API or local llama-server / Ollama."""
+    """Hybrid Zero-Limit AI client with Gemini rotation and seamless Local AI fallback."""
 
     def __init__(
         self,
-        base_url: str = "http://127.0.0.1:8080/v1",
-        model: str = "local-model",
-        timeout_s: float = 18.0,
-        provider: str = "gemini",
+        base_url: str = "http://127.0.0.1:11434/v1",
+        model: str = "qwen2.5:7b",
+        timeout_s: float = 45.0,
+        provider: str = "auto",
         gemini_api_key: str = "",
         gemini_model: str = "gemini-3.5-flash-lite",
+        gemini_fallback_keys: list[str] | None = None,
+        local_auto_fallback: bool = True,
+        openai_api_key: str = "",
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_s = timeout_s
         self.provider = provider
         self.gemini_api_key = gemini_api_key
+        self.gemini_fallback_keys = list(gemini_fallback_keys or [])
         self.gemini_model = gemini_model
+        self.local_auto_fallback = local_auto_fallback
+        self.openai_api_key = openai_api_key
         self.last_error: str | None = None
+        self.active_backend: str = ""
         self._proc: subprocess.Popen | None = None
+        self._ollama_started = False
         self._http_lock = threading.Lock()
         self._client = httpx.Client(timeout=max(self.timeout_s, 60.0))
+        self._key_cooldown_until: dict[str, float] = {}
+
+    def _all_gemini_keys(self) -> list[str]:
+        combined = [
+            *parse_api_keys(self.gemini_api_key),
+            *parse_api_keys(self.gemini_fallback_keys),
+            *parse_api_keys(os.environ.get("GEMINI_API_KEY", "")),
+            *parse_api_keys(os.environ.get("GEMINI_API_KEYS", "")),
+        ]
+        return parse_api_keys(combined)
+
+    def _active_gemini_keys(self) -> list[str]:
+        now = time.monotonic()
+        keys = self._all_gemini_keys()
+        ready = [k for k in keys if self._key_cooldown_until.get(k, 0.0) <= now]
+        return ready
 
     def _effective_gemini_key(self) -> str:
-        raw = self.gemini_api_key or os.environ.get("GEMINI_API_KEY", "")
-        return raw.strip().strip('"').strip("'")
+        keys = self._active_gemini_keys() or self._all_gemini_keys()
+        return keys[0] if keys else ""
+
+    def _gemini_models(self) -> list[str]:
+        primary = (self.gemini_model or "gemini-3.5-flash-lite").strip()
+        ordered = [primary, *GEMINI_FALLBACK_MODELS]
+        seen: set[str] = set()
+        result: list[str] = []
+        for m in ordered:
+            if m and m not in seen:
+                seen.add(m)
+                result.append(m)
+        return result
+
+    def _allow_local_fallback(self) -> bool:
+        return self.provider == "local" or (self.provider == "auto" and self.local_auto_fallback) or (
+            self.provider == "gemini" and self.local_auto_fallback
+        )
+
+    def _resolve_local_target(self) -> tuple[str, str] | None:
+        online, models = probe_openai_models(self.base_url, self.openai_api_key)
+        target_url = self.base_url
+        if not online and not self.openai_api_key.strip():
+            self.try_autostart_llama_server()
+            self.try_autostart_ollama()
+            _lbl, detected_url, detected_models = detect_local_ai_server(self.base_url)
+            if detected_url:
+                target_url = detected_url
+                models = detected_models
+                online = True
+
+        if not online:
+            return None
+
+        req_model = (self.model or "").strip()
+        if models:
+            if req_model and req_model in models:
+                chosen = req_model
+            else:
+                chosen = models[0]
+        else:
+            chosen = req_model or "local-model"
+        return target_url, chosen
+
+    def is_local_online(self) -> bool:
+        online, models = probe_openai_models(self.base_url, self.openai_api_key)
+        if online:
+            return True if self.openai_api_key.strip() else bool(models or "llama" in self.base_url or "8080" in self.base_url)
+        if not self.openai_api_key.strip():
+            _lbl, detected_url, detected_models = detect_local_ai_server(self.base_url)
+            return bool(detected_url and (detected_models or "8080" in detected_url))
+        return False
 
     def is_online(self) -> bool:
+        if self.provider == "local":
+            return self.is_local_online()
+        has_gem = bool(self._active_gemini_keys())
         if self.provider == "gemini":
-            return bool(self._effective_gemini_key())
-        try:
-            with httpx.Client(timeout=1.5) as client:
-                r = client.get(f"{self.base_url}/models")
-                return r.status_code == 200
-        except Exception:
-            return False
+            return has_gem or (self.local_auto_fallback and self.is_local_online())
+        return has_gem or self.is_local_online()
 
     def status_text(self) -> str:
-        if self.provider == "gemini":
-            if self._effective_gemini_key():
-                return f"Gemini API Ready ({self.gemini_model})"
-            return "Gemini API Key Missing (set in Settings)"
-        return "Online (OpenAI-compatible)" if self.is_online() else "Offline (start llama-server or Ollama)"
+        gem_total = len(self._all_gemini_keys())
+        gem_ready = len(self._active_gemini_keys())
+        local_target = None
+        online, models = probe_openai_models(self.base_url, self.openai_api_key, timeout_s=1.0)
+        if online and (models or self.openai_api_key.strip() or "8080" in self.base_url):
+            local_target = (self.base_url, models[0] if models else self.model)
+        elif not self.openai_api_key.strip():
+            lbl, url, d_models = detect_local_ai_server(self.base_url)
+            if url and (d_models or "8080" in url):
+                local_target = (lbl or url, d_models[0] if d_models else self.model)
+
+        if self.provider == "local":
+            if local_target:
+                return f"Local Unlimited Ready ({local_target[1]})"
+            return "Local AI Offline (install/start Ollama or llama-server)"
+
+        if gem_ready > 0 and local_target:
+            return f"Hybrid Unlimited: Gemini ({gem_ready} key{'s' if gem_ready > 1 else ''}) + Local ({local_target[1]})"
+        if gem_ready > 0:
+            return f"Gemini Ready ({self.gemini_model}, {gem_ready} key{'s' if gem_ready > 1 else ''})"
+        if gem_total > 0 and local_target:
+            return f"Gemini Limit Reached -> Using Local Unlimited ({local_target[1]})"
+        if local_target:
+            return f"Local Unlimited Active ({local_target[1]})"
+        if gem_total > 0:
+            return "Gemini key rate-limited/expired (configure Local Ollama for unlimited backup)"
+        return "No AI Engine Ready (add Gemini key or start Ollama)"
+
+    def _gemini_post(self, api_key: str, model: str, payload: dict[str, object]) -> tuple[dict | None, int | None, str]:
+        url = f"{GEMINI_API_BASE}/{model}:generateContent"
+        try:
+            with self._http_lock:
+                r = self._client.post(
+                    url,
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    json=payload,
+                )
+            if r.status_code == 200:
+                return r.json(), 200, ""
+            try:
+                err_msg = r.json().get("error", {}).get("message", r.text[:160])
+            except Exception:
+                err_msg = r.text[:160]
+            return None, r.status_code, err_msg
+        except Exception as exc:
+            return None, None, str(exc)
+
+    def _gemini_generate_with_rotation(self, payload: dict[str, object]) -> list[dict[str, object]] | None:
+        keys = self._active_gemini_keys()
+        if not keys:
+            if self._all_gemini_keys():
+                self.last_error = "All Gemini API keys are currently rate-limited or expired."
+            else:
+                self.last_error = "Gemini API key is missing."
+            return None
+
+        models = self._gemini_models()
+        last_err = ""
+
+        for key in keys:
+            key_invalid = False
+            for model in models:
+                data, status, err_msg = self._gemini_post(key, model, payload)
+                if data is not None:
+                    candidates = data.get("candidates") or []
+                    if candidates:
+                        first_cand = candidates[0] if isinstance(candidates[0], dict) else {}
+                        content = first_cand.get("content")
+                        parts = content.get("parts") if isinstance(content, dict) else None
+                        if parts:
+                            self._key_cooldown_until.pop(key, None)
+                            self.last_error = None
+                            self.active_backend = f"Gemini ({model})"
+                            return list(parts)
+                        last_err = f"Gemini ({model}) returned empty content."
+                        continue
+                    last_err = f"Gemini ({model}) returned no candidates."
+                    continue
+
+                last_err = f"Gemini error ({status}): {err_msg}" if status else f"Gemini request failed: {err_msg}"
+                low = err_msg.lower()
+                if status in (401, 403) or (status == 400 and ("api key" in low or "expired" in low or "invalid" in low)):
+                    self._key_cooldown_until[key] = time.monotonic() + 3600.0
+                    key_invalid = True
+                    break
+                if status == 429 or "quota" in low or "rate limit" in low or "resource_exhausted" in low:
+                    # Short cooldown allows free-tier RPM recovery while rotating to backup key/model immediately.
+                    self._key_cooldown_until[key] = time.monotonic() + 60.0
+                    continue
+                if status == 404 or "not found" in low or "not supported" in low:
+                    continue
+            if key_invalid:
+                continue
+
+        self.last_error = last_err or "Gemini request failed."
+        return None
+
+    def _openai_chat_completions(
+        self,
+        messages: list[dict[str, object]],
+        max_tokens: int = 450,
+        tools: list[dict[str, object]] | None = None,
+        temperature: float = 0.3,
+    ) -> dict[str, object] | None:
+        resolved = self._resolve_local_target()
+        if resolved is None:
+            if not self.last_error:
+                self.last_error = "Local AI server offline (start Ollama or llama-server)."
+            return None
+
+        target_url, target_model = resolved
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if self.openai_api_key.strip():
+            headers["Authorization"] = f"Bearer {self.openai_api_key.strip()}"
+
+        payload: dict[str, object] = {
+            "model": target_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if tools:
+            payload["tools"] = tools
+
+        try:
+            with httpx.Client(timeout=max(self.timeout_s, 60.0)) as client:
+                r = client.post(f"{target_url}/chat/completions", headers=headers, json=payload)
+                if r.status_code != 200:
+                    self.last_error = f"Local AI error ({r.status_code}): {r.text[:160]}"
+                    return None
+                data = r.json()
+                choices = data.get("choices") or []
+                if not choices:
+                    self.last_error = "Local AI returned no choices."
+                    return None
+                self.last_error = None
+                self.active_backend = f"Local ({target_model})"
+                return dict(choices[0].get("message") or {})
+        except Exception as exc:
+            self.last_error = f"Local AI request failed: {exc}"
+            return None
+
+    def openai_generate_raw(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]] | None = None,
+        max_tokens: int = 450,
+    ) -> dict[str, object] | None:
+        """Call OpenAI-compatible /chat/completions (Ollama/llama-server) with optional tools."""
+        full_msgs: list[dict[str, object]] = [{"role": "system", "content": system_prompt}, *messages]
+        return self._openai_chat_completions(full_msgs, max_tokens=max_tokens, tools=tools, temperature=0.25)
 
     def chat(
         self,
@@ -68,40 +718,40 @@ class LocalLLM:
         max_tokens: int = 400,
         history: list[dict[str, str]] | None = None,
     ) -> str | None:
-        if self.provider == "gemini":
+        if self.provider != "local" and self._active_gemini_keys():
             contents: list[dict[str, object]] = []
             for turn in history or []:
                 role = "model" if turn.get("role") == "assistant" else "user"
                 contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
             contents.append({"role": "user", "parts": [{"text": user_prompt}]})
-            return self._gemini_generate_contents(system_prompt, contents, max_tokens)
+            reply = self._gemini_generate_contents(system_prompt, contents, max_tokens)
+            if reply:
+                return reply
+            if not self._allow_local_fallback():
+                return None
 
-        messages = [{"role": "system", "content": system_prompt}]
+        if self.provider != "local" and not self._allow_local_fallback():
+            self.last_error = self.last_error or "Gemini API key is missing or exhausted."
+            return None
+
+        messages: list[dict[str, object]] = [{"role": "system", "content": system_prompt}]
         for turn in history or []:
             messages.append({"role": turn.get("role", "user"), "content": turn.get("content", "")})
         messages.append({"role": "user", "content": user_prompt})
-        payload = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": 0.3,
-            "max_tokens": max_tokens,
-        }
-        try:
-            with httpx.Client(timeout=self.timeout_s) as client:
-                r = client.post(f"{self.base_url}/chat/completions", json=payload)
-                if r.status_code != 200:
-                    return None
-                data = r.json()
-                return str(data["choices"][0]["message"]["content"]).strip()
-        except Exception:
+        msg = self._openai_chat_completions(messages, max_tokens=max_tokens, temperature=0.3)
+        if not msg:
             return None
+        text = str(msg.get("content") or "").strip()
+        return text or None
 
     def transcribe_audio(
         self, audio_f32: np.ndarray, sample_rate: int = 16000, language: str = "auto"
     ) -> str | None:
-        """Multilingual speech transcription using Gemini inline audio/wav (English, Hindi, Japanese, 100+ languages)."""
+        """Multilingual speech transcription using Gemini inline audio/wav."""
         if audio_f32.size == 0:
             return ""
+        if not self._active_gemini_keys():
+            return None
         pcm16 = np.clip(audio_f32 * 32767.0, -32768, 32767).astype(np.int16)
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wf:
@@ -130,50 +780,48 @@ class LocalLLM:
             [{"role": "user", "parts": parts}],
             max_tokens=240,
         )
-        return (res or "").strip()
+        return (res or "").strip() or None
 
     def ask_with_image(self, question: str, png_b64: str, max_tokens: int = 350) -> str | None:
-        if self.provider == "gemini":
+        if self.provider != "local" and self._active_gemini_keys():
             parts = [
                 {"text": question},
                 {"inline_data": {"mime_type": "image/png", "data": png_b64}},
             ]
-            return self._gemini_generate(
+            reply = self._gemini_generate(
                 "You are HeyNova. Answer concisely based on the user's screen.",
                 parts,
                 max_tokens,
             )
+            if reply:
+                return reply
+            if not self._allow_local_fallback():
+                return None
 
-        payload = {
-            "model": self.model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "You are HeyNova. Answer concisely based on the user's screen.",
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": question},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/png;base64,{png_b64}"},
-                        },
-                    ],
-                },
-            ],
-            "temperature": 0.2,
-            "max_tokens": max_tokens,
-        }
-        try:
-            with httpx.Client(timeout=max(self.timeout_s, 30.0)) as client:
-                r = client.post(f"{self.base_url}/chat/completions", json=payload)
-                if r.status_code != 200:
-                    return None
-                data = r.json()
-                return str(data["choices"][0]["message"]["content"]).strip()
-        except Exception:
+        if self.provider != "local" and not self._allow_local_fallback():
             return None
+
+        messages: list[dict[str, object]] = [
+            {
+                "role": "system",
+                "content": "You are HeyNova. Answer concisely based on the user's screen.",
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": question},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{png_b64}"},
+                    },
+                ],
+            },
+        ]
+        msg = self._openai_chat_completions(messages, max_tokens=max_tokens, temperature=0.2)
+        if not msg:
+            return None
+        text = str(msg.get("content") or "").strip()
+        return text or None
 
     def _gemini_generate(
         self, system_prompt: str, parts: list[dict[str, object]], max_tokens: int
@@ -185,42 +833,23 @@ class LocalLLM:
     def _gemini_generate_contents(
         self, system_prompt: str, contents: list[dict[str, object]], max_tokens: int
     ) -> str | None:
-        api_key = self._effective_gemini_key()
-        if not api_key:
-            self.last_error = "Gemini API key is missing. Right-click pill > Settings to add it."
-            return None
-        url = f"{GEMINI_API_BASE}/{self.gemini_model}:generateContent"
-        payload = {
+        payload: dict[str, object] = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": contents,
             "generationConfig": {"temperature": 0.3, "maxOutputTokens": max_tokens},
         }
-        try:
-            with self._http_lock:
-                r = self._client.post(
-                    url,
-                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                    json=payload,
-                )
-            if r.status_code != 200:
-                try:
-                    err_msg = r.json().get("error", {}).get("message", r.text[:160])
-                except Exception:
-                    err_msg = r.text[:160]
-                self.last_error = f"Gemini error ({r.status_code}): {err_msg}"
-                return None
-            data = r.json()
-            candidates = data.get("candidates") or []
-            if not candidates:
-                self.last_error = "Gemini returned no candidates."
-                return None
-            resp_parts = candidates[0].get("content", {}).get("parts") or []
-            text = "".join(str(p.get("text", "")) for p in resp_parts).strip()
-            self.last_error = None if text else "Gemini returned an empty response."
-            return text or None
-        except Exception as exc:
-            self.last_error = f"Gemini request failed: {exc}"
+        resp_parts = self._gemini_generate_with_rotation(payload)
+        if not resp_parts:
             return None
+        text = "".join(
+            str(p.get("text"))
+            for p in resp_parts
+            if isinstance(p, dict) and not p.get("thought") and p.get("text") is not None
+        ).strip()
+        if not text:
+            self.last_error = "Gemini returned an empty response."
+            return None
+        return text
 
     def gemini_generate_raw(
         self,
@@ -229,12 +858,7 @@ class LocalLLM:
         tools: list[dict[str, object]] | None = None,
         max_tokens: int = 450,
     ) -> list[dict[str, object]] | None:
-        """Call Gemini generateContent and return the candidate's content parts (text or functionCall)."""
-        api_key = self._effective_gemini_key()
-        if not api_key:
-            self.last_error = "Gemini API key is missing. Right-click pill > Settings to add it."
-            return None
-        url = f"{GEMINI_API_BASE}/{self.gemini_model}:generateContent"
+        """Call Gemini generateContent with multi-key/model rotation and return content parts."""
         payload: dict[str, object] = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": contents,
@@ -242,34 +866,35 @@ class LocalLLM:
         }
         if tools:
             payload["tools"] = [{"function_declarations": tools}]
+        return self._gemini_generate_with_rotation(payload)
+
+    def try_autostart_ollama(self) -> bool:
+        """Start local Ollama background service if installed and not already responding."""
+        if self._ollama_started:
+            return False
+        online, _ = probe_openai_models("http://127.0.0.1:11434/v1", timeout_s=0.6)
+        if online:
+            return False
+        ollama_exe = find_ollama_exe()
+        if not ollama_exe:
+            return False
+        self._ollama_started = True
         try:
-            with self._http_lock:
-                r = self._client.post(
-                    url,
-                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                    json=payload,
-                )
-            if r.status_code != 200:
-                try:
-                    err_msg = r.json().get("error", {}).get("message", r.text[:160])
-                except Exception:
-                    err_msg = r.text[:160]
-                self.last_error = f"Gemini error ({r.status_code}): {err_msg}"
-                return None
-            data = r.json()
-            candidates = data.get("candidates") or []
-            if not candidates:
-                self.last_error = "Gemini returned no candidates."
-                return None
-            self.last_error = None
-            return list(candidates[0].get("content", {}).get("parts") or [])
-        except Exception as exc:
-            self.last_error = f"Gemini request failed: {exc}"
-            return None
+            subprocess.Popen(
+                [ollama_exe, "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            time.sleep(0.9)
+            ok, _ = probe_openai_models("http://127.0.0.1:11434/v1", timeout_s=1.0)
+            return ok
+        except Exception:
+            return False
 
     def try_autostart_llama_server(self) -> bool:
-        """Start bundled runtime/llama/llama-server.exe if local provider is chosen and GGUF exists."""
-        if self.provider != "local" or self.is_online():
+        """Start bundled runtime/llama/llama-server.exe if GGUF model exists."""
+        if self._proc is not None and self._proc.poll() is None:
             return False
         server_exe = RUNTIME_DIR / "llama" / "llama-server.exe"
         if not server_exe.exists():

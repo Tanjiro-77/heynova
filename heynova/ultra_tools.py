@@ -29,9 +29,11 @@ def _unique_dest(folder: str, stem: str, ext: str) -> Path:
     base.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r'[<>:"/\\|?*]+', "_", stem).strip(" ._") or "HeyNova_File"
     cand = base / f"{safe}{ext}"
-    if not cand.exists():
-        return cand
-    return base / f"{safe}_{dt.datetime.now().strftime('%H%M%S')}{ext}"
+    idx = 2
+    while cand.exists():
+        cand = base / f"{safe}_{idx}{ext}"
+        idx += 1
+    return cand
 
 
 def create_word_document(
@@ -42,7 +44,7 @@ def create_word_document(
     open_after: bool = True,
 ) -> dict[str, object]:
     """Create a real styled Microsoft Word (.docx) document natively via OOXML and open it."""
-    dest = _unique_dest(folder, filename.removesuffix(".docx") if filename else title[:50], ".docx")
+    dest = _unique_dest(folder, re.sub(r"\.docx$", "", filename, flags=re.I) if filename else str(title or "Document")[:50], ".docx")
 
     def _p(text: str, sz_half_pt: int = 22, bold: bool = False, color: str = "0F172A", bullet: bool = False) -> str:
         prefix = "•  " if bullet else ""
@@ -54,10 +56,16 @@ def create_word_document(
             f'<w:t xml:space="preserve">{escape(prefix + text)}</w:t></w:r></w:p>'
         )
 
-    body_parts = [_p(title, sz_half_pt=40, bold=True, color="1E3A8A")]
-    for sec in sections:
-        heading = str(sec.get("heading", "")).strip()
-        text = str(sec.get("body", "")).strip()
+    body_parts = [_p(str(title or "Document"), sz_half_pt=40, bold=True, color="1E3A8A")]
+    valid_sections = 0
+    for sec in sections or []:
+        if not isinstance(sec, dict):
+            body_parts.append(_p(str(sec), sz_half_pt=22, color="334155"))
+            valid_sections += 1
+            continue
+        valid_sections += 1
+        heading = str(sec.get("heading") or "").strip()
+        text = str(sec.get("body") or "").strip()
         bullets = sec.get("bullets") or []
         if heading:
             body_parts.append(_p(heading, sz_half_pt=28, bold=True, color="0F172A"))
@@ -65,8 +73,9 @@ def create_word_document(
             for para in text.splitlines():
                 if para.strip():
                     body_parts.append(_p(para.strip(), sz_half_pt=22, color="334155"))
-        for b in bullets:
-            body_parts.append(_p(str(b), sz_half_pt=22, color="1E293B", bullet=True))
+        if isinstance(bullets, list):
+            for b in bullets:
+                body_parts.append(_p(str(b), sz_half_pt=22, color="1E293B", bullet=True))
 
     doc_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -93,11 +102,14 @@ def create_word_document(
             zf.writestr("[Content_Types].xml", ct_xml)
             zf.writestr("_rels/.rels", rels_xml)
             zf.writestr("word/document.xml", doc_xml)
-        if open_after:
-            os.startfile(str(dest))  # noqa: S606
-        return {"ok": True, "path": str(dest), "sections": len(sections)}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+    if open_after:
+        try:
+            os.startfile(str(dest))  # noqa: S606
+        except OSError:
+            pass
+    return {"ok": True, "path": str(dest), "sections": valid_sections}
 
 
 def create_pdf_document(
@@ -111,7 +123,7 @@ def create_pdf_document(
     import textwrap
     from PIL import ImageDraw, ImageFont
 
-    dest = _unique_dest(folder, filename.removesuffix(".pdf") if filename else title[:50], ".pdf")
+    dest = _unique_dest(folder, re.sub(r"\.pdf$", "", filename, flags=re.I) if filename else str(title or "Document")[:50], ".pdf")
     W, H = 1240, 1754  # 150 DPI A4
     margin = 100
     try:
@@ -122,7 +134,7 @@ def create_pdf_document(
         font_body = ImageFont.load_default()
 
     lines: list[str] = []
-    for raw_line in body_text.splitlines():
+    for raw_line in str(body_text or "").splitlines():
         if not raw_line.strip():
             lines.append("")
         else:
@@ -135,10 +147,12 @@ def create_pdf_document(
         draw = ImageDraw.Draw(img)
         y = margin
         if not pages:
-            draw.text((margin, y), title, fill="#0F172A", font=font_title)
-            y += 64
+            for t_line in textwrap.wrap(str(title or "Document"), width=42) or ["Document"]:
+                draw.text((margin, y), t_line, fill="#0F172A", font=font_title)
+                y += 46
+            y += 14
             draw.line([(margin, y), (W - margin, y)], fill="#38BDF8", width=4)
-            y += 30
+            y += 28
         while idx < len(lines) and y < H - margin - 32:
             draw.text((margin, y), lines[idx], fill="#1E293B", font=font_body)
             y += 32 if lines[idx] else 18
@@ -147,11 +161,18 @@ def create_pdf_document(
 
     try:
         pages[0].save(str(dest), "PDF", resolution=150.0, save_all=True, append_images=pages[1:])
-        if open_after:
-            os.startfile(str(dest))  # noqa: S606
-        return {"ok": True, "path": str(dest), "pages": len(pages)}
+        page_cnt = len(pages)
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+    finally:
+        for pg in pages:
+            pg.close()
+    if open_after:
+        try:
+            os.startfile(str(dest))  # noqa: S606
+        except OSError:
+            pass
+    return {"ok": True, "path": str(dest), "pages": page_cnt}
 
 
 def convert_image_or_compress(
@@ -160,26 +181,51 @@ def convert_image_or_compress(
     max_width: int = 0,
     quality: int = 82,
 ) -> dict[str, object]:
-    """Convert image format (png/jpg/webp/ico/bmp) and/or compress/resize cleanly."""
+    """Convert image format (png/jpg/webp/ico/bmp/tiff) and/or compress/resize cleanly."""
+    from PIL import ImageOps
+
     src = resolve_user_path(path)
     if not src.exists() or not src.is_file():
         return {"ok": False, "error": f"Image not found: {src}"}
     fmt = target_format.strip().lower().lstrip(".") or src.suffix.lower().lstrip(".")
     ext = ".jpg" if fmt in {"jpg", "jpeg"} else f".{fmt}"
-    pil_fmt = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "webp": "WEBP", "ico": "ICO", "bmp": "BMP"}.get(
-        fmt, fmt.upper()
-    )
+    pil_fmt = {
+        "jpg": "JPEG",
+        "jpeg": "JPEG",
+        "png": "PNG",
+        "webp": "WEBP",
+        "ico": "ICO",
+        "bmp": "BMP",
+        "tif": "TIFF",
+        "tiff": "TIFF",
+    }.get(fmt, fmt.upper())
+    out: Image.Image | None = None
     try:
         with Image.open(src) as im:
-            out = im.copy()
-            if max_width > 0 and out.width > max_width:
-                nh = max(1, int(out.height * (max_width / out.width)))
-                out = out.resize((max_width, nh), Image.Resampling.LANCZOS)
-            if pil_fmt == "JPEG" and out.mode not in ("RGB", "L"):
-                out = out.convert("RGB")
-            dest = src.with_name(f"{src.stem}_heynova{ext}")
-            save_kw = {"quality": max(20, min(98, int(quality)))} if pil_fmt in {"JPEG", "WEBP"} else {}
-            out.save(str(dest), format=pil_fmt, **save_kw)
+            out = ImageOps.exif_transpose(im).copy()
+        if max_width > 0 and out.width > max_width:
+            nh = max(1, int(out.height * (max_width / out.width)))
+            resized = out.resize((max_width, nh), Image.Resampling.LANCZOS)
+            out.close()
+            out = resized
+        if pil_fmt in {"JPEG", "BMP"}:
+            if out.mode in ("RGBA", "LA", "PA", "P", "RGBa"):
+                rgba = out.convert("RGBA")
+                canvas = Image.new("RGB", rgba.size, "white")
+                canvas.paste(rgba, mask=rgba.split()[3])
+                out.close()
+                out = canvas
+            elif out.mode not in ("RGB", "L"):
+                conv = out.convert("RGB")
+                out.close()
+                out = conv
+        elif pil_fmt in {"PNG", "WEBP", "ICO"} and out.mode == "CMYK":
+            conv = out.convert("RGB")
+            out.close()
+            out = conv
+        dest = src.with_name(f"{src.stem}_heynova{ext}")
+        save_kw = {"quality": max(20, min(98, int(quality)))} if pil_fmt in {"JPEG", "WEBP"} else {}
+        out.save(str(dest), format=pil_fmt, **save_kw)
         return {
             "ok": True,
             "path": str(dest),
@@ -187,6 +233,9 @@ def convert_image_or_compress(
         }
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+    finally:
+        if out is not None:
+            out.close()
 
 
 def convert_data_file(src_path: str, target_format: str) -> dict[str, object]:
@@ -206,8 +255,12 @@ def convert_data_file(src_path: str, target_format: str) -> dict[str, object]:
                 headers, rows = [str(x) for x in data[0]], data[1:]
         elif s_ext == "json":
             obj = json.loads(src.read_text(encoding="utf-8"))
-            if isinstance(obj, list) and obj and isinstance(obj[0], dict):
-                headers = list(obj[0].keys())
+            if isinstance(obj, list) and obj and all(isinstance(it, dict) for it in obj):
+                seen_h: dict[str, None] = {}
+                for it in obj:
+                    for hk in it.keys():
+                        seen_h.setdefault(str(hk), None)
+                headers = list(seen_h.keys())
                 rows = [[item.get(h, "") for h in headers] for item in obj]
             else:
                 return {"ok": False, "error": "JSON must be a non-empty array of objects."}
@@ -224,7 +277,10 @@ def convert_data_file(src_path: str, target_format: str) -> dict[str, object]:
         else:
             return {"ok": False, "error": f"Unsupported source format: .{s_ext}"}
 
-        dest = src.with_suffix(f".{t_ext}")
+        if t_ext == s_ext:
+            dest = src.with_name(f"{src.stem}_converted.{t_ext}")
+        else:
+            dest = src.with_suffix(f".{t_ext}")
         if t_ext == "json":
             out_list = [{headers[i]: (r[i] if i < len(r) else "") for i in range(len(headers))} for r in rows]
             dest.write_text(json.dumps(out_list, indent=2), encoding="utf-8")
@@ -237,12 +293,16 @@ def convert_data_file(src_path: str, target_format: str) -> dict[str, object]:
         elif t_ext == "xlsx":
             from heynova.office_tools import create_excel_workbook
 
-            return create_excel_workbook(
+            res_xl = create_excel_workbook(
                 src.stem,
                 [{"name": "Data", "headers": headers, "rows": rows}],
                 folder=str(src.parent),
-                filename=src.stem,
+                filename=dest.stem,
+                open_after=False,
             )
+            if res_xl.get("ok"):
+                return {"ok": True, "path": str(res_xl.get("path", "")), "rows": len(rows)}
+            return res_xl
         else:
             return {"ok": False, "error": f"Unsupported target format: .{t_ext}"}
         return {"ok": True, "path": str(dest), "rows": len(rows)}
@@ -251,16 +311,23 @@ def convert_data_file(src_path: str, target_format: str) -> dict[str, object]:
 
 
 def zip_or_unzip(path: str, extract: bool = False) -> dict[str, object]:
-    """Create a .zip archive from any file/folder OR extract an existing .zip archive."""
+    """Create a .zip archive from any file/folder OR extract an existing .zip archive safely."""
     src = resolve_user_path(path)
     if not src.exists():
         return {"ok": False, "error": f"Path not found: {src}"}
     try:
         if extract:
-            out_dir = src.with_suffix("")
+            if not src.is_file():
+                return {"ok": False, "error": f"Archive file not found: {src}"}
+            out_dir = src.with_suffix("") if src.suffix else src.with_name(f"{src.name}_extracted")
             out_dir.mkdir(parents=True, exist_ok=True)
+            out_root = out_dir.resolve()
             with zipfile.ZipFile(src, "r") as zf:
-                zf.extractall(out_dir)
+                for member in zf.infolist():
+                    dest_member = (out_root / member.filename).resolve()
+                    if out_root not in dest_member.parents and dest_member != out_root:
+                        return {"ok": False, "error": f"Blocked unsafe zip path traversal: {member.filename}"}
+                zf.extractall(out_root)
             return {"ok": True, "extracted_to": str(out_dir)}
         if src.is_dir():
             out_zip = Path(shutil.make_archive(str(src), "zip", str(src)))
@@ -303,8 +370,11 @@ def organize_folder(folder: str = "downloads", confirm_cb=None) -> dict[str, obj
                 dest_dir.mkdir(exist_ok=True)
                 target = dest_dir / item.name
                 if not target.exists():
-                    shutil.move(str(item), str(target))
-                    moved += 1
+                    try:
+                        shutil.move(str(item), str(target))
+                        moved += 1
+                    except OSError:
+                        pass
                 break
     return {"ok": True, "folder": str(root), "moved_files": moved}
 
@@ -334,7 +404,11 @@ def find_duplicate_files(folder: str = "downloads") -> dict[str, object]:
         hashes: dict[str, list[str]] = {}
         for p in paths:
             try:
-                h = hashlib.sha256(p.read_bytes()).hexdigest()
+                hasher = hashlib.sha256()
+                with p.open("rb") as fh:
+                    while chunk := fh.read(65536):
+                        hasher.update(chunk)
+                h = hasher.hexdigest()
                 hashes.setdefault(h, []).append(str(p))
             except OSError:
                 continue
@@ -351,21 +425,29 @@ def find_and_launch_installed_app(app_query: str) -> tuple[bool, str]:
     q = app_query.strip().lower()
     if not q:
         return False, ""
+    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     start_dirs = [
-        Path(os.environ.get("ProgramData", "C:/ProgramData")) / "Microsoft/Windows/Start Menu/Programs",
-        Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+        Path(os.environ.get("ProgramData") or "C:/ProgramData") / "Microsoft/Windows/Start Menu/Programs",
+        Path(appdata) / "Microsoft/Windows/Start Menu/Programs",
     ]
     best: Path | None = None
     for sd_root in start_dirs:
         if not sd_root.exists():
             continue
-        for cand in sd_root.rglob("*.lnk"):
-            stem = cand.stem.lower()
-            if q == stem:
-                best = cand
+        for pat in ("*.lnk", "*.url"):
+            try:
+                candidates = list(sd_root.rglob(pat))
+            except OSError:
+                continue
+            for cand in candidates:
+                stem = cand.stem.lower()
+                if q == stem:
+                    best = cand
+                    break
+                if q in stem and best is None and "uninstall" not in stem:
+                    best = cand
+            if best is not None and best.stem.lower() == q:
                 break
-            if q in stem and best is None and "uninstall" not in stem:
-                best = cand
         if best is not None and best.stem.lower() == q:
             break
     if best is None:
@@ -379,22 +461,32 @@ def find_and_launch_installed_app(app_query: str) -> tuple[bool, str]:
 
 def inspect_port(port: int) -> dict[str, object]:
     """Inspect which Windows process ID & name is listening on a given TCP port."""
-    p = int(port)
+    try:
+        p = int(port)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": f"Invalid port: {port}"}
+    if p <= 0 or p > 65535:
+        return {"ok": False, "error": f"Invalid port: {p}"}
     ps = (
         f"$c = Get-NetTCPConnection -LocalPort {p} -ErrorAction SilentlyContinue | Select-Object -First 3; "
         "if (-not $c) { Write-Output 'FREE'; exit 0 }; "
         "$c | ForEach-Object { $pr = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; "
         "Write-Output \"$($_.State)|PID:$($_.OwningProcess)|$($pr.ProcessName)\" }"
     )
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps],
-        capture_output=True,
-        text=True,
-        timeout=6,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    out = (res.stdout or "").strip()
-    return {"ok": True, "port": p, "info": out or "FREE"}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        if res.returncode != 0:
+            return {"ok": False, "port": p, "error": res.stderr.strip() or "Port inspection failed."}
+        out = (res.stdout or "").strip()
+        return {"ok": True, "port": p, "info": out or "FREE"}
+    except Exception as exc:
+        return {"ok": False, "port": p, "error": str(exc)}
 
 
 def git_inspect(folder: str = ".", action: str = "status") -> dict[str, object]:
@@ -414,7 +506,10 @@ def git_inspect(folder: str = ".", action: str = "status") -> dict[str, object]:
         res = subprocess.run(
             args, cwd=str(root), capture_output=True, text=True, timeout=6, creationflags=subprocess.CREATE_NO_WINDOW
         )
-        return {"ok": res.returncode == 0, "output": (res.stdout or res.stderr).strip()[:3000]}
+        text = (res.stdout or res.stderr).strip()[:3000]
+        if res.returncode != 0:
+            return {"ok": False, "error": text or "Git command failed."}
+        return {"ok": True, "output": text}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -444,7 +539,10 @@ def hash_or_base64(text: str, mode: str = "sha256") -> dict[str, object]:
     elif m == "b64encode":
         out = base64.b64encode(raw).decode("ascii")
     elif m == "b64decode":
-        out = base64.b64decode(text).decode("utf-8", errors="replace")
+        try:
+            out = base64.b64decode(text, validate=True).decode("utf-8", errors="replace")
+        except Exception as exc:
+            return {"ok": False, "error": f"Invalid Base64 input: {exc}"}
     else:
         return {"ok": False, "error": f"Unknown mode: {mode}"}
     _set_clipboard_text(out)
@@ -480,15 +578,15 @@ def get_crypto_price(coin: str = "bitcoin", currency: str = "usd") -> tuple[bool
     try:
         r = _HTTP.get(
             "https://api.coingecko.com/api/v3/simple/price",
-            params={"ids": c, "vs_currencies": f"{cur},inr"},
+            params={"ids": c, "vs_currencies": f"{cur},usd,inr"},
         )
         if r.status_code != 200:
             return False, "Crypto price API unavailable."
         data = r.json().get(c)
-        if not data:
-            return False, f"Could not find price for {coin}."
-        val = data.get(cur) or data.get("usd")
-        sym = "₹" if cur == "inr" else "$"
+        if not isinstance(data, dict) or cur not in data or data.get(cur) is None:
+            return False, f"Could not find {cur.upper()} price for {coin}."
+        val = data[cur]
+        sym = {"usd": "$", "inr": "₹", "eur": "€", "gbp": "£", "jpy": "¥"}.get(cur, f"{cur.upper()} ")
         return True, f"{c.title()} is currently {sym}{val:,}."
     except Exception:
         return False, "Could not fetch crypto price."

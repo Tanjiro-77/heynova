@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import numpy as np
 
@@ -16,7 +17,8 @@ class LocalSTT:
         self._model = None
         self._backend = "unloaded"
         self._error: str | None = None
-        self._lock = threading.Lock()
+        self._last_fail_ts: float = 0.0
+        self._lock = threading.RLock()
 
     @property
     def backend_name(self) -> str:
@@ -32,11 +34,14 @@ class LocalSTT:
                 self.model_name = model_name
                 self._model = None
                 self._backend = "unloaded"
+                self._last_fail_ts = 0.0
 
     def load(self) -> bool:
         with self._lock:
             if self._model is not None:
                 return True
+            if self._last_fail_ts and (time.monotonic() - self._last_fail_ts) < 60.0:
+                return False
             try:
                 import onnx_asr
 
@@ -68,21 +73,31 @@ class LocalSTT:
                 return True
             except Exception as exc2:
                 self._error = f"{self._error}; fallback: {exc2}"
+                self._last_fail_ts = time.monotonic()
                 return False
 
     def transcribe(self, audio: np.ndarray, sample_rate: int = 16000) -> str:
         """Transcribe 1D float32 audio array at 16 kHz into text."""
         if audio.size == 0:
             return ""
-        if self._model is None and not self.load():
-            return ""
+        with self._lock:
+            if self._model is None and not self.load():
+                return ""
+            model = self._model
+            backend = self._backend
+            lang = self.language
+            if model is None:
+                return ""
+            try:
+                audio_f32 = np.asarray(audio, dtype=np.float32).flatten()
+                if backend.startswith("onnx-asr"):
+                    result = model.recognize(audio_f32, sample_rate=sample_rate)
+                    return str(result).strip()
 
-        audio_f32 = np.asarray(audio, dtype=np.float32).flatten()
-        if self._backend.startswith("onnx-asr"):
-            result = self._model.recognize(audio_f32, sample_rate=sample_rate)
-            return str(result).strip()
-
-        # faster-whisper fallback (supports 99 languages when language=None or ISO code)
-        lang_arg = None if self.language in {"", "auto"} else self.language.split("-")[0].lower()
-        segments, _info = self._model.transcribe(audio_f32, language=lang_arg)
-        return " ".join(seg.text.strip() for seg in segments).strip()
+                # faster-whisper fallback (supports 99 languages when language=None or ISO code)
+                lang_arg = None if lang in {"", "auto"} else lang.split("-")[0].lower()
+                segments, _info = model.transcribe(audio_f32, language=lang_arg)
+                return " ".join(seg.text.strip() for seg in segments).strip()
+            except Exception as exc:
+                self._error = str(exc)
+                return ""

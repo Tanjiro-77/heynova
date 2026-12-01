@@ -68,14 +68,20 @@ def _safe_eval_ast(node: ast.AST) -> float:
     if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
         left = _safe_eval_ast(node.left)
         right = _safe_eval_ast(node.right)
-        if isinstance(node.op, ast.Pow) and abs(right) > 100:
-            raise ValueError("Exponent too large")
-        return _OPS[type(node.op)](left, right)
+        if isinstance(node.op, ast.Pow):
+            if abs(right) > 100 or (abs(left) > 1000 and abs(right) > 12):
+                raise ValueError("Exponent too large")
+        val = _OPS[type(node.op)](left, right)
+        if isinstance(val, complex) or not math.isfinite(val):
+            raise ValueError("Non-real or infinite result")
+        return float(val)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
         fn_name = node.func.id.lower()
         args = [_safe_eval_ast(a) for a in node.args]
         if fn_name == "sqrt" and len(args) == 1:
             return math.sqrt(args[0])
+        if fn_name == "cbrt" and len(args) == 1:
+            return math.copysign(abs(args[0]) ** (1.0 / 3.0), args[0])
         if fn_name == "abs" and len(args) == 1:
             return abs(args[0])
     raise ValueError("Unsupported math expression")
@@ -119,23 +125,31 @@ def calculate_or_convert(query: str) -> tuple[bool, str]:
         if res is not None:
             return True, f"{v:g} {raw_u1} is {round(res, 2):g} {raw_u2}."
 
-    expr = re.sub(r"^(?:calculate|compute|math|what is|whats|what's)\s+", "", low)
-    expr = re.sub(r"\bsquare root of\s+([0-9.]+)", r"sqrt(\1)", expr)
-    expr = (
-        expr.replace("plus", "+")
-        .replace("minus", "-")
-        .replace("times", "*")
-        .replace("multiplied by", "*")
-        .replace(" x ", " * ")
-        .replace("divided by", "/")
-        .replace("over", "/")
-        .replace("to the power of", "**")
-        .replace("^", "**")
-    )
-    expr = expr.replace("sqrt(", "\x01(").replace("abs(", "\x02(")
-    expr = re.sub(r"[^0-9+\-*/().%\s\x01\x02]", "", expr).strip()
-    expr = expr.replace("\x01(", "sqrt(").replace("\x02(", "abs(")
-    if not expr or not (any(op in expr for op in "+-*/%") or "sqrt(" in expr or "abs(" in expr):
+    expr = re.sub(r"^(?:calculate|compute|evaluate|solve|math|what is|what's|whats|how much is|find)\s+(?:the\s+)?", "", low)
+    expr = expr.replace("²", "**2").replace("³", "**3").replace("÷", "/")
+    expr = re.sub(r"(?<=\d)\s*[x×]\s*(?=\d)", " * ", expr)
+    expr = re.sub(r"\bhalf of\s+(-?[0-9.]+)", r"((\1)/2)", expr)
+    expr = re.sub(r"\b(?:double|twice)\s+(?:of\s+)?(-?[0-9.]+)", r"(2*(\1))", expr)
+    expr = re.sub(r"\btriple\s+(?:of\s+)?(-?[0-9.]+)", r"(3*(\1))", expr)
+    expr = re.sub(r"\bsquare root of\s+(-?[0-9.]+)", r"sqrt(\1)", expr)
+    expr = re.sub(r"\bcube root of\s+(-?[0-9.]+)", r"cbrt(\1)", expr)
+    expr = re.sub(r"\broot of\s+(-?[0-9.]+)", r"sqrt(\1)", expr)
+    expr = re.sub(r"√\s*(-?[0-9.]+)", r"sqrt(\1)", expr)
+    expr = re.sub(r"\bsquare of\s+(-?[0-9.]+)", r"(\1)**2", expr)
+    expr = re.sub(r"\bcube of\s+(-?[0-9.]+)", r"(\1)**3", expr)
+    expr = re.sub(r"(-?[0-9.]+)\s*(?:squared|square)\b", r"(\1)**2", expr)
+    expr = re.sub(r"(-?[0-9.]+)\s*(?:cubed|cube)\b", r"(\1)**3", expr)
+    expr = re.sub(r"\b(?:raised\s+to\s+(?:the\s+)?power\s+(?:of\s+)?|to\s+the\s+power\s+(?:of\s+)?|power)\b", "**", expr)
+    expr = re.sub(r"\b(?:multiplied\s+by|multiplied\s+with|times|into)\b", "*", expr)
+    expr = re.sub(r"\b(?:divided\s+by|over)\b", "/", expr)
+    expr = re.sub(r"\b(?:plus)\b", "+", expr)
+    expr = re.sub(r"\b(?:minus)\b", "-", expr)
+    expr = re.sub(r"\b(?:modulo|mod)\b", "%", expr)
+    expr = expr.replace("^", "**")
+    expr = expr.replace("sqrt(", "\x01(").replace("abs(", "\x02(").replace("cbrt(", "\x03(")
+    expr = re.sub(r"[^0-9+\-*/().%\s\x01\x02\x03]", "", expr).strip()
+    expr = expr.replace("\x01(", "sqrt(").replace("\x02(", "abs(").replace("\x03(", "cbrt(")
+    if not expr or not (any(op in expr for op in "+-*/%") or "sqrt(" in expr or "abs(" in expr or "cbrt(" in expr):
         return False, ""
     try:
         val = _safe_eval_ast(ast.parse(expr, mode="eval"))
@@ -164,8 +178,11 @@ def world_clock(city: str) -> tuple[bool, str]:
 
 
 def get_pc_uptime() -> dict[str, object]:
-    """Read native Windows system uptime via GetTickCount64."""
-    ms = int(ctypes.windll.kernel32.GetTickCount64())
+    """Read native Windows system uptime via 64-bit GetTickCount64."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetTickCount64.argtypes = []
+    k32.GetTickCount64.restype = ctypes.c_ulonglong
+    ms = int(k32.GetTickCount64())
     secs = ms // 1000
     days, rem = divmod(secs, 86400)
     hours, rem = divmod(rem, 3600)

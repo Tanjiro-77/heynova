@@ -39,7 +39,7 @@ def apply_dictionary(text: str, dictionary: dict[str, str] | None) -> str:
     out = text
     for wrong, right in dictionary.items():
         if wrong:
-            out = re.sub(rf"\b{re.escape(wrong)}\b", right, out, flags=re.IGNORECASE)
+            out = re.sub(rf"\b{re.escape(wrong)}\b", lambda _m, r=right: r, out, flags=re.IGNORECASE)
     return out
 
 
@@ -53,17 +53,20 @@ def expand_snippet(text: str, snippets: dict[str, str] | None) -> str | None:
 
 
 def apply_spoken_repairs(text: str) -> str:
-    """Apply bounded self-repairs like 'Tuesday, scratch that, Wednesday'."""
-    parts = _REPAIR_MARKERS.split(text)
-    if len(parts) <= 1:
-        return text
-    latest = parts[-1].lstrip(" ,.;:")
-    prefix = parts[0].strip()
-    if "." in prefix:
-        before_sentence = prefix.rsplit(".", 1)[0].strip()
-        if before_sentence:
-            return f"{before_sentence}. {latest}".strip()
-    return latest or text
+    """Apply bounded self-repairs like 'Tuesday, scratch that, Wednesday' left-to-right."""
+    cur = text
+    while True:
+        m = _REPAIR_MARKERS.search(cur)
+        if m is None:
+            return cur
+        prefix = cur[: m.start()].strip()
+        rest = cur[m.end() :].lstrip(" ,.;:")
+        if "." in prefix:
+            before_sentence = prefix.rsplit(".", 1)[0].strip()
+            cur = f"{before_sentence}. {rest}".strip() if before_sentence else rest
+        else:
+            cur = rest
+    return cur or text
 
 
 def clean_dictation(

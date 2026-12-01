@@ -20,13 +20,17 @@ def pick_cursor_color() -> dict[str, object]:
     class POINT(ctypes.Structure):
         _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
 
-    pt = POINT()
-    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
-    img = ImageGrab.grab(bbox=(pt.x, pt.y, pt.x + 1, pt.y + 1))
-    r, g, b = img.getpixel((0, 0))[:3]
-    hex_code = f"#{r:02X}{g:02X}{b:02X}"
-    _set_clipboard_text(hex_code)
-    return {"ok": True, "x": pt.x, "y": pt.y, "hex": hex_code, "rgb": [r, g, b], "copied": True}
+    try:
+        pt = POINT()
+        if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+            return {"ok": False, "error": "Could not read mouse cursor position."}
+        img = ImageGrab.grab(bbox=(pt.x, pt.y, pt.x + 1, pt.y + 1), all_screens=True)
+        r, g, b = img.getpixel((0, 0))[:3]
+        hex_code = f"#{r:02X}{g:02X}{b:02X}"
+        _set_clipboard_text(hex_code)
+        return {"ok": True, "x": pt.x, "y": pt.y, "hex": hex_code, "rgb": [r, g, b], "copied": True}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def find_largest_files(folder: str = "downloads", count: int = 8) -> dict[str, object]:
@@ -64,9 +68,20 @@ def create_qr_code(text_or_url: str, filename: str = "heynova_qr.png") -> dict[s
             r = client.get(url)
             if r.status_code != 200:
                 return {"ok": False, "error": "QR generation service unavailable."}
-        dest = resolve_user_path("desktop") / filename
+        import re
+
+        desktop = resolve_user_path("desktop")
+        desktop.mkdir(parents=True, exist_ok=True)
+        raw_name = Path(filename or "heynova_qr.png").name
+        safe_name = re.sub(r'[<>:"/\\|?*]+', "_", raw_name).strip(" .") or "heynova_qr.png"
+        if not safe_name.lower().endswith(".png"):
+            safe_name += ".png"
+        dest = desktop / safe_name
         dest.write_bytes(r.content)
-        os.startfile(str(dest))  # noqa: S606
+        try:
+            os.startfile(str(dest))  # noqa: S606
+        except OSError:
+            pass
         return {"ok": True, "saved_to": str(dest), "data": data}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -96,7 +111,7 @@ def download_media(query_or_url: str, audio_only: bool = True) -> dict[str, obje
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(target, download=True)
             entries = info.get("entries") if isinstance(info, dict) else None
-            entry = entries[0] if entries else info
+            entry = next(iter(entries), info) if entries is not None else info
             title = str(entry.get("title", "media")) if isinstance(entry, dict) else "media"
             return {"ok": True, "title": title, "folder": str(dl_dir), "audio_only": audio_only}
     except Exception as exc:

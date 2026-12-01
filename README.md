@@ -25,21 +25,33 @@ HeyNova turns the top edge of your Windows screen into a living **60 FPS Dynamic
 
 ## Signature Highlights
 
-### Dynamic Notch HUD & Right-Click Customizer
-* **Expressive Living Eyes:** Smooth cursor-tracking eyes, serene upper-eyelid blinks & single-eye winks, violet thinking orbs, listening wave bars, lip-synced speaking mouth, and a cute `^ u ●` **"Nova is ready"** greeting.
-* **Right-Click Menu Grid:** Right-click the notch anytime to open the 13-tile quick launcher (**History**, **New chat**, **Teleprompter**, **What Nova can do**, **Your sites**, **App names**, **Guide**, **System check**, **Privacy**, **Report a problem**, **Settings**, **Look**, and **Quit**).
-* **In-Notch Look Panel:** Customize **Shape** (`Notch` / `Island`), **Colour** (9 dark themes), **Eyes** (5 glowing colors), **Song bar** (`Wave`, `Line`, `Pixels`, `Bars`, `Spark`, `Hearts`), **In the bar** (`Bars`, `Dots`, `Off`), and **Behind music** (`Album colours`, `Plain`).
+### 5-Stage Interactive Onboarding & Branded Windows Setup
+* **Live Interactive Showcase (`setup_wizard.py`):** 60 FPS cross-fade onboarding with a clickable 5-stage stepper bar and 7 interactive Notch capability pills (*Meet Nova*, *Smart Peek*, *Float Pill*, *Voice*, *Office & Code*, *Live Music*, *Dictate*).
+* **Live Notch & Voice Personalization:** Preview **Notch** vs **Dynamic Island**, 9 body colors, and 5 glowing eye colors in real time, choose how Nova addresses you (*No Title* / *Sir* / *Ma'am*), pick from 16+ languages, and test spoken voice samples.
+* **Real-Time Microphone Studio & Privacy Gate:** 22-bar live `sounddevice` input visualizer with signal detection check, wake-word & Windows startup toggles, and interactive Terms & Privacy notice.
+* **Smart PC-Aware AI Brain Setup:** Visual mode selector (*Hybrid Zero-Limit*, *100% Local Offline*, *Gemini Cloud Only*) with automatic RAM/Disk/GPU detection, 1-click Ollama + model installer, multi-key Gemini rotation, and latency-timed connection tester.
+* **First-Launch Notch Handoff:** Completing setup immediately docks HeyNova at the top of your screen with a spoken & visual welcome card.
+
+### Dynamic Notch HUD, Standby Mode, Searchable Dashboard & Customizer
+* **Expressive Living Eyes & Standby Sleep:** Smooth cursor-tracking eyes, serene upper-eyelid blinks & single-eye winks, status pill badge (`READY` / `LISTENING` / `THINKING` / `SPEAKING`), **Standby sleep mode** with instant `"Hey Nova"` wake-word recovery, 1-click quick-action chips, `↑/↓` Spotlight Type Bar command history, copy feedback, and hover-pause reply drawer.
+* **Searchable Dashboard (HeyNova Hub):** Filter across **Tasks**, **Notes**, **Habits**, **Routines**, **Snippets**, **Memories**, **Chat History**, and **Clipboard Log** with live count pills and inline toggle/complete/delete controls.
+* **Right-Click Menu Grid & Look Panel:** Open the 13-tile quick launcher or customize **Shape** (`Notch` / `Island`), **Colour** (9 dark themes), **Eyes** (5 glowing colors), **Song bar** (`Wave`, `Line`, `Pixels`, `Bars`, `Spark`, `Hearts`), **In the bar** (`Bars`, `Dots`, `Off`), and **Behind music** (`Album colours`, `Plain`).
+
+### Hybrid Unlimited AI Engine (Local Ollama + Multi-Key Gemini)
+* **Hardware-Aware Setup:** Automatically checks RAM, free disk space, and NVIDIA GPU VRAM during setup/Settings and recommends the best local Ollama model for your PC (or seamlessly defaults to Gemini on lightweight laptops).
+* **Zero-Limit Automatic Fallback:** Rotates across multiple Gemini API keys and models automatically, and falls back smoothly to local **Ollama / OpenAI-compatible** models + local **ONNX ASR** speech recognition if cloud quotas run out.
+* **Full Tool Calling Everywhere:** All 120+ PC, Office, Coding, and Utility tools work identically across both Google Gemini and local AI models.
 
 ### Multilingual Voice & Live Word Sync
 * **16+ Languages:** Speak or type in **English**, **हिन्दी (Hindi)**, **日本語 (Japanese)**, **Español**, **Français**, **Deutsch**, **한국어**, **中文**, **العربية**, **Português**, **Русский**, **Italiano**, **বাংলা**, **தமிழ்**, **తెలుగు**, **मराठी**, or **Auto-Detect**.
 * **Voice → Microsoft Word Live Typing:** End any question or prompt with `"...and write these lines in Word"` (or Hindi/Japanese equivalents) and watch Nova stream every word into Microsoft Word in real time synced to its voice playback.
 
-### Full Windows, Office & Developer Copilot
-* **Office Studio:** Generate styled 16:9 PowerPoint decks (`.pptx`), multi-sheet Excel workbooks with real formulas (`.xlsx`), and PDF/Word files on demand.
-* **Music + Synced Lyrics & Focus Soundscapes:** Play music inside the notch with 3-line synced lyrics, or play zero-MP3 synthesized **Rain**, **Brown**, **Pink**, and **Ocean** focus audio alongside the built-in Focus Timer & Stopwatch.
+### Full Windows, Office, Dev & Apex Power Tools
+* **Office Studio:** Generate styled 16:9 PowerPoint decks (`.pptx`), multi-sheet Excel workbooks with real formulas (`.xlsx`), Word docs (`.docx`), PDFs, and **Images → Multi-Page PDF**.
+* **Media, Focus & Audio Memos:** Play in-app music with 3-line synced lyrics, procedural **Rain**, **Brown**, **Pink**, and **Ocean** focus soundscapes alongside Focus Timer & Stopwatch, or record `.wav` voice memos right to Desktop.
+* **Apex System & Dev Tools:** Personal **Daily Briefing** (tasks + reminders + weather + news), multi-drive **Disk Analyzer**, **Bluetooth** & **Windows Services** inspector, detailed **Battery Health**, screen/image **HEX Color Palette** extractor, deterministic **Clipboard Transforms**, **File Checksums** (MD5/SHA-1/SHA-256), **Website & REST API tester**, **Confirmed TCP Port Killer**, Git inspection, Wi-Fi password & QR generator, OCR screen reader, expense tracker, habits, and journal.
 * **Private Stealth Teleprompter:** Capture-excluded script teleprompter (`SetWindowDisplayAffinity`) invisible during screen shares and recordings.
 * **Custom Spoken Shortcuts:** Add your own quick **Your sites** and **App names** from the right-click Menu and open them anytime by voice (`"open <name>"`).
-* **System & Dev Power Tools:** Multi-file project scaffolding + test verification, Git inspection, TCP port finder, Wi-Fi password & QR generator, Windows power plans, OCR screen reader, expense tracker, habits, and journal.
 
 ---
 
@@ -68,9 +80,14 @@ All personal user data lives exclusively inside **`%LOCALAPPDATA%\HeyNova\`** on
 ## Installation
 
 ### End-Users (One-Click Windows Setup)
-1. Download and run **`HeyNova-Setup-1.2.3.exe`**.
-2. Complete the installer wizard and pick your language & voice in the Welcome Tour.
-3. Press **`Win`**, type **`HeyNova`**, and press Enter anytime.
+1. Download and run **`HeyNova-Setup-1.2.3.exe`** (branded Inno Setup installer that safely preserves user data on upgrades).
+2. Complete the **5-stage interactive setup wizard** — preview your Notch/Island look, test your microphone live, and auto-configure Local Ollama or Gemini AI.
+3. Press **`Win`**, type **`HeyNova`**, and press Enter anytime (or say **`"Hey Nova"`**).
+
+### Preview Setup Wizard from Source
+```powershell
+.\.venv\Scripts\python.exe -m heynova.app --setup
+```
 
 ### Run from Source (Development)
 ```powershell
@@ -83,7 +100,7 @@ python -m heynova.app
 ```
 
 ### Build Protected Standalone Installer (`v1.2.3`)
-Requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`):
+Requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`). For `-Native` Nuitka builds, Visual Studio Build Tools with C++ & VC++ Redistributable CRT DLLs must also be installed.
 ```powershell
 # Hardened PyInstaller single-file binary + Inno Setup installer:
 powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
@@ -91,7 +108,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 # OR Native C/C++ compiled binary via Nuitka + Inno Setup installer:
 powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -Native
 ```
-Installer output: `dist\installer\HeyNova-Setup-1.2.3.exe`
+Outputs: `dist\HeyNova\HeyNova.exe` and `dist\installer\HeyNova-Setup-1.2.3.exe`
 
 ---
 
@@ -113,14 +130,19 @@ HeyNova/
 ├── heynova/               # Core Windows application package (PySide6, Voice, LLM, Tools)
 │   ├── app.py             # Main controller, hotkeys, media loop & tray integration
 │   ├── pill.py            # 60 FPS Dynamic Notch, Menu grid & Look customizer
-│   ├── menu_dialogs.py    # Interactive dialogs for What Nova Can Do, Sites, Apps, Guide, Privacy & Report
-│   ├── commands.py        # Voice/text command router & live Word sync
-│   ├── storage.py         # Local SQLite database manager
-│   └── ...
+│   ├── dashboard_ui.py    # Searchable Tasks, Notes, Habits, Memories & History UI
+│   ├── settings_ui.py     # Preferences dialog, AI Engine & System Check
+│   ├── setup_wizard.py    # First-run onboarding & PC-aware Ollama/Gemini setup
+│   ├── menu_dialogs.py    # Interactive dialogs for What Nova Can Do, Sites, Apps, Guide & Privacy
+│   ├── llm.py             # Hybrid AI router, key/model rotation & Ollama installer
+│   ├── agent.py           # 123-tool schema & Gemini/OpenAI tool-calling loop
+│   ├── commands.py        # Instant zero-latency voice/text router & live Word sync
+│   ├── storage.py         # Local SQLite WAL storage manager
+│   └── *_tools.py         # PC, Office, Coding, Mega, Hyper, Ultra & Apex power tools
 ├── installer/HeyNova.iss  # Inno Setup installer script (upgrade-safe, preserves user data)
-├── scripts/               # Build & packaging automation (PyInstaller / Nuitka + ISCC)
+├── scripts/               # Build & packaging automation (PyInstaller / Nuitka + VC CRT + ISCC)
 ├── website/               # Multi-page Vercel-ready showcase site
-├── docs/                  # EULA & Privacy documentation
+├── docs/                  # EULA (.md/.txt) & Privacy (.md/.txt) documentation
 └── requirements.txt
 ```
 

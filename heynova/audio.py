@@ -74,14 +74,8 @@ class SpeechRecorder:
         def callback(indata, frames, _time_info, _status) -> None:
             frame_q.put(indata[:, 0].copy())
 
-        with sd.InputStream(
-            samplerate=SAMPLE_RATE,
-            channels=1,
-            dtype="float32",
-            blocksize=FRAME_SAMPLES,
-            device=self.device,
-            callback=callback,
-        ):
+        def _capture_loop() -> None:
+            nonlocal speech_started, speech_streak, post_speech_streak, silence_frames, peak_rms
             while not self._stop_event.is_set():
                 elapsed = time.monotonic() - start_time
                 if elapsed >= self.max_seconds:
@@ -121,6 +115,33 @@ class SpeechRecorder:
                         silence_frames += 1
                         if silence_frames >= max_silence_frames:
                             break
+
+        try:
+            with sd.InputStream(
+                samplerate=SAMPLE_RATE,
+                channels=1,
+                dtype="float32",
+                blocksize=FRAME_SAMPLES,
+                device=self.device,
+                callback=callback,
+            ):
+                _capture_loop()
+        except sd.PortAudioError:
+            if self.device is not None:
+                try:
+                    with sd.InputStream(
+                        samplerate=SAMPLE_RATE,
+                        channels=1,
+                        dtype="float32",
+                        blocksize=FRAME_SAMPLES,
+                        device=None,
+                        callback=callback,
+                    ):
+                        _capture_loop()
+                except sd.PortAudioError:
+                    return np.array([], dtype=np.float32)
+            else:
+                return np.array([], dtype=np.float32)
 
         if not recorded:
             if not quiet:
@@ -182,26 +203,33 @@ class WakeWordListener:
         self.on_wake = on_wake
         self._running = threading.Event()
         self._paused = threading.Event()
+        self._stream_closed = threading.Event()
+        self._stream_closed.set()
         self._thread: threading.Thread | None = None
-        self._active_recorder: SpeechRecorder | None = None
+        self._stop_token: threading.Event | None = None
 
     def start(self) -> None:
-        if self._thread and self._thread.is_alive():
+        if self._thread and self._thread.is_alive() and self._running.is_set():
             return
+        if self._stop_token is not None:
+            self._stop_token.set()
+        self._paused.clear()
         self._running.set()
-        self._thread = threading.Thread(target=self._loop, daemon=True)
+        stop_ev = threading.Event()
+        self._stop_token = stop_ev
+        self._thread = threading.Thread(target=self._loop, args=(stop_ev,), daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._running.clear()
-        if self._active_recorder is not None:
-            self._active_recorder.stop()
+        if self._stop_token is not None:
+            self._stop_token.set()
+        self._stream_closed.wait(timeout=0.5)
 
     def pause(self, paused: bool) -> None:
         if paused:
             self._paused.set()
-            if self._active_recorder is not None:
-                self._active_recorder.stop()
+            self._stream_closed.wait(timeout=0.5)
         else:
             self._paused.clear()
 
@@ -215,51 +243,123 @@ class WakeWordListener:
         aliases = (self.wake_phrase,) + tuple(a for a in self._WAKE_ALIASES if a != self.wake_phrase)
         for alias in aliases:
             if norm.startswith(alias):
-                return norm[len(alias) :].strip()
+                rem = norm[len(alias) :].strip()
+                return "" if rem == "s" else rem
             if f" {alias} " in f" {norm} ":
-                return norm.split(alias, 1)[1].strip()
+                rem = norm.split(alias, 1)[1].strip()
+                return "" if rem == "s" else rem
         return None
 
-    def _loop(self) -> None:
-        while self._running.is_set():
-            if self._paused.is_set():
-                time.sleep(0.15)
+    def _capture_next_phrase(self, vad: VoiceActivityDetector, frame_q: queue.Queue[np.ndarray]) -> np.ndarray:
+        """Read frames from an already-open InputStream until a spoken phrase completes or paused."""
+        vad.reset()
+        pre_roll: deque[np.ndarray] = deque(maxlen=16)  # ~512 ms pre-speech context
+        recorded: list[np.ndarray] = []
+        speech_started = False
+        speech_streak = 0
+        post_speech_streak = 0
+        silence_frames = 0
+        max_silence_frames = 17  # ~544 ms trailing silence
+        max_speech_frames = int((4.5 * SAMPLE_RATE) / FRAME_SAMPLES)
+
+        while self._running.is_set() and not self._paused.is_set():
+            try:
+                frame = frame_q.get(timeout=0.1)
+            except queue.Empty:
                 continue
 
-            try:
-                recorder = SpeechRecorder(
-                    device=self.device,
-                    vad_threshold=min(self.vad_threshold, 0.38),
-                    noise_gate=self.noise_gate,
-                    use_high_pass=True,
-                    silence_ms=650,
-                    max_seconds=4.5,
-                )
-                self._active_recorder = recorder
-                audio = recorder.record(quiet=True)
-                self._active_recorder = None
-
-                if not self._running.is_set() or self._paused.is_set():
-                    continue
-                if audio.size < int(SAMPLE_RATE * 0.25):
-                    continue
-
-                if self.transcribe_fn is not None:
-                    text = self.transcribe_fn(audio)
+            is_sp = vad.is_speech(frame)
+            if not speech_started:
+                pre_roll.append(frame)
+                if is_sp:
+                    speech_streak += 1
+                    if speech_streak >= 2:
+                        speech_started = True
+                        recorded.extend(pre_roll)
+                        silence_frames = 0
                 else:
-                    text = self.stt.transcribe(audio)
+                    speech_streak = 0
+            else:
+                recorded.append(frame)
+                if len(recorded) >= max_speech_frames:
+                    break
+                if is_sp:
+                    post_speech_streak += 1
+                    if post_speech_streak >= 2:
+                        silence_frames = 0
+                else:
+                    post_speech_streak = 0
+                    silence_frames += 1
+                    if silence_frames >= max_silence_frames:
+                        break
 
-                if not text:
-                    continue
+        if not recorded:
+            return np.array([], dtype=np.float32)
+        return np.concatenate(recorded, axis=0)
 
-                print(f"[HeyNova Wake] Heard: '{text}'", flush=True)
-                remainder = self._match_wake(text)
-                if remainder is not None:
-                    print(f"[HeyNova Wake] Triggered: '{text}'", flush=True)
-                    self._paused.set()
-                    if self.on_wake is not None:
-                        self.on_wake(remainder)
+    def _loop(self, stop_ev: threading.Event | None = None) -> None:
+        vad = VoiceActivityDetector(
+            threshold=min(self.vad_threshold, 0.36),
+            noise_gate=min(self.noise_gate, 0.005),
+            use_high_pass=True,
+        )
+        while self._running.is_set() and (stop_ev is None or not stop_ev.is_set()):
+            if self._paused.is_set():
+                time.sleep(0.12)
+                continue
+
+            vad.threshold = min(self.vad_threshold, 0.36)
+            vad.noise_gate = min(self.noise_gate, 0.005)
+            frame_q: queue.Queue[np.ndarray] = queue.Queue(maxsize=128)
+
+            def callback(indata, frames, _time_info, _status) -> None:
+                try:
+                    frame_q.put_nowait(indata[:, 0].copy())
+                except queue.Full:
+                    pass
+
+            captured: np.ndarray | None = None
+            try:
+                self._stream_closed.clear()
+                with sd.InputStream(
+                    samplerate=SAMPLE_RATE,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=FRAME_SAMPLES,
+                    device=self.device,
+                    callback=callback,
+                ):
+                    if self._running.is_set() and not self._paused.is_set() and (stop_ev is None or not stop_ev.is_set()):
+                        captured = self._capture_next_phrase(vad, frame_q)
             except Exception as exc:
-                self._active_recorder = None
                 print(f"[HeyNova Wake] Listener recovered from error: {exc}", flush=True)
-                time.sleep(0.4)
+                time.sleep(0.5)
+                continue
+            finally:
+                self._stream_closed.set()
+
+            if (
+                captured is None
+                or captured.size < int(SAMPLE_RATE * 0.25)
+                or not self._running.is_set()
+                or self._paused.is_set()
+                or (stop_ev is not None and stop_ev.is_set())
+            ):
+                continue
+
+            # Run STT outside the InputStream context so pause()/stop() never wait on blocking STT I/O
+            if self.transcribe_fn is not None:
+                text = self.transcribe_fn(captured)
+            else:
+                text = self.stt.transcribe(captured)
+
+            if not text or not self._running.is_set() or self._paused.is_set() or (stop_ev is not None and stop_ev.is_set()):
+                continue
+
+            print(f"[HeyNova Wake] Heard: '{text}'", flush=True)
+            remainder = self._match_wake(text)
+            if remainder is not None:
+                print(f"[HeyNova Wake] Triggered: '{text}'", flush=True)
+                self._paused.set()
+                if self.on_wake is not None:
+                    self.on_wake(remainder)

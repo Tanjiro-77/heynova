@@ -113,22 +113,33 @@ def top_processes(limit: int = 6) -> dict[str, object]:
         "Name, @{N='RAM_MB';E={[math]::Round($_.WorkingSet64/1MB,1)}}, "
         "@{N='CPU_s';E={[math]::Round($_.CPU,1)}} | ConvertTo-Json -Compress"
     )
-    res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps],
-        capture_output=True,
-        text=True,
-        timeout=7,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    if res.returncode != 0:
-        return {"ok": False, "error": res.stderr.strip()}
-    return {"ok": True, "processes": res.stdout.strip()}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=7,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        if res.returncode != 0:
+            return {"ok": False, "error": res.stderr.strip()}
+        return {"ok": True, "processes": res.stdout.strip()}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def window_action(action: str) -> dict[str, object]:
     """Control active or desktop windows: minimize_all, show_desktop, snap_left, snap_right, maximize, minimize, switch_app."""
+    from ctypes import wintypes
+
     act = action.strip().lower().replace(" ", "_")
-    user32 = ctypes.windll.user32
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+    user32.keybd_event.restype = None
     VK_LWIN = 0x5B
     VK_ALT = 0x12
     VK_TAB = 0x09
@@ -225,12 +236,15 @@ def share_folder_wifi(folder: str = "desktop", start: bool = True, port: int = 8
             def log_message(self, format, *args):
                 pass
 
-        socketserver.TCPServer.allow_reuse_address = True
+        class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
         srv = None
         bound_port = port
         for cand in range(port, port + 12):
             try:
-                srv = socketserver.TCPServer(("0.0.0.0", cand), Handler)
+                srv = ThreadedHTTPServer(("0.0.0.0", cand), Handler)
                 bound_port = cand
                 break
             except OSError:
@@ -239,5 +253,7 @@ def share_folder_wifi(folder: str = "desktop", start: bool = True, port: int = 8
             return {"ok": False, "error": "No available local port for Wi-Fi sharing."}
         _FILE_SERVER = srv
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        ip = get_network_info().get("local_ip", "127.0.0.1")
+        ip = str(get_network_info().get("local_ip") or "127.0.0.1")
+        if ip in {"", "Unknown"}:
+            ip = "127.0.0.1"
         return {"ok": True, "url": f"http://{ip}:{bound_port}", "folder": str(target)}

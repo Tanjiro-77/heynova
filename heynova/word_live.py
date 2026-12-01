@@ -35,7 +35,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $bytes = [Convert]::FromBase64String($line)
         $chunk = [Text.Encoding]::UTF8.GetString($bytes)
         $word.Selection.TypeText($chunk)
-    } catch {}
+    } catch {
+        break
+    }
 }
 """
 
@@ -125,7 +127,7 @@ class WordLiveSession:
                     self.proc.stdin.flush()
                     return
                 except Exception:
-                    pass
+                    self.fallback_mode = True
             _send_unicode_text(chunk)
 
     def close(self) -> None:
@@ -133,10 +135,11 @@ class WordLiveSession:
             if self._closed:
                 return
             self._closed = True
-            if self.proc is not None and self.proc.stdin is not None:
+            if self.proc is not None:
                 try:
-                    self.proc.stdin.write("__EXIT__\n")
-                    self.proc.stdin.flush()
+                    if self.proc.stdin is not None:
+                        self.proc.stdin.write("__EXIT__\n")
+                        self.proc.stdin.flush()
                 except Exception:
                     pass
                 try:
@@ -144,8 +147,16 @@ class WordLiveSession:
                 except Exception:
                     try:
                         self.proc.terminate()
+                        self.proc.wait(timeout=1.0)
                     except Exception:
                         pass
+                finally:
+                    for pipe in (self.proc.stdin, self.proc.stdout):
+                        if pipe is not None:
+                            try:
+                                pipe.close()
+                            except Exception:
+                                pass
 
 
 def prepare_word_session() -> WordLiveSession:
@@ -159,14 +170,30 @@ def prepare_word_session() -> WordLiveSession:
             text=True,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
+        line_box = {"line": ""}
         if proc.stdout is not None:
-            line = proc.stdout.readline().strip()
-            if line == "READY":
-                return WordLiveSession(proc=proc, fallback_mode=False)
+            def _read_ready() -> None:
+                try:
+                    line_box["line"] = proc.stdout.readline().strip() if proc.stdout else ""
+                except Exception:
+                    pass
+
+            rt = threading.Thread(target=_read_ready, daemon=True)
+            rt.start()
+            rt.join(timeout=6.0)
+        if line_box["line"] == "READY":
+            return WordLiveSession(proc=proc, fallback_mode=False)
         try:
-            proc.terminate()
+            proc.kill()
+            proc.wait(timeout=1.0)
         except Exception:
             pass
+        for pipe in (proc.stdin, proc.stdout):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
     except Exception:
         pass
 
@@ -222,15 +249,16 @@ def stream_text_synced(
             for idx, tok in enumerate(tokens):
                 if stop_ev is not None and stop_ev.is_set():
                     break
-                cur_cjk = any(0x3040 <= ord(c) <= 0x9FFF for c in tok)
+                cur_cjk = any(0x3040 <= ord(c) <= 0x9FFF or 0xAC00 <= ord(c) <= 0xD7AF for c in tok)
                 nxt = tokens[idx + 1] if idx + 1 < len(tokens) else ""
-                nxt_cjk = any(0x3040 <= ord(c) <= 0x9FFF for c in nxt)
+                nxt_cjk = any(0x3040 <= ord(c) <= 0x9FFF or 0xAC00 <= ord(c) <= 0xD7AF for c in nxt)
                 no_space = tok == "\n" or idx == len(tokens) - 1 or nxt == "\n" or (cur_cjk and nxt_cjk)
                 out = "\n" if tok == "\n" else (tok if no_space else f"{tok} ")
                 session.write_chunk(out)
                 delay = (weights[idx] / total_w) * usable_s
                 time.sleep(max(0.03, min(0.65, delay)))
-            session.write_chunk("\n")
+            if stop_ev is None or not stop_ev.is_set():
+                session.write_chunk("\n")
         finally:
             session.close()
 

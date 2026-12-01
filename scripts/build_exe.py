@@ -88,12 +88,19 @@ def _build_nuitka(ico_path: Path) -> int:
             return 1
         env["HEYNOVA_VC_REDIST_CRT_DIR"] = str(crt_dir)
 
+    if DIST_OUT.exists():
+        try:
+            shutil.rmtree(DIST_OUT)
+        except OSError as exc:
+            print(f"ERROR: Could not clean '{DIST_OUT}' (close running HeyNova.exe first): {exc}", file=sys.stderr)
+            return 1
     DIST_OUT.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,
         "-m",
         "nuitka",
         "--onefile",
+        "--remove-output",
         "--assume-yes-for-downloads",
         "--windows-console-mode=disable",
         "--enable-plugin=pyside6",
@@ -103,6 +110,11 @@ def _build_nuitka(ico_path: Path) -> int:
         f"--output-dir={DIST_OUT}",
         "--output-filename=HeyNova.exe",
         "--include-package=heynova",
+        "--include-package-data=piper",
+        "--include-package-data=pptx",
+        "--include-package-data=tzdata",
+        "--include-package-data=edge_tts",
+        "--include-distribution-metadata=onnx-asr",
         f"--include-data-dir={ASSETS}=assets",
         f"--include-data-dir={DOCS}=docs",
         "--python-flag=no_docstrings",
@@ -126,8 +138,13 @@ def _build_nuitka(ico_path: Path) -> int:
 def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
     """Build a stripped, optimize=2 single-file PE executable with zero loose .py source files."""
     dist_target = ROOT / "dist" if onedir else DIST_OUT
-    if DIST_OUT.exists():
-        shutil.rmtree(DIST_OUT, ignore_errors=True)
+    clean_target = DIST_OUT if onedir else DIST_OUT
+    if clean_target.exists():
+        try:
+            shutil.rmtree(clean_target)
+        except OSError as exc:
+            print(f"ERROR: Could not clean '{clean_target}' (close running HeyNova.exe first): {exc}", file=sys.stderr)
+            return 1
     dist_target.mkdir(parents=True, exist_ok=True)
 
     cmd = [
@@ -164,6 +181,8 @@ def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
         "edge_tts",
         "yt_dlp",
         "piper",
+        "onnx_asr",
+        "huggingface_hub",
         "sounddevice",
         "PIL.ImageGrab",
         "winreg",
@@ -173,8 +192,9 @@ def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
     for hi in hidden_imports:
         cmd.extend(["--hidden-import", hi])
 
-    for pkg_data in ("tzdata", "piper", "edge_tts"):
+    for pkg_data in ("tzdata", "piper", "edge_tts", "onnx_asr"):
         cmd.extend(["--collect-data", pkg_data])
+    cmd.extend(["--copy-metadata", "onnx-asr"])
 
     excludes = [
         "tkinter",
@@ -182,8 +202,6 @@ def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
         "test",
         "pydoc",
         "doctest",
-        "onnx_asr",
-        "huggingface_hub",
         "faster_whisper",
         "ctranslate2",
         "torch",
@@ -213,8 +231,11 @@ def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
         spec = ROOT / "HeyNova.spec"
         if spec.exists():
             spec.unlink()
-        out_bin = DIST_OUT / "HeyNova.exe"
-        print(f"\nProtected build complete! Output: {out_bin}")
+        out_bin = (DIST_OUT / "HeyNova.exe")
+        if not out_bin.is_file() or out_bin.stat().st_size == 0:
+            print(f"ERROR: Expected PyInstaller output missing or empty: '{out_bin}'.", file=sys.stderr)
+            return 1
+        print(f"\nProtected build complete! Output: {out_bin} ({out_bin.stat().st_size:,} bytes)")
     return res.returncode
 
 

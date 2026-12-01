@@ -69,9 +69,10 @@ class AppController(QObject):
     followup_signal = Signal()
     standby_signal = Signal()
 
-    def __init__(self, app: QApplication) -> None:
+    def __init__(self, app: QApplication, *, first_launch: bool = False) -> None:
         super().__init__()
         self.app = app
+        self._first_launch = first_launch
         self.cfg = HeyNovaConfig.load()
         self.store = LocalStore()
         self._speaking = False
@@ -92,8 +93,10 @@ class AppController(QObject):
             provider=self.cfg.ai_provider,
             gemini_api_key=self.cfg.gemini_api_key,
             gemini_model=self.cfg.gemini_model,
+            gemini_fallback_keys=self.cfg.gemini_fallback_keys,
+            local_auto_fallback=self.cfg.local_auto_fallback,
+            openai_api_key=self.cfg.openai_api_key,
         )
-        self.llm.try_autostart_llama_server()
         self.router = CommandRouter(
             self.store,
             self.voice,
@@ -222,9 +225,23 @@ class AppController(QObject):
 
         self.pill.show()
         threading.Thread(target=self._warmup_models, daemon=True).start()
+        if self._first_launch:
+            QTimer.singleShot(520, self._show_first_launch_welcome)
+
+    def _show_first_launch_welcome(self) -> None:
+        title = " Sir" if self.cfg.user_title == "sir" else (" Ma'am" if self.cfg.user_title == "maam" else "")
+        wake_tip = 'say "Hey Nova"' if self.cfg.wake_word_enabled else "press Ctrl+Alt+Space"
+        self.pill.show_reply(
+            f"Welcome{title}! HeyNova is docked at the top — {wake_tip} or hover here anytime.",
+            duration_ms=7500,
+        )
+        if self.cfg.voice_enabled:
+            self.voice.speak_text(f"Welcome{title}. HeyNova is ready at the top of your screen.")
 
     def _on_hotkey(self, action: str) -> None:
         self._standby = False
+        if not self.cfg.wake_word_enabled:
+            self._wake_listener.stop()
         self._hidden_for_fullscreen = False
         self.pill.show()
         self.pill.raise_()
@@ -245,6 +262,9 @@ class AppController(QObject):
     def _run_text_command_worker(self, text: str) -> None:
         try:
             self._run_command_text(text)
+        except Exception as exc:
+            self.voice.play_cue("cannot")
+            self.reply_signal.emit(f"Command failed: {exc}")
         finally:
             self._busy = False
             self.status_signal.emit("idle", "HeyNova", "speaking" if self._speaking else "idle")
@@ -279,7 +299,7 @@ class AppController(QObject):
         elif not self._busy and self.voice._queue.empty():
             self.pill.set_status("idle", "HeyNova", "idle")
             QTimer.singleShot(260, self._maybe_resume_wake)
-            if self.cfg.auto_follow_up:
+            if self.cfg.auto_follow_up and not self._standby:
                 QTimer.singleShot(300, self.followup_signal.emit)
 
     def _confirm_from_worker(self, title: str, message: str) -> bool:
@@ -346,12 +366,11 @@ class AppController(QObject):
             lyric = ""
             prog = 0.0
 
-            if self.music_player.is_active() and self.music_player.current_title:
+            active_mp, mp_title, pos_s, dur_s = self.music_player.get_snapshot()
+            if active_mp and mp_title:
                 active = True
-                title = self.music_player.current_title
+                title = mp_title
                 artist = "HeyNova Stream"
-                pos_s = self.music_player.position_s()
-                dur_s = self.music_player.duration_s()
                 prog = (pos_s / dur_s) if dur_s > 1.0 else 0.25
                 win = self.media.get_lyrics_window(title, artist, dur_s, pos_s)
                 lyric = "\n".join(win) if any(win) else ""
@@ -381,8 +400,17 @@ class AppController(QObject):
     def _warmup_models(self) -> None:
         if self.cfg.voice_enabled:
             self.voice.preload()
-        # Keep startup ultra-light: only load local STT if user explicitly selected offline mode.
-        if self.cfg.stt_mode == "local":
+        if self.cfg.ai_provider == "local" or (
+            self.cfg.local_auto_fallback and not self.llm._all_gemini_keys()
+        ):
+            self.llm.try_autostart_llama_server()
+            self.llm.try_autostart_ollama()
+        # Keep startup ultra-light when Gemini is ready; preload local STT if offline/local mode.
+        if (
+            self.cfg.stt_mode == "local"
+            or self.cfg.ai_provider == "local"
+            or (self.cfg.stt_auto_fallback and not self.llm._active_gemini_keys())
+        ):
             self.stt.load()
 
     def _save_position(self, x: int, y: int) -> None:
@@ -426,14 +454,46 @@ class AppController(QObject):
                 self._hidden_for_fullscreen = False
                 self.pill.show()
 
-    def _transcribe_audio_any(self, audio) -> str:
-        if self.cfg.stt_mode == "gemini" and self.cfg.ai_provider == "gemini" and self.llm._effective_gemini_key():
+        if self._wake_listener._paused.is_set():
+            self._maybe_resume_wake()
+
+    def _transcribe_audio(self, audio, allow_lazy_load: bool = True) -> tuple[str, str | None]:
+        """Transcribe speech with Gemini Audio and automatic fallback to Local ONNX STT."""
+        gemini_err: str | None = None
+        if (
+            self.cfg.stt_mode == "gemini"
+            and self.cfg.ai_provider != "local"
+            and self.llm._active_gemini_keys()
+        ):
             text = self.llm.transcribe_audio(audio, language=self.cfg.language) or ""
             if text:
-                return text
-        if self.stt._model is not None or not self.llm._effective_gemini_key():
-            return self.stt.transcribe(audio)
-        return ""
+                return text, None
+            gemini_err = self.llm.last_error
+
+        should_use_local = (
+            self.cfg.stt_mode == "local"
+            or self.cfg.ai_provider == "local"
+            or self.cfg.stt_auto_fallback
+        )
+        if should_use_local and (
+            allow_lazy_load or self.stt._model is not None or self.cfg.stt_mode == "local"
+        ):
+            text = self.stt.transcribe(audio)
+            if text:
+                return text, None
+            return "", self.stt.last_error or gemini_err
+        return "", gemini_err
+
+    def _transcribe_audio_any(self, audio) -> str:
+        text, _err = self._transcribe_audio(
+            audio,
+            allow_lazy_load=bool(
+                self.cfg.stt_mode == "local"
+                or self.cfg.ai_provider == "local"
+                or (self.cfg.stt_auto_fallback and not self.llm._active_gemini_keys())
+            ),
+        )
+        return text
 
     def _on_language_changed(self, code: str) -> None:
         self.cfg.language = code
@@ -443,15 +503,19 @@ class AppController(QObject):
 
     def wake_from_standby(self) -> None:
         self._standby = False
+        if not self.cfg.wake_word_enabled:
+            self._wake_listener.stop()
         self._hidden_for_fullscreen = False
         self.pill._startup_peek = True
         self.pill._startup_peek_timer.start(2800)
         self.pill._sync_notch_layout(animate=True)
-        self.pill.show()
+        self.pill.showNormal()
         self.pill.raise_()
+        self.pill._ensure_topmost()
 
     def enter_standby(self, say_goodbye: bool = True) -> None:
         self._standby = True
+        self._busy = False
         self._hidden_for_fullscreen = False
         if self._recorder is not None:
             self._recorder.stop()
@@ -469,6 +533,7 @@ class AppController(QObject):
 
     def _on_wake_triggered(self, remainder: str) -> None:
         if self._busy:
+            self._maybe_resume_wake()
             return
         self.wake_from_standby()
         self.voice.stop_speaking()
@@ -484,6 +549,9 @@ class AppController(QObject):
     def _run_wake_command_worker(self, remainder: str) -> None:
         try:
             self._run_command_text(remainder)
+        except Exception as exc:
+            self.voice.play_cue("cannot")
+            self.reply_signal.emit(f"Command failed: {exc}")
         finally:
             self._busy = False
             self.status_signal.emit("idle", "HeyNova", "speaking" if self._speaking else "idle")
@@ -497,6 +565,7 @@ class AppController(QObject):
         if self._busy:
             return
 
+        self._standby = False
         pill_hwnd = int(self.pill.winId())
         target = capture_foreground_target(exclude_hwnds={pill_hwnd})
         self._hidden_for_fullscreen = False
@@ -540,12 +609,7 @@ class AppController(QObject):
 
             self.status_signal.emit(mode, "Transcribing...", "thinking")
             t1 = time.perf_counter()
-            if self.cfg.stt_mode == "gemini" and self.cfg.ai_provider == "gemini":
-                transcript = self.llm.transcribe_audio(audio, language=self.cfg.language) or ""
-                err = self.llm.last_error
-            else:
-                transcript = self.stt.transcribe(audio)
-                err = self.stt.last_error
+            transcript, err = self._transcribe_audio(audio, allow_lazy_load=True)
             t_stt = time.perf_counter() - t1
             print(f"[HeyNova] 2. Transcribed '{transcript}' in {t_stt:.2f}s", flush=True)
             if not transcript:
@@ -566,6 +630,9 @@ class AppController(QObject):
                 f"[HeyNova] 3. Action/AI took {t_act:.2f}s (total={t_tot:.2f}s)",
                 flush=True,
             )
+        except Exception as exc:
+            self.voice.play_cue("cannot")
+            self.reply_signal.emit(f"Voice action error: {exc}")
         finally:
             self._recorder = None
             self._busy = False
@@ -689,22 +756,44 @@ class AppController(QObject):
         self.stt.language = self.cfg.language
         self.pill.setWindowOpacity(self.cfg.pill_opacity)
         self.pill.set_idle_tuck(self.cfg.idle_tuck_line)
+        self.pill.apply_look(
+            {
+                "notch_shape": self.cfg.notch_shape,
+                "notch_color": self.cfg.notch_color,
+                "eye_color": self.cfg.eye_color,
+            }
+        )
         if self.cfg.pill_x is None or self.cfg.pill_y is None:
             self.pill.center_top()
         self.llm.base_url = self.cfg.llm_base_url.rstrip("/")
+        self.llm.model = self.cfg.llm_model
         self.llm.provider = self.cfg.ai_provider
         self.llm.gemini_api_key = self.cfg.gemini_api_key
+        self.llm.gemini_fallback_keys = list(self.cfg.gemini_fallback_keys)
         self.llm.gemini_model = self.cfg.gemini_model
+        self.llm.local_auto_fallback = self.cfg.local_auto_fallback
+        self.llm.openai_api_key = self.cfg.openai_api_key
+        self.llm._key_cooldown_until.clear()
         self.router.user_title = self.cfg.user_title
         self.router.language = self.cfg.language
+        old_dev = self._wake_listener.device
         self._wake_listener.device = self.cfg.mic_device
         self._wake_listener.noise_gate = self.cfg.noise_gate
         self._wake_listener.vad_threshold = self.cfg.vad_threshold
-        if self.cfg.stt_mode == "local":
+        if self.cfg.ai_provider == "local" or (
+            self.cfg.local_auto_fallback and not self.llm._all_gemini_keys()
+        ):
+            threading.Thread(
+                target=lambda: (self.llm.try_autostart_llama_server(), self.llm.try_autostart_ollama()),
+                daemon=True,
+            ).start()
+        if self.cfg.stt_mode == "local" or self.cfg.ai_provider == "local":
             if self.cfg.stt_model != self.stt.model_name:
                 self.stt.set_model(self.cfg.stt_model)
             threading.Thread(target=self.stt.load, daemon=True).start()
         if self.cfg.wake_word_enabled:
+            if old_dev != self.cfg.mic_device:
+                self._wake_listener.stop()
             self._wake_listener.start()
         else:
             self._wake_listener.stop()
@@ -716,7 +805,7 @@ class AppController(QObject):
     def shutdown(self) -> None:
         self._media_running = False
         mega_tools.stop_ambient_sound()
-        self.music_player.stop()
+        self.music_player.shutdown()
         self.media.shutdown()
         self.voice.stop_speaking()
         self._wake_listener.stop()
@@ -735,7 +824,8 @@ def main() -> int:
     app.setWindowIcon(_load_tray_icon(ASSETS_DIR))
 
     cfg = HeyNovaConfig.load()
-    if "--setup" in sys.argv or not cfg.setup_completed:
+    was_first_setup = not cfg.setup_completed
+    if "--setup" in sys.argv or was_first_setup:
         wiz = SetupWizardDialog(cfg)
         if wiz.exec() != wiz.DialogCode.Accepted:
             return 0
@@ -744,7 +834,7 @@ def main() -> int:
 
     threading.Thread(target=register_start_menu_shortcut, daemon=True).start()
 
-    _controller = AppController(app)
+    _controller = AppController(app, first_launch=was_first_setup)
     return app.exec()
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
-from heynova import beast_tools, coding_tools, hyper_tools, mega_tools, office_tools, pc_tools, pro_tools, super_tools, ultra_tools
+from heynova import apex_tools, beast_tools, coding_tools, hyper_tools, mega_tools, office_tools, pc_tools, pro_tools, super_tools, ultra_tools
 from heynova.llm import LocalLLM
 from heynova.screen import capture_screen_png_b64
 from heynova.skills import fetch_weather, is_spotify_installed, open_spotify_search
@@ -1105,11 +1105,143 @@ TOOL_DECLARATIONS = [
         "description": "Export all Tasks, Notes, Habits, Bookmarks, Journal, and Memories to a Markdown file on Desktop.",
         "parameters": {"type": "OBJECT", "properties": {}},
     },
+    {
+        "name": "analyze_disk_drives",
+        "description": "List all mounted fixed and removable Windows drives with drive letter, label, total GB, free GB, and usage percentage.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "list_bluetooth_devices",
+        "description": "List paired or present Bluetooth devices on Windows along with their connection status.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "list_windows_services_summary",
+        "description": "Query Windows services filtered by status ('Running', 'Stopped', 'All') and/or keyword.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "filter_text": {"type": "STRING", "description": "Optional service name or display name filter."},
+                "status_filter": {"type": "STRING", "description": "'Running', 'Stopped', or 'All'."},
+                "limit": {"type": "INTEGER", "description": "Max services to return (default 15)."},
+            },
+        },
+    },
+    {
+        "name": "get_battery_health_detail",
+        "description": "Read detailed Windows battery charge, AC plugged status, Battery Saver mode, estimated runtime, and health status.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "record_voice_memo",
+        "description": "Record a microphone voice memo to a standard .wav audio file on Desktop or specified folder.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "seconds": {"type": "INTEGER", "description": "Duration in seconds (2 to 60, default 8)."},
+                "folder": {"type": "STRING", "description": "Destination folder like 'desktop' or 'documents'."},
+                "filename": {"type": "STRING", "description": "Optional output filename without extension."},
+            },
+        },
+    },
+    {
+        "name": "images_to_pdf",
+        "description": "Combine a folder of images (or comma-separated image paths) into a single multi-page PDF document.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "folder_or_paths": {"type": "STRING", "description": "Folder path ('screenshots', 'desktop', etc.) or comma-separated image paths."},
+                "output_name": {"type": "STRING", "description": "Output PDF filename (default 'Combined_Images.pdf')."},
+                "dest_folder": {"type": "STRING", "description": "Destination folder (default 'desktop')."},
+                "open_after": {"type": "BOOLEAN", "description": "Whether to open the generated PDF immediately (default true)."},
+            },
+            "required": ["folder_or_paths"],
+        },
+    },
+    {
+        "name": "extract_image_palette",
+        "description": "Extract top 5 dominant HEX colors from an image file (or the current screen if image_path is empty) and copy them to clipboard.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "image_path": {"type": "STRING", "description": "Optional image path; leave empty to sample the current screen."},
+            },
+        },
+    },
+    {
+        "name": "transform_clipboard_text",
+        "description": "Transform clipboard text deterministically: uppercase, lowercase, titlecase, snake_case, camel_case, sort_lines, dedupe_lines, reverse_lines, strip_blank_lines, extract_urls, extract_emails, or word_stats.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "mode": {"type": "STRING", "description": "Transform mode name."},
+            },
+            "required": ["mode"],
+        },
+    },
+    {
+        "name": "file_checksums",
+        "description": "Compute exact MD5, SHA-1, and SHA-256 hashes plus file size for a local file and copy SHA-256 to clipboard.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING", "description": "File path to hash."},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "check_website_status",
+        "description": "Check whether a website URL or domain is up, measuring HTTP status code, final URL, and latency in ms.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "url": {"type": "STRING", "description": "Website URL or domain."},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "quick_http_request",
+        "description": "Send an HTTP/REST API request (GET, POST, PUT, DELETE, PATCH, HEAD) and inspect status, latency, and response body.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "url": {"type": "STRING", "description": "Endpoint URL."},
+                "method": {"type": "STRING", "description": "HTTP verb (default GET)."},
+                "headers_json": {"type": "STRING", "description": "Optional JSON object string of HTTP headers."},
+                "body": {"type": "STRING", "description": "Optional JSON or plain request body."},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "kill_process_on_port",
+        "description": "Find the Windows process listening on a given TCP port and kill it after user confirmation.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "port": {"type": "INTEGER", "description": "TCP port number (1-65535)."},
+            },
+            "required": ["port"],
+        },
+    },
+    {
+        "name": "build_daily_briefing",
+        "description": "Compile a personal briefing with open tasks, pending reminders, habit streaks, live weather, and top news headlines.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "city": {"type": "STRING", "description": "Optional city name for weather."},
+                "save_to_desktop": {"type": "BOOLEAN", "description": "Save a Markdown copy on Desktop (default false)."},
+            },
+        },
+    },
 ]
 
 
 class NovaAgent:
-    """Runs multi-step tool-calling loops with Gemini to control files and Windows."""
+    """Runs multi-step tool-calling loops with Gemini or local OpenAI-compatible AI (Ollama / llama-server)."""
 
     def __init__(
         self,
@@ -1127,7 +1259,181 @@ class NovaAgent:
         self.focus_cb = focus_cb
         self.hud_cb = hud_cb
 
+    @staticmethod
+    def _normalize_schema(node: object) -> object:
+        if isinstance(node, dict):
+            out: dict[str, object] = {}
+            for k, v in node.items():
+                if k == "type" and isinstance(v, str):
+                    out[k] = v.lower()
+                else:
+                    out[k] = NovaAgent._normalize_schema(v)
+            return out
+        if isinstance(node, list):
+            return [NovaAgent._normalize_schema(item) for item in node]
+        return node
+
+    @classmethod
+    def _openai_tools(cls) -> list[dict[str, object]]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool["name"],
+                    "description": tool["description"],
+                    "parameters": cls._normalize_schema(tool.get("parameters", {})),
+                },
+            }
+            for tool in TOOL_DECLARATIONS
+        ]
+
+    def _run_openai_loop(
+        self,
+        sys_prompt: str,
+        user_text: str,
+        history: list[dict[str, str]] | None,
+        max_steps: int,
+    ) -> str | None:
+        messages: list[dict[str, object]] = []
+        for turn in history or []:
+            role = "assistant" if turn.get("role") == "assistant" else "user"
+            messages.append({"role": role, "content": turn.get("content", "")})
+        messages.append({"role": "user", "content": user_text})
+
+        tools = self._openai_tools()
+        for step in range(max_steps):
+            msg = self.llm.openai_generate_raw(
+                system_prompt=sys_prompt,
+                messages=messages,
+                tools=tools,
+                max_tokens=2048,
+            )
+            if msg is None:
+                err = (self.llm.last_error or "").lower()
+                if step == 0 and ("(400)" in err or "(422)" in err):
+                    plain_msgs: list[dict[str, object]] = [{"role": "system", "content": sys_prompt}]
+                    for turn in history or []:
+                        r = "assistant" if turn.get("role") == "assistant" else "user"
+                        plain_msgs.append({"role": r, "content": turn.get("content", "")})
+                    plain_msgs.append({"role": "user", "content": user_text})
+                    fallback_msg = self.llm.openai_generate_raw(
+                        system_prompt=sys_prompt,
+                        messages=plain_msgs,
+                        tools=None,
+                        max_tokens=450,
+                    )
+                    if fallback_msg:
+                        return str(fallback_msg.get("content") or "").strip() or None
+                return None
+
+            raw_calls = msg.get("tool_calls") or []
+            tool_calls = [tc for tc in raw_calls if isinstance(tc, dict)] if isinstance(raw_calls, list) else []
+            if not tool_calls:
+                text = str(msg.get("content") or "").strip()
+                return text or None
+
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": msg.get("content") or "",
+                    "tool_calls": tool_calls,
+                }
+            )
+            for idx, tc in enumerate(tool_calls):
+                fn = tc.get("function")
+                if not isinstance(fn, dict):
+                    fn = {}
+                name = str(fn.get("name") or "")
+                raw_args = fn.get("arguments")
+                if isinstance(raw_args, str) and raw_args.strip():
+                    cleaned = raw_args.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+                    try:
+                        parsed = json.loads(cleaned)
+                        if isinstance(parsed, str) and parsed.strip():
+                            parsed = json.loads(parsed)
+                        raw_args = parsed
+                    except Exception:
+                        raw_args = {}
+                args = raw_args if isinstance(raw_args, dict) else {}
+
+                result = self._dispatch_tool(name, args)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": str(tc.get("id") or f"call_{step}_{idx}"),
+                        "content": json.dumps(result, ensure_ascii=False),
+                    }
+                )
+
+        return "Done executing the requested steps."
+
+    _TOOL_SCHEMAS = {
+        t["name"]: (t.get("parameters") or {}).get("properties", {})
+        for t in TOOL_DECLARATIONS
+    }
+
+    @classmethod
+    def _coerce_tool_args(cls, name: str, args: dict[str, object]) -> dict[str, object]:
+        """Strip JSON nulls and coerce integer/number/boolean/array tool parameters safely."""
+        if not isinstance(args, dict):
+            return {}
+        props = cls._TOOL_SCHEMAS.get(name, {})
+        clean: dict[str, object] = {}
+        for k, val in args.items():
+            if val is None:
+                continue
+            spec = props.get(k) if isinstance(props, dict) else None
+            ptype = str(spec.get("type", "")).upper() if isinstance(spec, dict) else ""
+            if ptype == "INTEGER":
+                if isinstance(val, bool):
+                    continue
+                try:
+                    clean[k] = int(float(str(val).strip().rstrip("%")))
+                except (TypeError, ValueError):
+                    continue
+            elif ptype == "NUMBER":
+                if isinstance(val, bool):
+                    continue
+                try:
+                    clean[k] = float(str(val).strip().lstrip("$€£₹").replace(",", ""))
+                except (TypeError, ValueError):
+                    continue
+            elif ptype == "BOOLEAN":
+                if isinstance(val, bool):
+                    clean[k] = val
+                elif isinstance(val, (int, float)):
+                    clean[k] = bool(val)
+                else:
+                    s = str(val).strip().lower()
+                    if s in {"false", "0", "no", "off", ""}:
+                        clean[k] = False
+                    elif s in {"true", "1", "yes", "on"}:
+                        clean[k] = True
+            elif ptype == "ARRAY":
+                arr = val
+                if isinstance(arr, str) and arr.strip():
+                    try:
+                        arr = json.loads(arr)
+                    except Exception:
+                        arr = []
+                if isinstance(arr, dict):
+                    arr = [arr]
+                if isinstance(arr, list):
+                    clean[k] = arr
+            elif ptype == "STRING":
+                clean[k] = str(val)
+            else:
+                clean[k] = val
+        return clean
+
     def _dispatch_tool(self, name: str, args: dict[str, object]) -> dict[str, object]:
+        clean_args = self._coerce_tool_args(name, args)
+        try:
+            return self._dispatch_tool_inner(name, clean_args)
+        except Exception as exc:
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    def _dispatch_tool_inner(self, name: str, args: dict[str, object]) -> dict[str, object]:
         print(f"[HeyNova Agent] {name}({json.dumps(args, ensure_ascii=False)[:120]})", flush=True)
         if name == "list_directory":
             return pc_tools.list_directory(str(args.get("path", "desktop")))
@@ -1539,6 +1845,54 @@ class NovaAgent:
             return hyper_tools.summarize_webpage_url(self.llm, str(args.get("url", "")))
         if name == "export_nova_brain_backup":
             return hyper_tools.export_nova_brain_backup(self.store)
+        if name == "analyze_disk_drives":
+            return apex_tools.analyze_disk_drives()
+        if name == "list_bluetooth_devices":
+            return apex_tools.list_bluetooth_devices()
+        if name == "list_windows_services_summary":
+            return apex_tools.list_windows_services_summary(
+                str(args.get("filter_text", "")),
+                str(args.get("status_filter", "Running")),
+                int(args.get("limit", 15)),
+            )
+        if name == "get_battery_health_detail":
+            return apex_tools.get_battery_health_detail()
+        if name == "record_voice_memo":
+            return apex_tools.record_voice_memo(
+                int(args.get("seconds", 8)),
+                str(args.get("folder", "desktop")),
+                str(args.get("filename", "")),
+            )
+        if name == "images_to_pdf":
+            return apex_tools.images_to_pdf(
+                str(args.get("folder_or_paths", "")),
+                str(args.get("output_name", "Combined_Images.pdf")),
+                str(args.get("dest_folder", "desktop")),
+                bool(args.get("open_after", True)),
+            )
+        if name == "extract_image_palette":
+            return apex_tools.extract_image_palette(str(args.get("image_path", "")))
+        if name == "transform_clipboard_text":
+            return apex_tools.transform_clipboard_text(str(args.get("mode", "")))
+        if name == "file_checksums":
+            return apex_tools.file_checksums(str(args.get("path", "")))
+        if name == "check_website_status":
+            return apex_tools.check_website_status(str(args.get("url", "")))
+        if name == "quick_http_request":
+            return apex_tools.quick_http_request(
+                str(args.get("url", "")),
+                str(args.get("method", "GET")),
+                str(args.get("headers_json", "")),
+                str(args.get("body", "")),
+            )
+        if name == "kill_process_on_port":
+            return apex_tools.kill_process_on_port(int(args.get("port", 0)), self.confirm_cb)
+        if name == "build_daily_briefing":
+            return apex_tools.build_daily_briefing(
+                self.store,
+                str(args.get("city", "")),
+                bool(args.get("save_to_desktop", False)),
+            )
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     def run(
@@ -1582,10 +1936,11 @@ class NovaAgent:
             "- When asked to make an Excel sheet / spreadsheet / table / data, populate realistic complete headers, data rows, and real Excel formulas ('=SUM(...)', '=AVERAGE(...)') and call create_excel_workbook. "
             "- You can also create clean Word documents (.docx) via create_word_document, formatted PDF reports (.pdf) via create_pdf_document, convert between CSV/JSON/XLSX via convert_data_file, convert/resize/compress images via convert_image_or_compress, archive/extract ZIPs via zip_or_unzip, tidy cluttered folders via organize_folder, and detect wasted disk space via find_duplicate_files. "
             "- When asked to write high-level code or build an app/script/website, use scaffold_code_project / write_file_text / patch_code_file with clean modular production code, then run run_code_command to verify tests or syntax and fix any issue before finishing. "
-            "- Use git_inspect for repository status/diff/history, inspect_port to check/free occupied TCP ports, find_and_launch_installed_app to open any installed Windows app from the Start Menu, format_json_clipboard / hash_or_base64 for developer utilities, and define_word / get_crypto_price / days_until for quick lookups. "
+            "- Use git_inspect for repository status/diff/history, inspect_port to check occupied TCP ports, launch_app_or_file to open installed apps, hash_or_base64 / developer_toolkit for developer utilities, and define_word / get_crypto_price / days_until for quick lookups. "
             "- You also have Mega & Hyper OS/Productivity tools: get_wifi_details, create_wifi_qr (scannable guest Wi-Fi QR), repair_network_dns, manage_power_plan, get_pc_hardware_specs, list_startup_apps, empty_recycle_bin, schedule_pc_power, set_desktop_wallpaper, start_ambient_sound / stop_ambient_sound, extract_screen_text_ocr, save_text_as_audio_file, summarize_webpage_url, find_recent_files, batch_rename_files, add_expense / get_expense_summary, save_bookmark / open_or_list_bookmarks, add_journal_entry / list_journal_entries, create_calendar_ics_event, developer_toolkit (uuid/timestamp/jwt/word_count/ip_lookup/regex), draft_message, generate_study_deck, translate_text_quick, and export_nova_brain_backup. "
+            "- You also have Apex Power tools: analyze_disk_drives, list_bluetooth_devices, list_windows_services_summary, get_battery_health_detail, record_voice_memo, images_to_pdf, extract_image_palette, transform_clipboard_text, file_checksums, check_website_status, quick_http_request, kill_process_on_port, and build_daily_briefing. "
             "You also have tools for files, apps, windows, screen vision, mouse/keyboard, brightness, power, live web search, "
-            "music, weather, and PowerShell. Always report the exact metric asked. Keep your final spoken reply concise (1-3 plain sentences, no markdown)."
+            "music, weather, and PowerShell. Always report the exact metric asked. Keep your final spoken reply concise (1-3 plain sentences, no markdown, no LaTeX, never wrap numbers or equations in $ or $$ or use # headings)."
         )
         if memories:
             sys_prompt += "\nSaved user memories (stored locally on PC):\n" + "\n".join(
@@ -1598,36 +1953,57 @@ class NovaAgent:
             ]
             sys_prompt += "\nRelevant past conversations from ALL stored talks:\n" + "\n".join(rec_lines)
 
-        contents: list[dict[str, object]] = []
-        for turn in history or []:
-            role = "model" if turn.get("role") == "assistant" else "user"
-            contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
-        contents.append({"role": "user", "parts": [{"text": user_text}]})
+        if self.llm.provider != "local" and self.llm._active_gemini_keys():
+            contents: list[dict[str, object]] = []
+            for turn in history or []:
+                role = "model" if turn.get("role") == "assistant" else "user"
+                contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
+            contents.append({"role": "user", "parts": [{"text": user_text}]})
 
-        for _ in range(max_steps):
-            parts = self.llm.gemini_generate_raw(
-                system_prompt=sys_prompt,
-                contents=contents,
-                tools=TOOL_DECLARATIONS,
-                max_tokens=4096,
-            )
-            if not parts:
-                return None
-
-            contents.append({"role": "model", "parts": parts})
-            func_calls = [p["functionCall"] for p in parts if "functionCall" in p]
-            if not func_calls:
-                text = "".join(str(p.get("text", "")) for p in parts).strip()
-                return text or None
-
-            func_responses: list[dict[str, object]] = []
-            for fc in func_calls:
-                name = str(fc.get("name", ""))
-                args = fc.get("args") or {}
-                result = self._dispatch_tool(name, args)
-                func_responses.append(
-                    {"functionResponse": {"name": name, "response": result}}
+            for step in range(max_steps):
+                parts = self.llm.gemini_generate_raw(
+                    system_prompt=sys_prompt,
+                    contents=contents,
+                    tools=TOOL_DECLARATIONS,
+                    max_tokens=4096,
                 )
-            contents.append({"role": "user", "parts": func_responses})
+                if not parts:
+                    if step == 0 and self.llm._allow_local_fallback():
+                        break
+                    return None
 
-        return "Done executing the requested steps."
+                contents.append({"role": "model", "parts": parts})
+                func_calls = [
+                    p["functionCall"]
+                    for p in parts
+                    if isinstance(p, dict) and isinstance(p.get("functionCall"), dict)
+                ]
+                if not func_calls:
+                    text = "".join(
+                        str(p.get("text"))
+                        for p in parts
+                        if isinstance(p, dict) and not p.get("thought") and p.get("text") is not None
+                    ).strip()
+                    return text or None
+
+                func_responses: list[dict[str, object]] = []
+                for fc in func_calls:
+                    name = str(fc.get("name") or "")
+                    raw_args = fc.get("args")
+                    if isinstance(raw_args, str) and raw_args.strip():
+                        try:
+                            raw_args = json.loads(raw_args)
+                        except Exception:
+                            raw_args = {}
+                    args = raw_args if isinstance(raw_args, dict) else {}
+                    result = self._dispatch_tool(name, args)
+                    func_responses.append(
+                        {"functionResponse": {"name": name, "response": result}}
+                    )
+                contents.append({"role": "user", "parts": func_responses})
+            else:
+                return "Done executing the requested steps."
+
+        if self.llm._allow_local_fallback():
+            return self._run_openai_loop(sys_prompt, user_text, history, max_steps)
+        return None
