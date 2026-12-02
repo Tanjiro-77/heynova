@@ -1,65 +1,73 @@
-"""Windows target capture, safe text insertion, and media/system key simulation."""
+"""Cross-platform target capture, safe text insertion, and media/system key simulation."""
 
 from __future__ import annotations
 
 import ctypes
+import shutil
+import subprocess
+import sys
 import time
-from ctypes import wintypes
 from dataclasses import dataclass
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+if sys.platform == "win32":
+    from ctypes import wintypes
 
-# 64-bit safe Win32 signatures (prevent HWND / HGLOBAL / LPVOID truncation)
-user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
-user32.GetWindowTextLengthW.restype = ctypes.c_int
-user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-user32.GetWindowTextW.restype = ctypes.c_int
-user32.GetForegroundWindow.argtypes = []
-user32.GetForegroundWindow.restype = wintypes.HWND
-user32.GetTopWindow.argtypes = [wintypes.HWND]
-user32.GetTopWindow.restype = wintypes.HWND
-user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
-user32.GetWindow.restype = wintypes.HWND
-user32.IsWindow.argtypes = [wintypes.HWND]
-user32.IsWindow.restype = wintypes.BOOL
-user32.IsWindowVisible.argtypes = [wintypes.HWND]
-user32.IsWindowVisible.restype = wintypes.BOOL
-user32.IsIconic.argtypes = [wintypes.HWND]
-user32.IsIconic.restype = wintypes.BOOL
-user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.ShowWindow.restype = wintypes.BOOL
-user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-user32.SetForegroundWindow.restype = wintypes.BOOL
-user32.BringWindowToTop.argtypes = [wintypes.HWND]
-user32.BringWindowToTop.restype = wintypes.BOOL
-user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
-user32.AttachThreadInput.restype = wintypes.BOOL
-user32.OpenClipboard.argtypes = [wintypes.HWND]
-user32.OpenClipboard.restype = wintypes.BOOL
-user32.EmptyClipboard.argtypes = []
-user32.EmptyClipboard.restype = wintypes.BOOL
-user32.CloseClipboard.argtypes = []
-user32.CloseClipboard.restype = wintypes.BOOL
-user32.GetClipboardData.argtypes = [wintypes.UINT]
-user32.GetClipboardData.restype = wintypes.HANDLE
-user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-user32.SetClipboardData.restype = wintypes.HANDLE
-user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
-user32.keybd_event.restype = None
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
-kernel32.GetCurrentThreadId.argtypes = []
-kernel32.GetCurrentThreadId.restype = wintypes.DWORD
-kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
-kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-kernel32.GlobalLock.restype = ctypes.c_void_p
-kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-kernel32.GlobalUnlock.restype = wintypes.BOOL
-kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
-kernel32.GlobalFree.restype = wintypes.HGLOBAL
+    # 64-bit safe Win32 signatures (prevent HWND / HGLOBAL / LPVOID truncation)
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetTopWindow.argtypes = [wintypes.HWND]
+    user32.GetTopWindow.restype = wintypes.HWND
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+    user32.keybd_event.restype = None
+
+    kernel32.GetCurrentThreadId.argtypes = []
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.restype = wintypes.HGLOBAL
+else:
+    user32 = None  # type: ignore[assignment]
+    kernel32 = None  # type: ignore[assignment]
 
 VK_CONTROL = 0x11
 VK_C = 0x43
@@ -83,6 +91,8 @@ class TargetWindow:
 
 
 def get_window_title(hwnd: int) -> str:
+    if user32 is None:
+        return ""
     length = user32.GetWindowTextLengthW(hwnd)
     if length <= 0:
         return ""
@@ -93,6 +103,8 @@ def get_window_title(hwnd: int) -> str:
 
 def capture_foreground_target(exclude_hwnds: set[int] | None = None) -> TargetWindow | None:
     """Capture the active target window (falling back to top non-excluded window if pill was clicked)."""
+    if user32 is None:
+        return TargetWindow(hwnd=1, title="Active App")
     excl = exclude_hwnds or set()
     hwnd = user32.GetForegroundWindow()
     if hwnd and hwnd not in excl:
@@ -146,6 +158,12 @@ def _open_clipboard_retry(retries: int = 5) -> bool:
 
 
 def _get_clipboard_text() -> str | None:
+    if user32 is None or kernel32 is None:
+        if sys.platform == "darwin" and shutil.which("pbpaste"):
+            return subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+        if shutil.which("xclip"):
+            return subprocess.run(["xclip", "-o", "-selection", "clipboard"], capture_output=True, text=True).stdout
+        return None
     if not _open_clipboard_retry():
         return None
     try:
@@ -164,6 +182,14 @@ def _get_clipboard_text() -> str | None:
 
 
 def _set_clipboard_text(text: str) -> bool:
+    if user32 is None or kernel32 is None:
+        if sys.platform == "darwin" and shutil.which("pbcopy"):
+            subprocess.run(["pbcopy"], input=text, text=True)
+            return True
+        if shutil.which("xclip"):
+            subprocess.run(["xclip", "-i", "-selection", "clipboard"], input=text, text=True)
+            return True
+        return False
     data = (text + "\0").encode("utf-16-le")
     if not _open_clipboard_retry():
         return False
@@ -198,6 +224,15 @@ def insert_text_safely(target: TargetWindow | None, text: str) -> tuple[bool, st
     """Verify the target window is still focused (or restore it) and paste text safely."""
     if not text:
         return False, "Nothing to insert."
+    if user32 is None:
+        _set_clipboard_text(text)
+        if sys.platform == "darwin" and shutil.which("osascript"):
+            subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "v" using command down'], check=False)
+            return True, "Inserted via macOS clipboard."
+        if shutil.which("xdotool"):
+            subprocess.run(["xdotool", "key", "ctrl+v"], check=False)
+            return True, "Inserted via X11 clipboard."
+        return True, "Copied to clipboard (press Paste)."
     if target is None:
         return False, "No target text field was captured."
     if not _focus_target(target.hwnd):
@@ -218,6 +253,8 @@ def insert_text_safely(target: TargetWindow | None, text: str) -> tuple[bool, st
 
 def read_selected_text(target: TargetWindow | None) -> str:
     """Copy currently selected text from the target window without losing clipboard."""
+    if user32 is None:
+        return ""
     if target is None or not _focus_target(target.hwnd):
         return ""
     prev_clip = _get_clipboard_text()
@@ -231,6 +268,8 @@ def read_selected_text(target: TargetWindow | None) -> str:
 
 
 def send_virtual_key(vk_code: int, repeat: int = 1) -> None:
+    if user32 is None:
+        return
     for _ in range(max(1, repeat)):
         user32.keybd_event(vk_code, 0, 0, 0)
         user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)

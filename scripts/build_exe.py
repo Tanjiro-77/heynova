@@ -1,4 +1,4 @@
-"""Build a protected, standalone HeyNova.exe (PyInstaller --onefile -OO or Nuitka native C++ binary)."""
+"""Build a protected, fast-launch HeyNova distribution (PyInstaller --onedir -OO or Nuitka native C++)."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def ensure_logo_ico() -> Path:
     return ico_path
 
 
-def _build_nuitka(ico_path: Path) -> int:
+def _build_nuitka(ico_path: Path, onefile: bool = False) -> int:
     """Compile the entire Python codebase directly into native x64 C/C++ machine code via Nuitka."""
     for required_dir, label in ((ASSETS, "assets"), (DOCS, "docs")):
         if not required_dir.is_dir():
@@ -94,20 +94,25 @@ def _build_nuitka(ico_path: Path) -> int:
         except OSError as exc:
             print(f"ERROR: Could not clean '{DIST_OUT}' (close running HeyNova.exe first): {exc}", file=sys.stderr)
             return 1
-    DIST_OUT.mkdir(parents=True, exist_ok=True)
+    stage_dir = DIST_OUT if onefile else (ROOT / "dist" / "_nuitka_stage")
+    if not onefile and stage_dir.exists():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,
         "-m",
         "nuitka",
-        "--onefile",
+        "--onefile" if onefile else "--standalone",
         "--remove-output",
         "--assume-yes-for-downloads",
+        "--low-memory",
+        "--jobs=2",
         "--windows-console-mode=disable",
         "--enable-plugin=pyside6",
         "--include-windows-runtime-dlls=yes",
         f"--user-plugin={VC_REDIST_PLUGIN}",
         f"--windows-icon-from-ico={ico_path}",
-        f"--output-dir={DIST_OUT}",
+        f"--output-dir={stage_dir}",
         "--output-filename=HeyNova.exe",
         "--include-package=heynova",
         "--include-package-data=piper",
@@ -127,6 +132,11 @@ def _build_nuitka(ico_path: Path) -> int:
     print("Running Nuitka native C++ compilation (maximum protection)...")
     res = subprocess.run(cmd, cwd=str(ROOT), env=env)
     if res.returncode == 0:
+        if not onefile:
+            app_dist = stage_dir / "app.dist"
+            if app_dist.is_dir():
+                shutil.move(str(app_dist), str(DIST_OUT))
+            shutil.rmtree(stage_dir, ignore_errors=True)
         out_exe = DIST_OUT / "HeyNova.exe"
         if not out_exe.is_file() or out_exe.stat().st_size == 0:
             print(f"ERROR: Expected Nuitka output executable missing or empty: '{out_exe}'.", file=sys.stderr)
@@ -135,16 +145,32 @@ def _build_nuitka(ico_path: Path) -> int:
     return res.returncode
 
 
-def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
-    """Build a stripped, optimize=2 single-file PE executable with zero loose .py source files."""
-    dist_target = ROOT / "dist" if onedir else DIST_OUT
-    clean_target = DIST_OUT if onedir else DIST_OUT
-    if clean_target.exists():
+def _build_pyinstaller(
+    ico_path: Path,
+    onedir: bool = True,
+    lite: bool = False,
+    portable: bool = False,
+) -> int:
+    """Build a stripped, optimize=2 distribution (default --onedir multi-file folder)."""
+    is_win = sys.platform == "win32"
+    is_mac = sys.platform == "darwin"
+    data_sep = ";" if is_win else ":"
+
+    if lite:
+        final_dir = ROOT / "dist" / "HeyNova-Lite"
+        dist_target = (ROOT / "dist" / "_lite_stage") if onedir else final_dir
+    else:
+        final_dir = DIST_OUT
+        dist_target = (ROOT / "dist") if (onedir and not is_mac) else DIST_OUT
+
+    if final_dir.exists():
         try:
-            shutil.rmtree(clean_target)
+            shutil.rmtree(final_dir)
         except OSError as exc:
-            print(f"ERROR: Could not clean '{clean_target}' (close running HeyNova.exe first): {exc}", file=sys.stderr)
+            print(f"ERROR: Could not clean '{final_dir}' (close running HeyNova first): {exc}", file=sys.stderr)
             return 1
+    if dist_target != final_dir and dist_target != (ROOT / "dist") and dist_target.exists():
+        shutil.rmtree(dist_target, ignore_errors=True)
     dist_target.mkdir(parents=True, exist_ok=True)
 
     cmd = [
@@ -154,7 +180,7 @@ def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
         "--noconfirm",
         "--clean",
         "--windowed",
-        "--onedir" if onedir else "--onefile",
+        "--onedir" if (onedir or is_mac) else "--onefile",
         "--optimize",
         "2",
         "--name",
@@ -163,38 +189,50 @@ def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
         str(dist_target),
         "--paths",
         str(ROOT),
-        "--icon",
-        str(ico_path),
         "--collect-submodules",
         "heynova",
         "--add-data",
-        f"{ASSETS};assets",
+        f"{ASSETS}{data_sep}assets",
         "--add-data",
-        f"{DOCS};docs",
+        f"{DOCS}{data_sep}docs",
     ]
-    if MODELS.exists():
-        cmd.extend(["--add-data", f"{MODELS};models"])
+    if onedir and not is_mac:
+        # Place DLLs, packages, and assets directly inside the app folder (just like heynixi)
+        cmd.extend(["--contents-directory", "."])
+    if is_win:
+        cmd.extend(["--icon", str(ico_path)])
+    elif is_mac and (ASSETS / "logo.png").exists():
+        cmd.extend(["--osx-bundle-identifier", "com.arnavkhari.heynova"])
+
+    if not lite and MODELS.exists():
+        cmd.extend(["--add-data", f"{MODELS}{data_sep}models"])
 
     hidden_imports = [
         "pptx",
         "openpyxl",
         "edge_tts",
         "yt_dlp",
-        "piper",
-        "onnx_asr",
-        "huggingface_hub",
+        "httpx",
         "sounddevice",
         "PIL.ImageGrab",
-        "winreg",
         "zoneinfo",
         "tzdata",
     ]
+    if is_win:
+        hidden_imports.append("winreg")
+    if not lite:
+        hidden_imports.extend(["piper", "onnx_asr", "huggingface_hub"])
+
     for hi in hidden_imports:
         cmd.extend(["--hidden-import", hi])
 
-    for pkg_data in ("tzdata", "piper", "edge_tts", "onnx_asr"):
+    pkg_data_list = ["tzdata", "edge_tts"]
+    if not lite:
+        pkg_data_list.extend(["piper", "onnx_asr"])
+    for pkg_data in pkg_data_list:
         cmd.extend(["--collect-data", pkg_data])
-    cmd.extend(["--copy-metadata", "onnx-asr"])
+    if not lite:
+        cmd.extend(["--copy-metadata", "onnx-asr"])
 
     excludes = [
         "tkinter",
@@ -215,40 +253,84 @@ def _build_pyinstaller(ico_path: Path, onedir: bool = False) -> int:
         "PySide6.Qt3DCore",
         "PySide6.QtPdf",
     ]
+    if lite:
+        excludes.extend(["onnxruntime", "onnx_asr", "piper", "huggingface_hub", "hf_xet"])
     for mod in excludes:
         cmd.extend(["--exclude-module", mod])
 
     cmd.append(str(ROOT / "heynova" / "app.py"))
 
-    # Pass PYTHONOPTIMIZE=2 cleanly into build environment so docstrings & source hints are stripped
     env = dict(os.environ)
     env["PYTHONOPTIMIZE"] = "2"
 
-    print("Running hardened PyInstaller single-binary build (-OO stripped)...")
+    label = "Lite" if lite else "Standard"
+    print(f"Running hardened PyInstaller build ({label}, -OO stripped)...")
     res = subprocess.run(cmd, cwd=str(ROOT), env=env)
-    if res.returncode == 0:
-        # Remove loose spec file from workspace root if created
-        spec = ROOT / "HeyNova.spec"
-        if spec.exists():
-            spec.unlink()
-        out_bin = (DIST_OUT / "HeyNova.exe")
-        if not out_bin.is_file() or out_bin.stat().st_size == 0:
-            print(f"ERROR: Expected PyInstaller output missing or empty: '{out_bin}'.", file=sys.stderr)
-            return 1
-        print(f"\nProtected build complete! Output: {out_bin} ({out_bin.stat().st_size:,} bytes)")
-    return res.returncode
+    if res.returncode != 0:
+        return res.returncode
+
+    spec = ROOT / "HeyNova.spec"
+    if spec.exists():
+        spec.unlink()
+
+    if lite and onedir and not is_mac:
+        staged_folder = dist_target / "HeyNova"
+        if staged_folder.is_dir():
+            shutil.move(str(staged_folder), str(final_dir))
+        shutil.rmtree(dist_target, ignore_errors=True)
+
+    if is_mac:
+        out_bin = dist_target / "HeyNova.app"
+    elif is_win:
+        out_bin = (final_dir / "HeyNova.exe") if onedir else (final_dir / "HeyNova.exe")
+    else:
+        out_bin = (final_dir / "HeyNova") if onedir else (final_dir / "HeyNova")
+
+    if not out_bin.exists():
+        print(f"ERROR: Expected PyInstaller output missing: '{out_bin}'.", file=sys.stderr)
+        return 1
+
+    if portable and is_win:
+        import zipfile
+
+        rel_dir = ROOT / "dist" / "releases"
+        rel_dir.mkdir(parents=True, exist_ok=True)
+        zip_name = "HeyNova-2.0.0-Win64-Lite-Portable.zip" if lite else "HeyNova-2.0.0-Win64-Portable.zip"
+        zip_path = rel_dir / zip_name
+        bundle_dir = final_dir if onedir else out_bin.parent
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            if onedir:
+                for file_path in sorted(bundle_dir.rglob("*")):
+                    if file_path.is_file():
+                        rel_arc = file_path.relative_to(bundle_dir).as_posix()
+                        zf.write(file_path, arcname=f"HeyNova/{rel_arc}")
+            else:
+                zf.write(out_bin, arcname="HeyNova/HeyNova.exe")
+            zf.writestr(
+                "HeyNova/README-PORTABLE.txt",
+                "HeyNova Portable Edition\n\nDouble-click HeyNova.exe inside this folder to launch directly without installing.\n"
+                "Your preferences and local memories are stored safely in %LOCALAPPDATA%\\HeyNova.\n",
+            )
+        print(f"Portable ZIP created: {zip_path} ({zip_path.stat().st_size:,} bytes)")
+
+    print(f"\nBuild complete! Output: {out_bin}")
+    return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build protected HeyNova executable")
+    parser = argparse.ArgumentParser(description="Build protected HeyNova distribution")
     parser.add_argument("--nuitka", action="store_true", help="Compile all Python modules to native C++ via Nuitka")
-    parser.add_argument("--onedir", action="store_true", help="Build directory bundle instead of single HeyNova.exe")
+    parser.add_argument("--onedir", action="store_true", help="Build directory bundle (default)")
+    parser.add_argument("--onefile", action="store_true", help="Force single-file packed binary instead of --onedir")
+    parser.add_argument("--lite", action="store_true", help="Build lightweight edition without heavy local ONNX models")
+    parser.add_argument("--portable", action="store_true", help="Also package a Portable ZIP archive (Windows)")
     args = parser.parse_args()
 
+    use_onedir = not args.onefile
     ico_path = ensure_logo_ico()
     if args.nuitka:
-        return _build_nuitka(ico_path)
-    return _build_pyinstaller(ico_path, onedir=args.onedir)
+        return _build_nuitka(ico_path, onefile=args.onefile)
+    return _build_pyinstaller(ico_path, onedir=use_onedir, lite=args.lite, portable=args.portable)
 
 
 if __name__ == "__main__":

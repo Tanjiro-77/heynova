@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import random
 import re
 import subprocess
 import time
@@ -11,12 +12,14 @@ import urllib.parse
 import webbrowser
 from dataclasses import dataclass
 
-from heynova import apex_tools, beast_tools, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, ultra_tools, word_live
+from heynova import apex_tools, beast_tools, browser_cdp, coding_tools, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools, word_live
 from heynova.agent import NovaAgent
 from heynova.llm import LocalLLM
+from heynova.rag_brain import get_semantic_brain
 from heynova.screen import capture_screen_png_b64, save_screenshot
 from heynova.skills import fetch_weather, is_spotify_installed, open_spotify_search
 from heynova.storage import LocalStore
+from heynova.undo_vault import get_undo_vault
 from heynova.voice import VoicePlayer
 from heynova.win_target import (
     VK_MEDIA_NEXT_TRACK,
@@ -177,6 +180,16 @@ class CommandRouter:
         hud_cb=None,
         on_language_changed=None,
         standby_cb=None,
+        highlight_cb=None,
+        thank_you_cb=None,
+        emote_cb=None,
+        step_cb=None,
+        meeting_cb=None,
+        pocket_cb=None,
+        mcp_mgr=None,
+        abort_event=None,
+        cdp_port: int = 9222,
+        rag_folders: list[str] | None = None,
     ) -> None:
         self.store = store
         self.voice = voice
@@ -189,6 +202,16 @@ class CommandRouter:
         self.hud_cb = hud_cb
         self.on_language_changed = on_language_changed
         self.standby_cb = standby_cb
+        self.highlight_cb = highlight_cb
+        self.thank_you_cb = thank_you_cb
+        self.emote_cb = emote_cb
+        self.step_cb = step_cb
+        self.meeting_cb = meeting_cb
+        self.pocket_cb = pocket_cb
+        self.mcp_mgr = mcp_mgr
+        self.abort_event = abort_event
+        self.cdp_port = cdp_port
+        self.rag_folders = list(rag_folders or ["documents", "desktop"])
         self.user_title = ""
         self.language = "auto"
         self.agent = NovaAgent(
@@ -198,6 +221,14 @@ class CommandRouter:
             music_player=music_player,
             focus_cb=focus_cb,
             hud_cb=hud_cb,
+            highlight_cb=highlight_cb,
+            step_cb=step_cb,
+            meeting_cb=meeting_cb,
+            pocket_cb=pocket_cb,
+            mcp_mgr=mcp_mgr,
+            abort_event=abort_event,
+            cdp_port=cdp_port,
+            rag_folders=self.rag_folders,
         )
         self._active_routines: set[str] = set()
         self._chat_history: list[dict[str, str]] = self._load_persistent_history()
@@ -224,6 +255,34 @@ class CommandRouter:
         self._chat_history.append({"role": "user", "content": user_text})
         self._chat_history.append({"role": "assistant", "content": reply_text})
         self._chat_history = self._chat_history[-56:]
+
+    def _emit_emote(
+        self,
+        emotion: str,
+        duration_ms: int = 4000,
+        caption: str = "",
+        open_stage: bool = False,
+        pin_stage: bool = False,
+    ) -> None:
+        if self.emote_cb is not None:
+            self.emote_cb(emotion, duration_ms, caption, open_stage, pin_stage)
+        elif emotion == "love" and self.thank_you_cb is not None:
+            self.thank_you_cb()
+
+    def _speak_with_emote(self, text: str, emotion: str, min_ms: int = 3800) -> None:
+        """Speak text and trigger the EMO face animation synchronously right when audio begins."""
+        if not self.voice.enabled:
+            self._emit_emote(emotion, duration_ms=min_ms)
+            return
+        fired = {"ok": False}
+
+        def _on_start(_spoken: str, dur_s: float) -> None:
+            fired["ok"] = True
+            self._emit_emote(emotion, duration_ms=max(min_ms, int(dur_s * 1000) + 1200))
+
+        queued = self.voice.speak_text(text, on_audio_start=_on_start)
+        if not queued and not fired["ok"]:
+            self._emit_emote(emotion, duration_ms=min_ms)
 
     def execute(self, spoken: str) -> CommandResult:
         raw = spoken.strip()
@@ -307,7 +366,222 @@ class CommandRouter:
                 self.standby_cb()
             return CommandResult(True, reply)
 
-        # 0. Creator / Identity
+        # 0. Creator / Identity, Warm Praise ("you are best"), & EMO Interactive Expressions
+        praise_exact = {
+            "thank you", "thanks", "thank you nova", "thanks nova", "thank u", "ty",
+            "good job", "well done", "nice job", "you are awesome", "you're awesome",
+            "you are best", "you're the best", "you are the best", "u r best", "u r the best",
+            "you are amazing", "you're amazing", "you are smart", "you're so smart",
+            "love you", "love you nova", "i love you", "i love you nova",
+            "so cute", "you are cute", "you're cute", "good bot", "good girl", "good boy",
+            "dil jeet liya", "maza aa gaya", "shukriya", "धन्यवाद", "शुक्रिया", "ありがとう",
+        }
+        praise_rx = re.search(
+            r"\b(?:you(?:'?re|\s+are)\s+(?:the\s+)?(?:best|awesome|amazing|wonderful|brilliant|cute|sweet|great|genius|fantastic|incredible|lovely)"
+            r"|u\s+r\s+(?:the\s+)?(?:best|awesome|amazing)"
+            r"|best\s+(?:assistant|ai|bot|friend|companion)"
+            r"|(?:i\s+)?love\s+(?:you|u)(?:\s+nova)?)\b",
+            clean_phrase,
+        )
+        if clean_phrase in praise_exact or praise_rx:
+            title_suffix = f", {self.user_title.title()}" if self.user_title else ""
+            reply = f"Aww, thank you{title_suffix}! You're the best too, always here for you!"
+            self._speak_with_emote(reply, "love", min_ms=4800)
+            return CommandResult(True, reply)
+
+        if clean_phrase in {"high five", "give me a high five", "boom", "celebrate", "party time"}:
+            self._emit_emote("celebrate", duration_ms=4200, open_stage=False)
+            self.voice.sing_melody("celebrate")
+            return CommandResult(True, "High five! Boom!")
+
+        if clean_phrase in {"pet", "pet nova", "head pat", "pat pat"}:
+            reply = "Hehe, thank you for the head pats!"
+            self._speak_with_emote(reply, "shy", min_ms=4200)
+            return CommandResult(True, reply)
+
+        if clean_phrase in {"dance", "dance for me", "party mode", "disco", "do a dance", "vibe"}:
+            self._emit_emote("dancing", duration_ms=9000, open_stage=False)
+            self.voice.sing_melody("nova_theme")
+            return CommandResult(True, "Dancing to the beat!")
+
+        if clean_phrase in {"breathe with me", "breathing exercise", "help me relax", "calm down", "meditate"}:
+            reply = "Follow the glowing circle on my screen. Breathe in slowly, hold softly, and breathe out."
+            self._speak_with_emote(reply, "breathe", min_ms=16000)
+            return CommandResult(True, reply)
+
+        if clean_phrase in {"wink left", "left wink"}:
+            reply = "Winking left!"
+            self._speak_with_emote(reply, "wink_left", min_ms=3400)
+            return CommandResult(True, reply)
+
+        if clean_phrase in {"wink right", "right wink"}:
+            reply = "Winking right!"
+            self._speak_with_emote(reply, "wink_right", min_ms=3400)
+            return CommandResult(True, reply)
+
+        if clean_phrase in {"look left", "look to the left"}:
+            self._speak_with_emote("Looking left.", "look_left", min_ms=3400)
+            return CommandResult(True, "Looking left.")
+
+        if clean_phrase in {"look right", "look to the right"}:
+            self._speak_with_emote("Looking right.", "look_right", min_ms=3400)
+            return CommandResult(True, "Looking right.")
+
+        if clean_phrase in {"look up", "look at the ceiling"}:
+            self._speak_with_emote("Looking up.", "look_up", min_ms=3400)
+            return CommandResult(True, "Looking up.")
+
+        if clean_phrase in {"look down", "look at the desk"}:
+            self._speak_with_emote("Looking down.", "look_down", min_ms=3400)
+            return CommandResult(True, "Looking down.")
+
+        if clean_phrase in {"blow a kiss", "kiss me", "muah"}:
+            self._speak_with_emote("Muah!", "kiss", min_ms=4000)
+            return CommandResult(True, "Muah!")
+
+        if clean_phrase in {"hug me", "need a hug", "give me a hug"}:
+            self._speak_with_emote("Sending you a warm virtual hug!", "hug", min_ms=4400)
+            return CommandResult(True, "Sending you a warm virtual hug!")
+
+        if clean_phrase in {"laser eyes", "pew pew", "shoot lasers"}:
+            self._speak_with_emote("Laser eyes activated!", "laser", min_ms=4200)
+            return CommandResult(True, "Laser eyes activated!")
+
+        if clean_phrase in {"demon eyes", "evil mode", "villain mode"}:
+            self._speak_with_emote("Muhahaha! Demon eyes on.", "demon", min_ms=4200)
+            return CommandResult(True, "Demon eyes activated!")
+
+        if clean_phrase in {"hacker mode", "matrix mode", "coding mode"}:
+            self._speak_with_emote("Accessing the matrix.", "hacker", min_ms=4400)
+            return CommandResult(True, "Hacker mode enabled.")
+
+        if clean_phrase in {"hero mode", "superhero", "save the day"}:
+            self._speak_with_emote("Hero protocol engaged!", "hero", min_ms=4200)
+            return CommandResult(True, "Hero protocol engaged!")
+
+        if clean_phrase in {"play dead", "game over", "knockout"}:
+            self._speak_with_emote("System down... just kidding!", "ko", min_ms=4000)
+            return CommandResult(True, "System down... just kidding!")
+
+        if clean_phrase in {"peekaboo", "peek a boo", "hide"}:
+            self._speak_with_emote("Peekaboo! I see you.", "peek", min_ms=4000)
+            return CommandResult(True, "Peekaboo!")
+
+        if clean_phrase in {"coffee time", "need coffee", "recharge me"}:
+            self._speak_with_emote("Recharging energy now.", "coffee", min_ms=4200)
+            return CommandResult(True, "Recharging with coffee.")
+
+        if clean_phrase in {"scan mode", "scan the room", "radar mode"}:
+            self._speak_with_emote("Scanning environment.", "radar", min_ms=4400)
+            return CommandResult(True, "Radar scan running.")
+
+        if clean_phrase in {"i have an idea", "eureka", "bright idea"}:
+            self._speak_with_emote("Ooh, tell me your idea!", "idea", min_ms=4000)
+            return CommandResult(True, "Ooh, tell me your idea!")
+
+        if clean_phrase in {"i am dizzy", "spin around"}:
+            self._speak_with_emote("Whoa, everything is spinning!", "dizzy", min_ms=4200)
+            return CommandResult(True, "Whoa, spinning!")
+
+        if clean_phrase in {"achoo", "sneeze", "i am sick"}:
+            self._speak_with_emote("Bless you! Hope you feel better soon.", "sick", min_ms=4400)
+            return CommandResult(True, "Bless you!")
+
+        if clean_phrase in {"you are on fire", "fire mode", "be epic", "that is fire"}:
+            self._speak_with_emote("We are on fire today!", "fire", min_ms=4200)
+            return CommandResult(True, "On fire!")
+
+        if clean_phrase in {"show me the money", "money eyes", "i feel rich"}:
+            self._speak_with_emote("Cha-ching! Looking wealthy.", "money", min_ms=4200)
+            return CommandResult(True, "Cha-ching!")
+
+        m_mood = re.match(
+            r"^(?:show\s+(?:me\s+)?(?:a\s+|your\s+)?|make\s+a\s+|act\s+|be\s+|look\s+|emote\s+)(love|heart|happy|glee|excited|sad|despair|worried|scared|angry|furious|annoyed|skeptic|suspicious|bored|unimpressed|focused|awe|shy|blush|cool|swag|sleepy|tired|surprised|shocked|wink|confused|magic|smart|celebrate|party|dance|sing|sunny|rain|snow|battery|warning|dizzy|hypnotized|laser|demon|evil|hacker|matrix|hero|kiss|hug|laugh_cry|rofl|ko|dead|money|rich|fire|sick|zombie|trophy|champion|curious_tilt|peek|idea|coffee|radar)\b(?:\s+face)?$",
+            clean_phrase,
+        )
+        if m_mood:
+            m_key = m_mood.group(1)
+            norm = {
+                "shocked": "surprised", "party": "dancing", "dance": "dancing", "sing": "singing",
+                "tired": "bored", "blush": "shy", "swag": "cool", "laugh": "glee", "smart": "magic",
+                "heart": "love", "evil": "demon", "matrix": "hacker", "rofl": "laugh_cry",
+                "dead": "ko", "rich": "money", "zombie": "sick", "champion": "trophy",
+            }.get(m_key, m_key)
+            reply = f"Here is my {norm.replace('_', ' ')} expression!"
+            self._speak_with_emote(reply, norm, min_ms=4500)
+            return CommandResult(True, reply)
+
+        # EMO Singing Engine ("sing a song", "can you sing a song", "sing happy birthday", or named track like "sing shape of you")
+        sing_phrase = re.sub(
+            r"^(?:(?:hey|ok|okay)\s+)?(?:nova\s+)?(?:(?:can|could|will|would)\s+you\s+|please\s+|just\s+)*",
+            "",
+            clean_phrase,
+        )
+        sing_phrase = re.sub(r"\s+please$", "", sing_phrase).strip()
+        m_sing = re.match(
+            r"^(?:sing(?:\s+me)?|hum|gaana\s+(?:gao|sunao))(?:\s+(?:a|any|some)\s+song|\s+me\s+(?:a|any|some)\s+song)?(?:\s+(about)\s+(.+)|\s+(?:for\s+me\s+|of\s+)?(.+))?$",
+            sing_phrase,
+        )
+        if m_sing or sing_phrase in {"sing", "sing a song", "sing something", "sing for me", "sing me a song", "sing any song"}:
+            is_about = bool(m_sing and m_sing.group(1))
+            topic = ((m_sing.group(2) or m_sing.group(3) or "") if m_sing else "").strip()
+            if "birthday" in topic or "birthday" in sing_phrase:
+                self._emit_emote("singing", duration_ms=11000, open_stage=False)
+                self.voice.sing_melody("birthday")
+                return CommandResult(True, "Singing Happy Birthday for you!")
+            if "twinkle" in topic or "star" in topic:
+                self._emit_emote("singing", duration_ms=13000, open_stage=False)
+                self.voice.sing_melody("twinkle")
+                return CommandResult(True, "Singing Twinkle Twinkle Little Star!")
+            if "lullaby" in topic or "sleep" in topic:
+                self._emit_emote("singing", duration_ms=12000, open_stage=False)
+                self.voice.sing_melody("lullaby")
+                return CommandResult(True, "Singing a soothing Starlight Lullaby.")
+            if is_about and topic and self.llm.is_online():
+                lyrics = self.llm.chat(
+                    "Write 4 short cheerful rhyming song lines on the requested topic. Zero markdown, zero emojis, no preamble.",
+                    f"Write 4 short song lines about {topic}.",
+                    max_tokens=160,
+                )
+                if lyrics:
+                    self._speak_with_emote(lyrics, "singing", min_ms=6500)
+                    return CommandResult(True, lyrics)
+            if topic and topic not in {"song", "a song", "any song", "some song", "something", "me", "for me", "robot", "nova", "robot song"}:
+                if self.music_player is not None:
+                    ok_m, m_msg = self.music_player.play_query(topic)
+                    if ok_m:
+                        self._emit_emote("singing", duration_ms=24000, open_stage=False)
+                        return CommandResult(True, m_msg)
+            self._emit_emote("singing", duration_ms=12000, open_stage=False)
+            self.voice.sing_melody("nova_theme")
+            return CommandResult(True, "Singing Nova's Happy Robot Serenade!")
+
+        if clean_phrase in {"flip a coin", "toss a coin", "coin flip"}:
+            res_coin = random.choice(["Heads", "Tails"])
+            reply = f"It landed on {res_coin}!"
+            self._speak_with_emote(reply, "wink", min_ms=3400)
+            return CommandResult(True, reply)
+
+        if clean_phrase in {"roll a dice", "roll a die", "roll dice"}:
+            roll = random.randint(1, 6)
+            reply = f"You rolled a {roll}!"
+            self._speak_with_emote(reply, "celebrate", min_ms=3400)
+            return CommandResult(True, reply)
+
+        m_rps = re.match(r"^(?:play\s+rock\s+paper\s+scissors(?:\s+i\s+choose)?|i\s+choose)\s+(rock|paper|scissors)$", clean_phrase)
+        if m_rps or clean_phrase in {"rock paper scissors", "play rock paper scissors"}:
+            user_pick = m_rps.group(1) if m_rps else random.choice(["rock", "paper", "scissors"])
+            nova_pick = random.choice(["rock", "paper", "scissors"])
+            if user_pick == nova_pick:
+                emo_rps, outcome = "surprised", "It's a tie!"
+            elif (user_pick, nova_pick) in {("rock", "scissors"), ("paper", "rock"), ("scissors", "paper")}:
+                emo_rps, outcome = "glee", "You win! Nice play!"
+            else:
+                emo_rps, outcome = "cool", "I win this round!"
+            msg = f"You picked {user_pick}, I picked {nova_pick}. {outcome}"
+            self._speak_with_emote(msg, emo_rps, min_ms=4000)
+            return CommandResult(True, msg)
+
         if any(
             phrase in low
             for phrase in (
@@ -461,7 +735,9 @@ class CommandRouter:
             m_city = re.search(r"weather\s+(?:in|for|at)\s+(.+)$", low)
             city = m_city.group(1).strip() if m_city else ""
             ok, msg = fetch_weather(city)
-            self.voice.speak_text(msg)
+            ml = msg.lower()
+            w_emo = "weather_rain" if any(k in ml for k in ("rain", "drizzle", "shower", "storm")) else ("weather_snow" if any(k in ml for k in ("snow", "frost", "blizzard", "sleet")) else "weather_sun")
+            self._speak_with_emote(msg, w_emo, min_ms=4200)
             return CommandResult(ok, msg)
         if low in {"next", "next song", "next track", "skip"}:
             if self.music_player is not None and self.music_player.is_active():
@@ -540,7 +816,7 @@ class CommandRouter:
                 txt = f"{'Charging' if plugged else 'On battery'} • {pct}%"
                 if self.hud_cb is not None:
                     self.hud_cb("power", txt, pct / 100.0)
-                self.voice.speak_text(txt)
+                self._speak_with_emote(txt, "battery", min_ms=3600)
                 return CommandResult(True, txt)
 
         # 3b. Now Playing & Teleprompter
@@ -1127,10 +1403,18 @@ class CommandRouter:
             self.voice.speak_text(tr_msg)
             return CommandResult(ok_t, tr_msg)
 
-        if low in {"tell me a joke", "joke", "say a joke", "motivate me", "daily quote", "give me a quote", "coding tip", "dev tip"}:
-            kind = "joke" if "joke" in low else ("tip" if "tip" in low else "quote")
-            msg = mega_tools.get_daily_spark(kind)
-            self.voice.speak_text(msg)
+        if clean_phrase in {"tell me a joke", "crack a joke", "crack a funny joke", "make me laugh", "joke", "say a joke", "motivate me", "daily quote", "give me a quote", "coding tip", "dev tip"}:
+            kind = "joke" if ("joke" in clean_phrase or "laugh" in clean_phrase) else ("tip" if "tip" in clean_phrase else "quote")
+            msg = ""
+            if kind == "joke" and self.llm.is_online():
+                msg = self.llm.chat(
+                    "Tell one short, super funny original joke (1-2 sentences, plain text, no markdown, no emojis).",
+                    raw,
+                    max_tokens=100,
+                ) or ""
+            if not msg:
+                msg = mega_tools.get_daily_spark(kind)
+            self._speak_with_emote(msg, "glee" if kind == "joke" else "happy", min_ms=4200)
             return CommandResult(True, msg)
 
         # 7e. Hyper Suite Commands (Wi-Fi QR, Specs, OCR, Audio Export, Bookmarks, Journal, Dev Toolkit, Backup)
@@ -1402,6 +1686,147 @@ class CommandRouter:
             self.voice.speak_text(math_msg)
             return CommandResult(True, math_msg)
 
+        # 7b. Windows UI Automation: Show me where / Click / Tick / Fill in active window
+        m_where = re.match(
+            r"^(?:show\s+me\s+where\s+(?:the\s+)?(.+?)(?:\s+is)?|where(?:'s|\s+is)\s+(?:the\s+)?(.+?)|highlight\s+(?:the\s+)?(.+))\??$",
+            low,
+        )
+        if m_where:
+            target = (m_where.group(1) or m_where.group(2) or m_where.group(3) or "").strip()
+            if target and not re.match(r"^(?:my\s+)?(?:files?|folders?|mouse|cursor|file|heynova)\b", target):
+                ok_loc, el, err_loc = uia_tools.locate_ui_element(target)
+                if ok_loc and el is not None:
+                    if self.highlight_cb is not None:
+                        self.highlight_cb(el.x, el.y, el.w, el.h, el.name or el.control_type)
+                    msg = f'Highlighted "{el.name or target}" in the active window.'
+                    self.voice.speak_text(msg)
+                    return CommandResult(True, msg)
+                # Fall through to Vision agent if not found in UIA tree (e.g. canvas/image-only UI)
+
+        m_fill = re.match(
+            r"^(?:fill(?:\s+in)?|enter)\s+(?:my\s+)?(.+?)\s+(?:as|with|to)\s+(.+)$",
+            raw.strip(),
+            re.IGNORECASE,
+        )
+        if m_fill:
+            fld, val = m_fill.group(1).strip(), m_fill.group(2).strip()
+            f_res = uia_tools.fill_ui_element(fld, val)
+            if f_res.get("ok"):
+                msg = f'Filled "{f_res.get("field")}" cleanly.'
+                self.voice.speak_text(msg)
+                return CommandResult(True, msg)
+            if f_res.get("blocked"):
+                msg = str(f_res.get("reason"))
+                self.voice.speak_text(msg)
+                return CommandResult(False, msg)
+
+        m_click = re.match(
+            r"^(?:click|tap|tick|check|select|choose)\s+(?:on\s+)?(?:the\s+)?(.+)$",
+            low,
+        )
+        if m_click:
+            target = m_click.group(1).strip()
+            if target and not re.match(r"^(?:disk|battery|port|wifi|wi-fi|internet|github|bluetooth|services|updates)\b", target):
+                c_res = uia_tools.click_ui_element(target)
+                if c_res.get("ok"):
+                    msg = f'Clicked "{c_res.get("clicked")}".'
+                    self.voice.speak_text(msg)
+                    return CommandResult(True, msg)
+                if c_res.get("blocked"):
+                    el = c_res.get("element")
+                    if isinstance(el, dict) and self.highlight_cb is not None:
+                        self.highlight_cb(int(el["x"]), int(el["y"]), int(el["w"]), int(el["h"]), str(el.get("name") or "Confirm manually"))
+                    msg = str(c_res.get("reason"))
+                    self.voice.speak_text(msg)
+                    return CommandResult(False, msg)
+
+        if low in {
+            "undo",
+            "undo that",
+            "undo last action",
+            "undo what you just did",
+            "rollback last action",
+        }:
+            u_res = get_undo_vault().undo_last()
+            msg = str(u_res.get("message") or u_res.get("error") or "Undo completed.")
+            self.voice.speak_text(msg)
+            return CommandResult(bool(u_res.get("ok")), msg)
+
+        if low in {"start meeting copilot", "meeting copilot", "listen to meeting", "start lecture copilot"}:
+            if self.meeting_cb is not None:
+                mr = self.meeting_cb("start", "")
+                msg = str(mr.get("message") or mr.get("error") or "Meeting Copilot started.")
+                self.voice.speak_text(msg)
+                return CommandResult(bool(mr.get("ok")), msg)
+
+        if low in {"stop meeting copilot", "summarize meeting", "end meeting copilot"}:
+            if self.meeting_cb is not None:
+                mr = self.meeting_cb("stop", "")
+                msg = str(mr.get("summary") or mr.get("message") or "Meeting Copilot stopped.")
+                self.voice.speak_text(msg[:320])
+                return CommandResult(bool(mr.get("ok", True)), msg)
+
+        if low in {"start pocket remote", "pair phone", "pocket remote", "phone remote"}:
+            if self.pocket_cb is not None:
+                pr = self.pocket_cb("start")
+                if pr.get("ok"):
+                    msg = f"Pocket Remote active at {pr.get('url')} (PIN: {pr.get('pin')}). Scan the QR code!"
+                else:
+                    msg = str(pr.get("error") or "Could not start Pocket Remote.")
+                self.voice.speak_text(msg)
+                return CommandResult(bool(pr.get("ok")), msg)
+
+        if low in {"stop pocket remote", "stop phone remote"}:
+            if self.pocket_cb is not None:
+                self.pocket_cb("stop")
+                msg = "Pocket Remote stopped."
+                self.voice.speak_text(msg)
+                return CommandResult(True, msg)
+
+        if low in {"index second brain", "index my documents", "index my files", "index my desktop"}:
+            folders = ["desktop"] if "desktop" in low else (self.rag_folders or ["documents", "desktop"])
+            brain = get_semantic_brain()
+            ir = brain.index_folders(folders)
+            brain.sync_store(self.store)
+            msg = f"Indexed {ir.get('indexed_files', 0)} file(s) ({ir.get('chunks', 0)} total chunks in Second Brain)."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {"list browser tabs", "open browser tabs"}:
+            bt = browser_cdp.list_tabs(port=self.cdp_port)
+            if bt.get("ok"):
+                tabs = list(bt.get("tabs") or [])
+                msg = "Open tabs: " + "; ".join(f"{t['title'][:36]} ({t['url'][:40]})" for t in tabs[:6]) if tabs else "No open CDP tabs found."
+                self.voice.speak_text(msg[:260])
+                return CommandResult(True, msg)
+
+        if low in {
+            "turn off visual cursor",
+            "hide visual cursor",
+            "hide ghost cursor",
+            "turn off live typing",
+        }:
+            from heynova.live_visuals import set_visual_actions_enabled
+
+            set_visual_actions_enabled(False)
+            msg = "Live Ghost Cursor and visual typing preview hidden."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
+        if low in {
+            "turn on visual cursor",
+            "show visual cursor",
+            "show ghost cursor",
+            "turn on live typing",
+        }:
+            from heynova.live_visuals import emit_visual_event, set_visual_actions_enabled
+
+            set_visual_actions_enabled(True)
+            emit_visual_event("acting", status="idle", doing="Live Ghost Cursor enabled", not_doing="Idle until you run an action")
+            msg = "Live Ghost Cursor and typing transparency HUD enabled."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
+
         # 8. Agentic PC + File Control & Conversational AI (Gemini + Local Unlimited fallback)
         memories = [m.fact for m in self.store.list_memories(limit=150)]
         recalled = self.store.search_history(raw, limit=12)
@@ -1415,8 +1840,46 @@ class CommandRouter:
         )
 
         if reply:
-            self.voice.speak_text(reply)
+            m_tag = re.match(r"^\s*\[EMOTE:([a-zA-Z_]+)\]\s*", reply)
+            emo_tag = ""
+            if m_tag:
+                emo_tag = m_tag.group(1).lower()
+                reply = reply[m_tag.end() :].strip()
+            elif any(w in reply.lower() for w in ("sorry", "unfortunately", "could not", "failed")):
+                emo_tag = "sad"
+            elif any(w in reply.lower() for w in ("created ", "powerpoint", "excel", "workbook", "built ", "scaffolded")):
+                emo_tag = "celebrate"
+            if emo_tag:
+                self._speak_with_emote(reply, emo_tag, min_ms=3600)
+            else:
+                self.voice.speak_text(reply)
             return CommandResult(True, reply)
+
+        m_word_doc = re.match(
+            r"^(?:make|create|write)\s+(?:a\s+)?word\s+(?:file|doc|document)(?:\s+(?:about|on|for)\s+(.+))?$",
+            low,
+        )
+        if m_word_doc:
+            topic = (m_word_doc.group(1) or "Notes Document").strip()
+            wd = ultra_tools.create_word_document(
+                title=topic.title(),
+                sections=[
+                    {
+                        "heading": f"Overview: {topic.title()}",
+                        "body": f"Word document drafted by HeyNova for '{topic}'.",
+                        "bullets": [
+                            "Created natively as a styled Microsoft Word (.docx) document",
+                            "Live typewriter preview streamed while generating",
+                            "Ready for editing and sharing",
+                        ],
+                    }
+                ],
+                live_typing=True,
+            )
+            if wd.get("ok"):
+                msg = f"Typed and opened Word document: {wd['path']}"
+                self.voice.speak_text(msg)
+                return CommandResult(True, msg)
 
         self.voice.play_cue("cannot")
         reason = self.llm.last_error or "AI engine is not configured. Open Settings to add a Gemini key or connect Ollama."

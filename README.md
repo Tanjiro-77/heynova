@@ -1,13 +1,14 @@
 <div align="center">
 
-<img src="./logo.png" alt="HeyNova Logo" width="110" />
+<img src="./logo.png" alt="HeyNova Logo" width="118" />
 
-# HeyNova
+# HeyNova v2.0.0
 
-**The expressive, multilingual Windows AI assistant that lives in your top notch.**
+**The expressive, multilingual 3D-inspired AI desktop assistant that lives in your notch.**
 
-[![Version](https://img.shields.io/badge/version-v1.2.3-38bdf8?style=for-the-badge)](https://github.com/Tanjiro-77/heynova)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0ea5e9?style=for-the-badge)](#installation)
+[![Version](https://img.shields.io/badge/version-v2.0.0-22e8ff?style=for-the-badge)](https://github.com/Tanjiro-77/heynova)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%E2%80%A2%20macOS%20%E2%80%A2%20Linux-0ea5e9?style=for-the-badge)](#installation--all-9-editions)
+[![Tools](https://img.shields.io/badge/tools-152%2B%20OS%20%26%20Office%20Tools-818cf8?style=for-the-badge)](#what-makes-v200-special)
 [![Languages](https://img.shields.io/badge/languages-16%2B%20Supported-a855f7?style=for-the-badge)](#multilingual-voice--live-word-sync)
 [![Privacy](https://img.shields.io/badge/privacy-100%25%20Local%20Storage-10b981?style=for-the-badge)](#local-first-privacy)
 
@@ -19,39 +20,42 @@ Built by **[Arnav Khari](#creator)**
 
 ## Why HeyNova?
 
-HeyNova turns the top edge of your Windows screen into a living **60 FPS Dynamic Notch** (or detachable floating Island) that listens, thinks, speaks, writes live inside Microsoft Word, builds Office documents, controls Windows apps, and keeps your personal memories privately on your own PC.
+HeyNova turns the top edge of your screen into a living **60 FPS Cozmo/OLED Dynamic Notch** (or detachable floating **Dynamic Island**) that tracks your cursor, reacts with **58 expressive emotions**, listens & speaks in **16+ languages**, streams answers live into **Microsoft Word**, generates styled **PowerPoint / Excel / PDF** files, automates apps & browsers via **Autonomous Computer Use + Browser CDP**, captures meetings with **Meeting Copilot**, searches your PC with **Local Second-Brain Semantic RAG**, and keeps every memory privately on your own machine.
 
 ---
 
-## Signature Highlights
+## What Makes v2.0.0 Special
 
-### 5-Stage Interactive Onboarding & Branded Windows Setup
-* **Live Interactive Showcase (`setup_wizard.py`):** 60 FPS cross-fade onboarding with a clickable 5-stage stepper bar and 7 interactive Notch capability pills (*Meet Nova*, *Smart Peek*, *Float Pill*, *Voice*, *Office & Code*, *Live Music*, *Dictate*).
-* **Live Notch & Voice Personalization:** Preview **Notch** vs **Dynamic Island**, 9 body colors, and 5 glowing eye colors in real time, choose how Nova addresses you (*No Title* / *Sir* / *Ma'am*), pick from 16+ languages, and test spoken voice samples.
-* **Real-Time Microphone Studio & Privacy Gate:** 22-bar live `sounddevice` input visualizer with signal detection check, wake-word & Windows startup toggles, and interactive Terms & Privacy notice.
-* **Smart PC-Aware AI Brain Setup:** Visual mode selector (*Hybrid Zero-Limit*, *100% Local Offline*, *Gemini Cloud Only*) with automatic RAM/Disk/GPU detection, 1-click Ollama + model installer, multi-key Gemini rotation, and latency-timed connection tester.
-* **First-Launch Notch Handoff:** Completing setup immediately docks HeyNova at the top of your screen with a spoken & visual welcome card.
+### Living Cozmo OLED Notch, 58 Emotions & Look Studio
+* **60 FPS QPainter OLED Face (`pill.py`):** Glowing rounded Cozmo-style block eyes with phosphor halos, natural upper-eyelid blinks, single-eye winks, cursor tracking, and a **head-patting gesture** (move cursor back & forth across the notch for heart eyes & particles).
+* **58 Built-In Expressions & 9 Outfits:** Reacts with `love`, `singing`, `dancing`, `celebrate`, `sleepy`, `idea`, `hacker`, `fire`, `magic`, and more &mdash; plus wearable outfits (`headphones`, `shades`, `glasses`, `bow`, `cat_ears`, `crown`, `halo`, `party_hat`) and seasonal looks.
+* **Live Look Customizer & Menu Grid:** Toggle **Notch vs Dynamic Island**, **9 chassis themes**, **8 glowing eye swatches**, **6 song-bar visualizers** (`Wave`, `Line`, `Pixels`, `Bars`, `Spark`, `Hearts`), **Standby sleep** (`"Hey Nova"` wake recovery), and the 13-tile quick launcher.
 
-### Dynamic Notch HUD, Standby Mode, Searchable Dashboard & Customizer
-* **Expressive Living Eyes & Standby Sleep:** Smooth cursor-tracking eyes, serene upper-eyelid blinks & single-eye winks, status pill badge (`READY` / `LISTENING` / `THINKING` / `SPEAKING`), **Standby sleep mode** with instant `"Hey Nova"` wake-word recovery, 1-click quick-action chips, `↑/↓` Spotlight Type Bar command history, copy feedback, and hover-pause reply drawer.
-* **Searchable Dashboard (HeyNova Hub):** Filter across **Tasks**, **Notes**, **Habits**, **Routines**, **Snippets**, **Memories**, **Chat History**, and **Clipboard Log** with live count pills and inline toggle/complete/delete controls.
-* **Right-Click Menu Grid & Look Panel:** Open the 13-tile quick launcher or customize **Shape** (`Notch` / `Island`), **Colour** (9 dark themes), **Eyes** (5 glowing colors), **Song bar** (`Wave`, `Line`, `Pixels`, `Bars`, `Spark`, `Hearts`), **In the bar** (`Bars`, `Dots`, `Off`), and **Behind music** (`Album colours`, `Plain`).
+### Autonomous Computer Use, Browser CDP & Live Ghost Cursor
+* **Observe &rarr; Plan &rarr; Act &rarr; Verify (`computer_use.py`):** Multi-step autonomous desktop & browser execution with built-in destructive-action guardrails (blocks unsafe pay/send/delete clicks).
+* **Chrome / Edge DevTools Protocol (`browser_cdp.py`):** Live DOM reading, element clicking, input filling, scrolling, and multi-tab control directly in Chrome or Microsoft Edge.
+* **Windows UI Automation & Live Visuals (`uia_tools.py`, `live_visuals.py`):** Smooth Ghost Cursor trajectories, visual spotlight rings, and Doing/Not-Doing HUD overlays.
+
+### Meeting Copilot, Second-Brain RAG & Pocket Remote
+* **Real-Time Meeting & Lecture Copilot (`meeting_copilot.py`):** Loopback + mic audio capture with rolling transcription, live Q&A, and action-item extraction.
+* **Local Second-Brain Semantic RAG (`rag_brain.py`):** Fast semantic vector search across local PC files, Notes, Memories, Chat History, and Clipboard History.
+* **Pocket Remote (`pocket_remote.py`):** Pair your phone over local Wi-Fi via **QR / PIN** to send remote voice/text commands, beam notes, or act as a presentation slide clicker.
+* **Atomic Undo Vault & Automations (`undo_vault.py`, `automations.py`):** Reversible file edits, batch renames, folder cleanup rollbacks, plus event-driven schedule, folder-watcher, app-launch, and battery automations.
+* **MCP Client, MCP Server & Outlook COM (`mcp_client.py`, `mcp_server.py`):** Connect external stdio/HTTP MCP servers, read/send via Windows Outlook COM, or expose HeyNova tasks, notes & memories over stdio JSON-RPC 2.0.
 
 ### Hybrid Unlimited AI Engine (Local Ollama + Multi-Key Gemini)
-* **Hardware-Aware Setup:** Automatically checks RAM, free disk space, and NVIDIA GPU VRAM during setup/Settings and recommends the best local Ollama model for your PC (or seamlessly defaults to Gemini on lightweight laptops).
-* **Zero-Limit Automatic Fallback:** Rotates across multiple Gemini API keys and models automatically, and falls back smoothly to local **Ollama / OpenAI-compatible** models + local **ONNX ASR** speech recognition if cloud quotas run out.
-* **Full Tool Calling Everywhere:** All 120+ PC, Office, Coding, and Utility tools work identically across both Google Gemini and local AI models.
+* **5-Stage Interactive Onboarding (`setup_wizard.py`):** Scans your RAM, free disk space, and NVIDIA GPU VRAM automatically, installs local **Ollama** models in 1 click, provides a 22-bar live microphone level meter, and lets you test Notch Look & voice samples before launching.
+* **Zero-Limit Fallback:** Automatically rotates across multiple Gemini API keys and models, and falls back smoothly to local **Ollama / OpenAI-compatible** models + local **ONNX Parakeet ASR** & **Silero VAD**.
+* **152 Tools Everywhere (`agent.py`):** All 152 PC, Office, Coding, Browser CDP, UIA, RAG, Apex, Mega, Hyper, Ultra, Beast & Pro tools work seamlessly across both Gemini and local AI models.
 
 ### Multilingual Voice & Live Word Sync
 * **16+ Languages:** Speak or type in **English**, **हिन्दी (Hindi)**, **日本語 (Japanese)**, **Español**, **Français**, **Deutsch**, **한국어**, **中文**, **العربية**, **Português**, **Русский**, **Italiano**, **বাংলা**, **தமிழ்**, **తెలుగు**, **मराठी**, or **Auto-Detect**.
-* **Voice → Microsoft Word Live Typing:** End any question or prompt with `"...and write these lines in Word"` (or Hindi/Japanese equivalents) and watch Nova stream every word into Microsoft Word in real time synced to its voice playback.
+* **Voice &rarr; Microsoft Word Live Typing (`word_live.py`):** End any question with `"...and write these lines in Word"` (or Hindi/Japanese/Spanish/French equivalents) to stream words live into Microsoft Word synced to spoken TTS audio.
 
-### Full Windows, Office, Dev & Apex Power Tools
-* **Office Studio:** Generate styled 16:9 PowerPoint decks (`.pptx`), multi-sheet Excel workbooks with real formulas (`.xlsx`), Word docs (`.docx`), PDFs, and **Images → Multi-Page PDF**.
-* **Media, Focus & Audio Memos:** Play in-app music with 3-line synced lyrics, procedural **Rain**, **Brown**, **Pink**, and **Ocean** focus soundscapes alongside Focus Timer & Stopwatch, or record `.wav` voice memos right to Desktop.
-* **Apex System & Dev Tools:** Personal **Daily Briefing** (tasks + reminders + weather + news), multi-drive **Disk Analyzer**, **Bluetooth** & **Windows Services** inspector, detailed **Battery Health**, screen/image **HEX Color Palette** extractor, deterministic **Clipboard Transforms**, **File Checksums** (MD5/SHA-1/SHA-256), **Website & REST API tester**, **Confirmed TCP Port Killer**, Git inspection, Wi-Fi password & QR generator, OCR screen reader, expense tracker, habits, and journal.
-* **Private Stealth Teleprompter:** Capture-excluded script teleprompter (`SetWindowDisplayAffinity`) invisible during screen shares and recordings.
-* **Custom Spoken Shortcuts:** Add your own quick **Your sites** and **App names** from the right-click Menu and open them anytime by voice (`"open <name>"`).
+### Office Studio, Media, Focus & Stealth Teleprompter
+* **Office & File Power Suite:** Styled 16:9 PowerPoint decks (`.pptx`), multi-sheet Excel workbooks with real formulas (`.xlsx`), Word docs (`.docx`), **Images &rarr; Multi-Page PDF**, expense logs, habits, and Downloads organization.
+* **Music Player & Procedural Soundscapes:** In-app music playback with 3-line synced lyrics alongside synthesized **Rain**, **Brown**, **Pink**, and **Ocean** focus noise, Focus Timer, Stopwatch, and `.wav` Desktop voice memos.
+* **Private Stealth Teleprompter:** Capture-excluded script overlay (`SetWindowDisplayAffinity`) invisible during Zoom, Meet, Teams, and OBS screen recordings.
 
 ---
 
@@ -63,31 +67,33 @@ HeyNova turns the top edge of your Windows screen into a living **60 FPS Dynamic
 | **`Ctrl + Alt + D`** | Voice Dictate cleanly into your active app |
 | **`Ctrl + Alt + W`** | AI Write or Rewrite selected text |
 | **`Ctrl + Alt + K`** | Open Spotlight inline Type Bar inside the notch |
+| **`Ctrl + Alt + V`** | Magic Paste |
 | **`"Hey Nova"`** | Hands-free wake word activation |
 
 ---
 
 ## Local-First Privacy
 
-All personal user data lives exclusively inside **`%LOCALAPPDATA%\HeyNova\`** on your PC:
-* `heynova.db` — SQLite WAL storage for memories, chat history, tasks, notes, reminders, habits, snippets, custom dictionary, clipboard log, custom sites, and app aliases.
-* `config.json` — Preferences, language selection, hotkeys, and Notch Look customizations.
+All personal user data lives exclusively inside **`%LOCALAPPDATA%\HeyNova\`** on Windows (or `~/.local/share/HeyNova/` on Linux):
+* `heynova.db` &mdash; SQLite WAL storage for memories, chat history, tasks, notes, reminders, habits, snippets, custom dictionary, clipboard log, custom sites, and app aliases.
+* `config.json` &mdash; Preferences, language selection, hotkeys, and Notch Look customizations.
 
-> Upgrading or reinstalling HeyNova with `HeyNova-Setup-1.2.3.exe` cleanly removes previous program binaries while **keeping `%LOCALAPPDATA%\HeyNova\` completely intact**.
+> Upgrading or reinstalling HeyNova with `HeyNova-Setup-2.0.0.exe` cleanly updates program binaries while **preserving `%LOCALAPPDATA%\HeyNova\` completely intact**.
 
 ---
 
-## Installation
+## Installation & All 9 Editions
 
-### End-Users (One-Click Windows Setup)
-1. Download and run **`HeyNova-Setup-1.2.3.exe`** (branded Inno Setup installer that safely preserves user data on upgrades).
-2. Complete the **5-stage interactive setup wizard** — preview your Notch/Island look, test your microphone live, and auto-configure Local Ollama or Gemini AI.
-3. Press **`Win`**, type **`HeyNova`**, and press Enter anytime (or say **`"Hey Nova"`**).
-
-### Preview Setup Wizard from Source
-```powershell
-.\.venv\Scripts\python.exe -m heynova.app --setup
-```
+HeyNova builds **9 cross-platform release packages** automatically via [`.github/workflows/build-all.yml`](./.github/workflows/build-all.yml):
+1. **Windows Standard Installer** (`HeyNova-Setup-2.0.0.exe`)
+2. **Windows No-Admin User Installer** (`HeyNova-User-Setup-2.0.0.exe`)
+3. **Windows Lite Installer** (`HeyNova-Lite-Setup-2.0.0.exe`)
+4. **Windows Portable ZIP** (`HeyNova-2.0.0-Win64-Portable.zip`)
+5. **Windows Lite Portable ZIP** (`HeyNova-2.0.0-Win64-Lite-Portable.zip`)
+6. **macOS Apple Silicon DMG** (`HeyNova-2.0.0-macOS-AppleSilicon.dmg`)
+7. **macOS Intel DMG** (`HeyNova-2.0.0-macOS-Intel.dmg`)
+8. **Linux Universal AppImage** (`HeyNova-2.0.0-x86_64.AppImage`)
+9. **Linux Debian/Ubuntu Package** (`HeyNova-2.0.0-amd64.deb`)
 
 ### Run from Source (Development)
 ```powershell
@@ -99,26 +105,53 @@ pip install -r requirements.txt
 python -m heynova.app
 ```
 
-### Build Protected Standalone Installer (`v1.2.3`)
-Requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`). For `-Native` Nuitka builds, Visual Studio Build Tools with C++ & VC++ Redistributable CRT DLLs must also be installed.
+### Build Windows Installers (`v2.0.0`)
+Requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`).
 ```powershell
-# Hardened PyInstaller single-file binary + Inno Setup installer:
+# Standard PyInstaller + Inno Setup installer:
 powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 
-# OR Native C/C++ compiled binary via Nuitka + Inno Setup installer:
+# Build all 5 Windows editions (Standard, User, Lite, Portable ZIPs):
+powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -BuildAll
+
+# Native C/C++ compiled binary via Nuitka + Inno Setup:
 powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -Native
 ```
-Outputs: `dist\HeyNova\HeyNova.exe` and `dist\installer\HeyNova-Setup-1.2.3.exe`
 
 ---
 
-## Showcase Website (Vercel Ready)
+## 3D Showcase Website (`website/`)
 
-The [`website/`](./website) folder contains a 5-page interactive showcase (`index.html`, `features.html`, `commands.html`, `creator.html`, `download.html`) featuring a live cursor-tracking Dynamic Notch simulator, real Web Audio focus soundscapes, and a Voice → Word typing preview.
+The [`website/`](./website) directory is a 5-page **Three.js WebGL 3D** product showcase (`index.html`, `features.html`, `commands.html`, `creator.html`, `download.html`):
+* **Interactive 3D Notch & Dynamic Island Stage:** Drag to orbit 360&deg;, customize 9 chassis finishes, 8 eye glow colors, 6 3D outfits, 9 live states, and cursor-tracking Cozmo OLED eyes.
+* **3D 5-Layer Architecture Stack, Creator Constellation & Download Core** across subpages.
+* **Multilingual Voice &rarr; Word Live Simulator** and **Web Audio Procedural Soundscapes**.
 
 ```powershell
 cd website
+python -m http.server 3000
+# Deploy to Vercel:
 npx vercel --prod
+```
+
+---
+
+## 30s 60 FPS Liquid Glass Video (`video/`)
+
+The [`video/`](./video) workspace contains a **Remotion** (`1920x1080`, `60 FPS`, `1800 frames` / `30s`) Liquid Glass launch film showcasing HeyNova v2.0.0 and closing with an **About the Developer** spotlight for **Arnav Khari**.
+
+```powershell
+cd video
+npm install
+
+# Open interactive Remotion Studio preview:
+npx remotion studio src/index.ts
+
+# Bundle Remotion project:
+npx remotion bundle src/index.ts
+
+# Render final 30s 60 FPS MP4 video:
+npx remotion render src/index.ts HeyNovaShowcase out/HeyNova-v2.0.0-LiquidGlass-60fps.mp4
 ```
 
 ---
@@ -127,22 +160,33 @@ npx vercel --prod
 
 ```text
 HeyNova/
-├── heynova/               # Core Windows application package (PySide6, Voice, LLM, Tools)
-│   ├── app.py             # Main controller, hotkeys, media loop & tray integration
-│   ├── pill.py            # 60 FPS Dynamic Notch, Menu grid & Look customizer
-│   ├── dashboard_ui.py    # Searchable Tasks, Notes, Habits, Memories & History UI
-│   ├── settings_ui.py     # Preferences dialog, AI Engine & System Check
-│   ├── setup_wizard.py    # First-run onboarding & PC-aware Ollama/Gemini setup
-│   ├── menu_dialogs.py    # Interactive dialogs for What Nova Can Do, Sites, Apps, Guide & Privacy
-│   ├── llm.py             # Hybrid AI router, key/model rotation & Ollama installer
-│   ├── agent.py           # 123-tool schema & Gemini/OpenAI tool-calling loop
-│   ├── commands.py        # Instant zero-latency voice/text router & live Word sync
-│   ├── storage.py         # Local SQLite WAL storage manager
-│   └── *_tools.py         # PC, Office, Coding, Mega, Hyper, Ultra & Apex power tools
-├── installer/HeyNova.iss  # Inno Setup installer script (upgrade-safe, preserves user data)
-├── scripts/               # Build & packaging automation (PyInstaller / Nuitka + VC CRT + ISCC)
-├── website/               # Multi-page Vercel-ready showcase site
-├── docs/                  # EULA (.md/.txt) & Privacy (.md/.txt) documentation
+├── heynova/                  # Core application package (PySide6, Voice, LLM, Tools)
+│   ├── app.py                # Main controller, hotkeys, media loop & tray integration
+│   ├── pill.py               # 60 FPS Dynamic Notch, Cozmo OLED face (58 emotions) & Look panel
+│   ├── agent.py              # 152-tool schema & Gemini/Ollama tool-calling loop
+│   ├── commands.py           # Instant deterministic voice/text router & live Word sync
+│   ├── computer_use.py       # Autonomous Observe -> Plan -> Act -> Verify engine
+│   ├── browser_cdp.py        # Chrome/Edge DevTools Protocol (CDP) DOM automation
+│   ├── uia_tools.py          # Windows UI Automation clicking & safety guardrails
+│   ├── live_visuals.py       # Ghost Cursor trajectory & HUD spotlight overlays
+│   ├── meeting_copilot.py    # Rolling meeting transcription, Q&A & action items
+│   ├── rag_brain.py          # Local Second-Brain semantic RAG search
+│   ├── pocket_remote.py      # QR/PIN mobile Wi-Fi companion & slide clicker
+│   ├── undo_vault.py         # Atomic file rollback & batch-rename safety vault
+│   ├── automations.py        # Scheduled & event-driven folder/battery/app watchers
+│   ├── mcp_client.py         # stdio/HTTP MCP client + Windows Outlook COM connectors
+│   ├── mcp_server.py         # JSON-RPC 2.0 stdio MCP server
+│   ├── llm.py                # Hybrid AI router, key/model rotation & Ollama installer
+│   ├── dashboard_ui.py       # Searchable Tasks, Notes, Habits, Memories & History UI
+│   ├── setup_wizard.py       # 5-stage 60 FPS interactive onboarding & hardware scan
+│   ├── storage.py            # Local SQLite WAL storage manager
+│   └── *_tools.py            # PC, Office, Coding, Apex, Mega, Hyper, Ultra, Beast, Pro & Super tools
+├── installer/HeyNova.iss     # Upgrade-safe Inno Setup installer script (v2.0.0)
+├── scripts/                  # Windows (PyInstaller/Nuitka/ISCC), macOS (.dmg) & Linux (.AppImage/.deb) builders
+├── .github/workflows/        # GitHub Actions CI building all 9 editions
+├── website/                  # Three.js 3D interactive multi-page Vercel showcase
+├── video/                    # Remotion 30s 60 FPS Liquid Glass launch video project
+├── docs/                     # EULA (.md/.txt) & Privacy (.md/.txt) documentation
 └── requirements.txt
 ```
 
@@ -158,7 +202,7 @@ HeyNova/
     <td>
       <h3>Arnav Khari</h3>
       <p>Creator &amp; Lead Developer of <strong>HeyNova</strong>.</p>
-      <p>Designing fast, private, expressive desktop AI companions for Windows.</p>
+      <p>Designing fast, private, expressive desktop AI companions for Windows, macOS &amp; Linux.</p>
     </td>
   </tr>
 </table>

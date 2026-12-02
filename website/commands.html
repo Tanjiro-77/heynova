@@ -3,20 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Commands &amp; Hotkeys — HeyNova by Arnav Khari</title>
-  <meta name="description" content="Search 40+ real voice and typed commands for HeyNova across Multilingual Voice, Live Microsoft Word typing, PowerPoint/Excel, Coding, Wi-Fi, Music, and Memory." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23050609'/%3E%3Crect x='20' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3Crect x='36' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+  <title>Commands &amp; Hotkeys — HeyNova 3D by Arnav Khari</title>
+  <meta name="description" content="Search 40+ real voice and typed commands for HeyNova across Multilingual Voice, Live Word typing, Office, Computer Use, Browser CDP, Meeting Copilot, Second-Brain RAG, and Undo Vault." />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-page="commands">
+  <canvas id="bg3dCanvas" class="bg-canvas-3d" aria-hidden="true"></canvas>
   <div class="bg-aurora" aria-hidden="true"><div class="aurora-orb orb-1"></div><div class="aurora-orb orb-2"></div></div>
   <div class="bg-grid" aria-hidden="true"></div>
 
   <div class="top-notch-dock">
-    <div id="liveNotch" class="live-notch" data-state="idle">
+    <div id="liveNotch" class="live-notch" data-state="idle" title="Click to cycle states or scrub cursor to pet Nova">
       <div class="notch-content">
         <div class="nova-face" id="topFace">
           <div class="nova-aura"></div>
@@ -33,9 +34,21 @@
 
   <header class="site-header">
     <nav class="nav-shell">
-      <a href="./index.html" class="brand-link"><span class="brand-pill-icon"><span></span><span></span></span><span class="brand-name">HeyNova</span><span class="brand-ver">v1.2.3</span></a>
+      <a href="./index.html" class="brand-link">
+        <span class="brand-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 42 20" fill="none">
+            <path d="M5 13C5 9 9 9 9 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="21" y1="4" x2="21" y2="16" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="27" y1="7" x2="27" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M33 13C33 9 37 9 37 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-name">HeyNova</span>
+        <span class="brand-ver">v2.0.0</span>
+      </a>
       <div class="nav-links">
-        <a href="./index.html">Home</a>
+        <a href="./index.html">3D Showcase</a>
         <a href="./features.html">Features</a>
         <a href="./commands.html" class="active">Commands</a>
         <a href="./creator.html">Creator</a>
@@ -47,11 +60,11 @@
           <svg class="moon-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
         <button id="mobileMenuBtn" class="icon-btn mobile-menu-btn" type="button" aria-label="Open menu">&#9776;</button>
-        <a href="./download.html" class="btn btn-primary btn-sm">Download Setup</a>
+        <a href="./download.html" class="btn btn-cyan btn-sm">Download v2.0.0</a>
       </div>
     </nav>
     <div id="mobileDrawer" class="mobile-drawer">
-      <a href="./index.html">Home</a><a href="./features.html">Features</a><a href="./commands.html" class="active">Commands</a><a href="./creator.html">Creator (Arnav Khari)</a><a href="./download.html">Download Installer</a>
+      <a href="./index.html">3D Showcase</a><a href="./features.html">Features</a><a href="./commands.html" class="active">Commands</a><a href="./creator.html">Creator (Arnav Khari)</a><a href="./download.html">Download Installer</a>
     </div>
   </header>
 
@@ -59,7 +72,7 @@
     <section class="page-hero container reveal">
       <span class="section-tag">VOICE &amp; TYPE ENCYCLOPEDIA</span>
       <h1>Say anything &mdash; <span class="text-gradient">in any language.</span></h1>
-      <p>Filter commands below or click any card to copy the exact phrase and test it with <code>Ctrl+Alt+K</code> or voice.</p>
+      <p>Press <code>/</code> to search instantly or click any card below to copy the command, trigger the top Dynamic Notch, and test it via <code>Ctrl+Alt+K</code> or voice.</p>
     </section>
 
     <section class="section container" style="padding-top: 8px;">
@@ -69,14 +82,16 @@
           <button class="cat-tab" data-cat="multi" type="button">Multilingual</button>
           <button class="cat-tab" data-cat="word" type="button">Voice &rarr; Word</button>
           <button class="cat-tab" data-cat="office" type="button">Office &amp; Files</button>
+          <button class="cat-tab" data-cat="auto" type="button">Computer Use &amp; CDP</button>
+          <button class="cat-tab" data-cat="rag" type="button">Meeting &amp; RAG</button>
           <button class="cat-tab" data-cat="coding" type="button">Coding &amp; Dev</button>
           <button class="cat-tab" data-cat="system" type="button">Windows &amp; Wi-Fi</button>
           <button class="cat-tab" data-cat="apex" type="button">Apex &amp; Briefing</button>
           <button class="cat-tab" data-cat="music" type="button">Music &amp; Focus</button>
-          <button class="cat-tab" data-cat="daily" type="button">Memory &amp; Life</button>
+          <button class="cat-tab" data-cat="daily" type="button">Memory &amp; Undo</button>
         </div>
         <div class="cmd-search-wrap">
-          <input id="cmdSearch" type="search" placeholder="Search commands (hindi, word, excel, wifi, rain)..." aria-label="Search commands" />
+          <input id="cmdSearch" type="search" placeholder="Press / to search (hindi, word, pocket, rag, wifi)..." aria-label="Search commands" />
         </div>
       </div>
 
@@ -86,11 +101,22 @@
 
   <footer class="site-footer container">
     <div class="footer-row">
-      <div class="footer-brand"><span class="brand-pill-icon"><span></span><span></span></span><span><strong>HeyNova</strong> &bull; Built by <strong>Arnav Khari</strong></span></div>
-      <div class="footer-links"><a href="./index.html">Home</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator</a><a href="./download.html">Download</a></div>
+      <div class="footer-brand">
+        <span class="brand-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 42 20" fill="none">
+            <path d="M5 13C5 9 9 9 9 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="21" y1="4" x2="21" y2="16" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="27" y1="7" x2="27" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M33 13C33 9 37 9 37 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span><strong>HeyNova</strong> &bull; Built by <strong>Arnav Khari</strong></span>
+      </div>
+      <div class="footer-links"><a href="./index.html">3D Showcase</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator</a><a href="./download.html">Download</a></div>
     </div>
   </footer>
   <div id="toast" class="toast" role="status" aria-live="polite">Copied!</div>
-  <script src="./app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

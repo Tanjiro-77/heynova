@@ -1,284 +1,645 @@
-"""Unified Apple-clean light theme + shared widgets for HeyNova."""
+"""Unified Apple/Studio Light & Obsidian Dark theme system + shared UI helpers for HeyNova."""
 
 from __future__ import annotations
 
 import ctypes
+import sys
 
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
-APPLE_LIGHT_QSS = """
-QDialog, QMessageBox, QInputDialog {
-    background-color: #F4F7FB;
-    color: #0F172A;
+_ACTIVE_THEME_MODE: str = "system"
+
+
+def detect_windows_dark_mode() -> bool:
+    """Return True if Windows apps are configured to use Dark Mode."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+            val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return int(val) == 0
+    except Exception:
+        return False
+
+
+def resolve_theme(mode: str | None = None) -> str:
+    """Resolve 'system' | 'light' | 'dark' into concrete 'light' or 'dark'."""
+    m = (mode if mode is not None else _ACTIVE_THEME_MODE).strip().lower()
+    if m == "dark":
+        return "dark"
+    if m == "light":
+        return "light"
+    return "dark" if detect_windows_dark_mode() else "light"
+
+
+def is_dark_theme(mode: str | None = None) -> bool:
+    return resolve_theme(mode) == "dark"
+
+
+def get_active_theme_mode() -> str:
+    return _ACTIVE_THEME_MODE
+
+
+def get_theme_tokens(mode: str | None = None) -> dict[str, str]:
+    """Semantic palette tokens for both Studio Light and Obsidian Dark."""
+    if is_dark_theme(mode):
+        return {
+            "mode": "dark",
+            "bg": "#0B0E14",
+            "bg_alt": "#101520",
+            "card": "#131926",
+            "card_soft": "#192132",
+            "hover": "#1E283D",
+            "border": "#263147",
+            "border_strong": "#364665",
+            "text": "#F8FAFC",
+            "text_body": "#CBD5E1",
+            "text_muted": "#94A3B8",
+            "text_dim": "#64748B",
+            "primary_bg": "#38BDF8",
+            "primary_fg": "#071018",
+            "primary_hover": "#7DD3FC",
+            "primary_pressed": "#0EA5E9",
+            "soft_bg": "#1A2438",
+            "soft_fg": "#E0F2FE",
+            "soft_border": "#2A3B5B",
+            "soft_hover": "#23314D",
+            "danger_bg": "#2A1219",
+            "danger_fg": "#FCA5A5",
+            "danger_border": "#5C2230",
+            "danger_hover": "#3D1823",
+            "accent": "#38BDF8",
+            "accent_soft": "#0F2942",
+            "success_fg": "#34D399",
+            "success_bg": "#0D2B24",
+            "success_border": "#1B4D3E",
+            "warn_fg": "#FBBF24",
+            "warn_bg": "#2B200B",
+            "warn_border": "#573E14",
+            "keycap_bg": "#1B2335",
+            "keycap_border": "#334155",
+            "sel_bg": "#1D4ED8",
+            "sel_fg": "#FFFFFF",
+            "scroll_handle": "#334155",
+            "scroll_hover": "#475569",
+            "preview_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0F1D32, stop:0.55 #131B2E, stop:1 #161824)",
+            "preview_border": "#263B59",
+        }
+    return {
+        "mode": "light",
+        "bg": "#F4F7FB",
+        "bg_alt": "#EEF2F8",
+        "card": "#FFFFFF",
+        "card_soft": "#F8FAFC",
+        "hover": "#EEF2F7",
+        "border": "#E2E8F0",
+        "border_strong": "#CBD5E1",
+        "text": "#0F172A",
+        "text_body": "#334155",
+        "text_muted": "#64748B",
+        "text_dim": "#94A3B8",
+        "primary_bg": "#18181B",
+        "primary_fg": "#FFFFFF",
+        "primary_hover": "#27272A",
+        "primary_pressed": "#09090B",
+        "soft_bg": "#EEF2FF",
+        "soft_fg": "#1E293B",
+        "soft_border": "#DDE4FB",
+        "soft_hover": "#E0E7FF",
+        "danger_bg": "#FEF2F2",
+        "danger_fg": "#DC2626",
+        "danger_border": "#FECACA",
+        "danger_hover": "#FEE2E2",
+        "accent": "#0EA5E9",
+        "accent_soft": "#EFF6FF",
+        "success_fg": "#059669",
+        "success_bg": "#ECFDF5",
+        "success_border": "#A7F3D0",
+        "warn_fg": "#B45309",
+        "warn_bg": "#FFFBEB",
+        "warn_border": "#FDE68A",
+        "keycap_bg": "#F1F5F9",
+        "keycap_border": "#CBD5E1",
+        "sel_bg": "#18181B",
+        "sel_fg": "#FFFFFF",
+        "scroll_handle": "#CBD5E1",
+        "scroll_hover": "#94A3B8",
+        "preview_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #DCEBFB, stop:0.55 #EDF5FD, stop:1 #F8FAFC)",
+        "preview_border": "#DBEAFE",
+    }
+
+
+def get_qss(mode: str | None = None) -> str:
+    """Build full semantic QSS for either Light or Dark theme."""
+    t = get_theme_tokens(mode)
+    return f"""
+QDialog, QMessageBox, QInputDialog {{
+    background-color: {t['bg']};
+    color: {t['text']};
     font-family: 'Segoe UI Variable', 'Segoe UI';
     font-size: 12.5px;
-}
+}}
 
-QWidget {
-    color: #0F172A;
+QWidget {{
+    color: {t['text']};
     font-family: 'Segoe UI Variable', 'Segoe UI';
-}
+}}
 
-QLabel {
-    color: #0F172A;
+QLabel {{
+    color: {t['text']};
     background: transparent;
-}
+}}
 
-QFrame#CardPanel {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
+QLabel#HeaderTitle {{
+    color: {t['text']};
+    font-size: 20px;
+    font-weight: 800;
+}}
+
+QLabel#HeaderSub, QLabel#MutedLabel {{
+    color: {t['text_muted']};
+    font-size: 12px;
+}}
+
+QLabel#BodyText {{
+    color: {t['text_body']};
+    font-size: 12px;
+}}
+
+QLabel#SectionTitle {{
+    color: {t['text_muted']};
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+}}
+
+QLabel#CardTitle {{
+    color: {t['text']};
+    font-size: 13.5px;
+    font-weight: 700;
+}}
+
+QLabel#BadgeChip {{
+    background-color: {t['card_soft']};
+    color: {t['text_body']};
+    border: 1px solid {t['border']};
+    border-radius: 9px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QLabel#SuccessBadge {{
+    background-color: {t['success_bg']};
+    color: {t['success_fg']};
+    border: 1px solid {t['success_border']};
+    border-radius: 9px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+
+QLabel#WarnBadge {{
+    background-color: {t['warn_bg']};
+    color: {t['warn_fg']};
+    border: 1px solid {t['warn_border']};
+    border-radius: 9px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+
+QLabel#EmptyState {{
+    color: {t['text_muted']};
+    background-color: {t['card_soft']};
+    border: 1px dashed {t['border_strong']};
+    border-radius: 12px;
+    padding: 18px 14px;
+    font-size: 12px;
+}}
+
+QFrame#CardPanel {{
+    background-color: {t['card']};
+    border: 1px solid {t['border']};
     border-radius: 16px;
-}
+}}
 
-QLineEdit, QComboBox, QListWidget, QTextEdit {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
+QFrame#SubCard {{
+    background-color: {t['card_soft']};
+    border: 1px solid {t['border']};
+    border-radius: 12px;
+}}
+
+QFrame#SidebarRail {{
+    background-color: {t['card']};
+    border: 1px solid {t['border']};
+    border-radius: 16px;
+}}
+
+QFrame#PreviewPanel {{
+    background: {t['preview_grad']};
+    border: 1px solid {t['preview_border']};
+    border-radius: 16px;
+}}
+
+QLineEdit, QComboBox, QListWidget, QTextEdit, QPlainTextEdit {{
+    background-color: {t['card']};
+    color: {t['text']};
+    border: 1px solid {t['border_strong']};
     border-radius: 11px;
     padding: 7px 11px;
-    selection-background-color: #18181B;
-    selection-color: #FFFFFF;
-}
+    selection-background-color: {t['sel_bg']};
+    selection-color: {t['sel_fg']};
+}}
 
-QLineEdit:hover, QComboBox:hover {
-    border-color: #94A3B8;
-}
+QLineEdit:hover, QComboBox:hover, QTextEdit:hover {{
+    border-color: {t['text_muted']};
+}}
 
-QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTextEdit:focus {
-    border: 1.5px solid #0EA5E9;
-}
+QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTextEdit:focus, QPlainTextEdit:focus {{
+    border: 1.5px solid {t['accent']};
+}}
 
-QComboBox::drop-down {
+QComboBox {{
+    padding-right: 28px;
+}}
+
+QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
     border: none;
     width: 24px;
-}
+    background: transparent;
+}}
 
-QComboBox QAbstractItemView {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    selection-background-color: #18181B;
-    selection-color: #FFFFFF;
+QComboBox::down-arrow {{
+    width: 0px;
+    height: 0px;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid {t['text_muted']};
+    margin-right: 6px;
+}}
+
+QComboBox QAbstractItemView {{
+    background-color: {t['card']};
+    color: {t['text']};
+    border: 1px solid {t['border_strong']};
+    selection-background-color: {t['sel_bg']};
+    selection-color: {t['sel_fg']};
     border-radius: 10px;
     padding: 4px;
     outline: none;
-}
+}}
 
-QPushButton {
-    background-color: #F1F5F9;
-    color: #0F172A;
-    border: 1px solid #E2E8F0;
+QPushButton {{
+    background-color: {t['card_soft']};
+    color: {t['text']};
+    border: 1px solid {t['border']};
     border-radius: 14px;
     padding: 7px 15px;
     font-weight: 500;
-}
+}}
 
-QPushButton:hover {
-    background-color: #E2E8F0;
-    border-color: #CBD5E1;
-}
+QPushButton:hover {{
+    background-color: {t['hover']};
+    border-color: {t['border_strong']};
+}}
 
-QPushButton:pressed {
-    background-color: #CBD5E1;
-}
+QPushButton:pressed {{
+    background-color: {t['border']};
+}}
 
-QPushButton:disabled {
-    background-color: #F1F5F9;
-    color: #94A3B8;
-    border-color: #E2E8F0;
-}
+QPushButton:disabled {{
+    background-color: {t['card_soft']};
+    color: {t['text_dim']};
+    border-color: {t['border']};
+}}
 
-QPushButton#PrimaryBtn {
-    background-color: #18181B;
-    color: #FFFFFF;
+QPushButton#PrimaryBtn {{
+    background-color: {t['primary_bg']};
+    color: {t['primary_fg']};
     border: none;
     border-radius: 17px;
     padding: 8px 20px;
-    font-weight: 600;
-}
+    font-weight: 700;
+}}
 
-QPushButton#PrimaryBtn:hover {
-    background-color: #27272A;
-}
+QPushButton#PrimaryBtn:hover {{
+    background-color: {t['primary_hover']};
+}}
 
-QPushButton#PrimaryBtn:pressed {
-    background-color: #09090B;
-}
+QPushButton#PrimaryBtn:pressed {{
+    background-color: {t['primary_pressed']};
+}}
 
-QPushButton#SoftBtn {
-    background-color: #EEF2FF;
-    color: #1E293B;
-    border: 1px solid #E0E7FF;
+QPushButton#SoftBtn {{
+    background-color: {t['soft_bg']};
+    color: {t['soft_fg']};
+    border: 1px solid {t['soft_border']};
     border-radius: 13px;
     padding: 6px 13px;
     font-weight: 600;
-}
+}}
 
-QPushButton#SoftBtn:hover {
-    background-color: #E0E7FF;
-}
+QPushButton#SoftBtn:hover {{
+    background-color: {t['soft_hover']};
+}}
 
-QPushButton#DangerBtn {
-    background-color: #FEF2F2;
-    color: #DC2626;
-    border: 1px solid #FECACA;
+QPushButton#DangerBtn {{
+    background-color: {t['danger_bg']};
+    color: {t['danger_fg']};
+    border: 1px solid {t['danger_border']};
     border-radius: 13px;
     padding: 6px 13px;
     font-weight: 600;
-}
+}}
 
-QPushButton#DangerBtn:hover {
-    background-color: #FEE2E2;
-}
+QPushButton#DangerBtn:hover {{
+    background-color: {t['danger_hover']};
+}}
 
-QProgressBar {
-    background-color: #E2E8F0;
+QPushButton#GhostBtn {{
+    background: transparent;
+    color: {t['text_muted']};
+    border: none;
+    border-radius: 10px;
+    padding: 6px 11px;
+    font-weight: 500;
+}}
+
+QPushButton#GhostBtn:hover {{
+    color: {t['text']};
+    background-color: {t['hover']};
+}}
+
+QPushButton#NavBtn {{
+    background: transparent;
+    color: {t['text_muted']};
+    border: none;
+    border-radius: 11px;
+    padding: 9px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: left;
+}}
+
+QPushButton#NavBtn:hover {{
+    background-color: {t['hover']};
+    color: {t['text']};
+}}
+
+QPushButton#NavBtn[active="true"] {{
+    background-color: {t['primary_bg']};
+    color: {t['primary_fg']};
+    font-weight: 700;
+}}
+
+QPushButton#ChipBtn {{
+    background-color: {t['card_soft']};
+    color: {t['text_body']};
+    border: 1px solid {t['border']};
+    border-radius: 11px;
+    padding: 5px 11px;
+    font-size: 11.5px;
+    font-weight: 600;
+}}
+
+QPushButton#ChipBtn:hover {{
+    background-color: {t['hover']};
+    border-color: {t['accent']};
+    color: {t['text']};
+}}
+
+QProgressBar {{
+    background-color: {t['border']};
     border: none;
     border-radius: 4px;
-}
+}}
 
-QProgressBar::chunk {
+QProgressBar::chunk {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #6366F1);
     border-radius: 4px;
-}
+}}
 
-QSlider::groove:horizontal {
+QSlider::groove:horizontal {{
     height: 5px;
-    background: #E2E8F0;
+    background: {t['border']};
     border-radius: 2.5px;
-}
+}}
 
-QSlider::sub-page:horizontal {
-    background: #0EA5E9;
+QSlider::sub-page:horizontal {{
+    background: {t['accent']};
     border-radius: 2.5px;
-}
+}}
 
-QSlider::handle:horizontal {
-    background: #FFFFFF;
-    border: 2px solid #0F172A;
+QSlider::handle:horizontal {{
+    background: {t['card']};
+    border: 2px solid {t['accent']};
     width: 15px;
     height: 15px;
     margin: -6px 0;
     border-radius: 8px;
-}
+}}
 
-QTabWidget::pane {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
+QTabWidget::pane {{
+    background-color: {t['card']};
+    border: 1px solid {t['border']};
     border-radius: 16px;
     padding: 10px;
-}
+}}
 
-QTabBar::tab {
-    background-color: #E2E8F0;
-    color: #475569;
-    border: none;
+QTabBar::tab {{
+    background-color: {t['card_soft']};
+    color: {t['text_muted']};
+    border: 1px solid {t['border']};
     border-radius: 12px;
     padding: 7px 14px;
     margin-right: 6px;
     margin-bottom: 6px;
     font-weight: 500;
-}
+}}
 
-QTabBar::tab:selected {
-    background-color: #18181B;
-    color: #FFFFFF;
-    font-weight: 600;
-}
+QTabBar::tab:selected {{
+    background-color: {t['primary_bg']};
+    color: {t['primary_fg']};
+    border-color: {t['primary_bg']};
+    font-weight: 700;
+}}
 
-QTabBar::tab:hover:!selected {
-    background-color: #CBD5E1;
-    color: #0F172A;
-}
+QTabBar::tab:hover:!selected {{
+    background-color: {t['hover']};
+    color: {t['text']};
+}}
 
-QListWidget {
-    background-color: #F8FAFC;
-    border: 1px solid #E2E8F0;
+QListWidget {{
+    background-color: {t['card_soft']};
+    border: 1px solid {t['border']};
     border-radius: 12px;
     padding: 5px;
     outline: none;
-}
+}}
 
-QListWidget::item {
+QListWidget::item {{
     padding: 9px 11px;
     border-radius: 9px;
     margin: 2px 0;
-}
+    color: {t['text']};
+}}
 
-QListWidget::item:selected {
-    background-color: #18181B;
-    color: #FFFFFF;
-}
+QListWidget::item:selected {{
+    background-color: {t['primary_bg']};
+    color: {t['primary_fg']};
+}}
 
-QListWidget::item:hover:!selected {
-    background-color: #E2E8F0;
-}
+QListWidget::item:hover:!selected {{
+    background-color: {t['hover']};
+}}
 
-QMenu {
+QMenu {{
     background-color: #090B10;
     color: #F8FAFC;
     border: 1px solid rgba(255, 255, 255, 34);
     border-radius: 14px;
     padding: 6px;
-}
+}}
 
-QMenu::item {
+QMenu::item {{
     padding: 7px 18px 7px 14px;
     border-radius: 8px;
-}
+}}
 
-QMenu::item:selected {
+QMenu::item:selected {{
     background-color: rgba(255, 255, 255, 28);
     color: #FFFFFF;
-}
+}}
 
-QMenu::separator {
+QMenu::separator {{
     height: 1px;
     background: rgba(255, 255, 255, 22);
     margin: 5px 8px;
-}
+}}
 
-QScrollBar:vertical {
+QScrollBar:vertical {{
     background: transparent;
     width: 8px;
     margin: 4px 2px;
-}
+}}
 
-QScrollBar::handle:vertical {
-    background: #CBD5E1;
+QScrollBar::handle:vertical {{
+    background: {t['scroll_handle']};
     border-radius: 4px;
     min-height: 24px;
-}
+}}
 
-QScrollBar::handle:vertical:hover {
-    background: #94A3B8;
-}
+QScrollBar::handle:vertical:hover {{
+    background: {t['scroll_hover']};
+}}
 
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0px;
-}
+}}
 
-QToolTip {
+QToolTip {{
     background-color: #090B10;
     color: #F8FAFC;
     border: 1px solid rgba(255, 255, 255, 36);
     border-radius: 8px;
     padding: 5px 9px;
     font-size: 11px;
-}
+}}
 """
 
-# Backward-compatible alias
-APPLE_DARK_QSS = APPLE_LIGHT_QSS
+
+APPLE_LIGHT_QSS = get_qss("light")
+APPLE_DARK_QSS = get_qss("dark")
 
 
-def enable_dark_titlebar(widget: QWidget) -> None:
-    """Keep native light titlebar matching the clean white Apple UI."""
+def enable_dark_titlebar(widget: QWidget, dark: bool | None = None) -> None:
+    """Sync native Windows DWM titlebar with the active Light or Dark theme."""
+    if sys.platform != "win32":
+        return
     try:
+        use_dark = is_dark_theme() if dark is None else bool(dark)
         hwnd = int(widget.winId())
-        val = ctypes.c_int(0)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, 20, ctypes.byref(val), ctypes.sizeof(val)
-        )
+        val = ctypes.c_int(1 if use_dark else 0)
+        for attr in (20, 19):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, attr, ctypes.byref(val), ctypes.sizeof(val)
+            )
     except Exception:
         pass
+
+
+def apply_app_theme(app: QApplication | None, mode: str = "system") -> str:
+    """Apply resolved Light/Dark QSS globally and return resolved mode ('light'|'dark')."""
+    global _ACTIVE_THEME_MODE
+    _ACTIVE_THEME_MODE = (mode or "system").strip().lower()
+    resolved = resolve_theme(_ACTIVE_THEME_MODE)
+    if app is not None:
+        app.setStyleSheet(get_qss(resolved))
+    return resolved
+
+
+def apply_dialog_theme(widget: QWidget, mode: str | None = None) -> None:
+    """Apply theme stylesheet + native titlebar to a dialog or standalone window."""
+    resolved = resolve_theme(mode)
+    widget.setStyleSheet(get_qss(resolved))
+    enable_dark_titlebar(widget, dark=(resolved == "dark"))
+
+
+def make_card(title: str = "", subtitle: str = "") -> tuple[QFrame, QVBoxLayout]:
+    """Create a styled CardPanel with optional uppercase section label and subtitle."""
+    card = QFrame()
+    card.setObjectName("CardPanel")
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(16, 13, 16, 14)
+    layout.setSpacing(8)
+    if title:
+        hdr = QLabel(title.upper())
+        hdr.setObjectName("SectionTitle")
+        layout.addWidget(hdr)
+    if subtitle:
+        sub = QLabel(subtitle)
+        sub.setObjectName("MutedLabel")
+        sub.setWordWrap(True)
+        layout.addWidget(sub)
+    return card, layout
+
+
+def flash_button(btn: QPushButton, temp_text: str, restore_text: str, delay_ms: int = 1500) -> None:
+    """Temporarily update a button's label as non-blocking visual confirmation."""
+    btn.setText(temp_text)
+    QTimer.singleShot(delay_ms, btn, lambda: btn.setText(restore_text))
+
+
+class InlineToast(QLabel):
+    """Non-blocking inline status toast pill that auto-hides cleanly."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setVisible(False)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(lambda: self.setVisible(False))
+
+    def show_message(self, text: str, kind: str = "success", duration_ms: int = 2400) -> None:
+        t = get_theme_tokens()
+        if kind == "warn":
+            fg, bg, bd = t["warn_fg"], t["warn_bg"], t["warn_border"]
+        elif kind == "info":
+            fg, bg, bd = t["accent"], t["accent_soft"], t["soft_border"]
+        else:
+            fg, bg, bd = t["success_fg"], t["success_bg"], t["success_border"]
+        self.setStyleSheet(
+            f"color: {fg}; background-color: {bg}; border: 1px solid {bd}; "
+            "border-radius: 10px; padding: 4px 12px; font-size: 11.5px; font-weight: 600;"
+        )
+        self.setText(text)
+        self.setVisible(True)
+        self._timer.start(duration_ms)

@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 APP_NAME = "HeyNova"
-APP_VERSION = "1.2.3"
+APP_VERSION = "2.0.0"
 WAKE_PHRASE = "hey nova"
 
 SUPPORTED_LANGUAGES: list[tuple[str, str]] = [
@@ -52,9 +52,15 @@ RUNTIME_DIR = APP_DIR / "runtime"
 
 
 def get_data_dir() -> Path:
-    """Return the per-user mutable data directory under %LOCALAPPDATA%\\HeyNova."""
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    base = Path(local_app_data) if local_app_data else Path.home() / "AppData" / "Local"
+    """Return the per-user mutable data directory (Win/macOS/Linux)."""
+    if sys.platform == "win32":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        base = Path(local_app_data) if local_app_data else Path.home() / "AppData" / "Local"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME")
+        base = Path(xdg) if xdg else Path.home() / ".local" / "share"
     data_dir = base / APP_NAME
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir
@@ -66,6 +72,7 @@ class HotkeyConfig:
     dictate: str = "Ctrl+Alt+D"
     write: str = "Ctrl+Alt+W"
     type_bar: str = "Ctrl+Alt+K"
+    magic_paste: str = "Ctrl+Alt+V"
 
 
 @dataclass
@@ -92,12 +99,16 @@ class HeyNovaConfig:
     pill_y: int | None = None
     idle_tuck_line: bool = True
     hide_in_fullscreen: bool = True
+    ui_theme: str = "system"  # "system" | "light" | "dark"
     notch_shape: str = "notch"  # "notch" | "island"
     notch_color: str = "#000000"
     eye_color: str = "#FFFFFF"
+    notch_outfit: str = "none"  # "none" | "headphones" | "shades" | "glasses" | "bow"
+    seasonal_looks: bool = True
     song_bar_style: str = "wave"  # "wave" | "line" | "pixels" | "bars" | "spark" | "hearts"
     in_bar_style: str = "bars"  # "bars" | "dots" | "off"
     behind_music: str = "album"  # "album" | "plain"
+    app_dictation_styles: dict[str, str] = field(default_factory=dict)
     llm_base_url: str = "http://127.0.0.1:11434/v1"
     llm_model: str = "qwen2.5:7b"
     llm_timeout_s: float = 45.0
@@ -108,6 +119,14 @@ class HeyNovaConfig:
     gemini_api_key: str = ""
     gemini_fallback_keys: list[str] = field(default_factory=list)
     gemini_model: str = "gemini-3.5-flash-lite"
+    streaming_replies: bool = True
+    live_visual_actions: bool = True
+    browser_cdp_port: int = 9222
+    rag_folders: list[str] = field(default_factory=list)
+    mcp_servers: dict[str, dict[str, object]] = field(default_factory=dict)
+    pocket_remote_enabled: bool = False
+    pocket_remote_port: int = 8766
+    pocket_remote_pin: str = ""
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
 
     @classmethod

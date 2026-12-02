@@ -10,19 +10,32 @@ import time
 os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia.*=false")
 os.environ.setdefault("FFREPORT", "level=quiet")
 
+from pathlib import Path
+
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from heynova import mega_tools, pc_tools
 from heynova.audio import SpeechRecorder, WakeWordListener
+from heynova.automations import AutomationEngine
 from heynova.commands import CommandRouter
 from heynova.config import ASSETS_DIR, HeyNovaConfig
 from heynova.dashboard_ui import DashboardDialog
 from heynova.dictation import format_dictation
 from heynova.hotkeys import HotkeyManager
+from heynova.live_visuals import (
+    LiveWordTypewriterWindow,
+    VisualActionOverlay,
+    clear_visual_state,
+    set_visual_actions_enabled,
+    subscribe_visual_events,
+    unsubscribe_visual_events,
+)
 from heynova.llm import LocalLLM
+from heynova.mcp_client import McpClientManager
 from heynova.mcp_server import run_mcp_stdio
 from heynova.media import MediaMonitor
+from heynova.meeting_copilot import MeetingCopilot
 from heynova.menu_dialogs import (
     AppNamesDialog,
     GuideDialog,
@@ -33,12 +46,14 @@ from heynova.menu_dialogs import (
 )
 from heynova.music_player import InAppMusicPlayer
 from heynova.pill import FloatingPill
+from heynova.pocket_remote import PocketRemoteServer
 from heynova.settings_ui import SettingsDialog, SystemCheckDialog
 from heynova.setup_wizard import SetupWizardDialog
 from heynova.storage import LocalStore
 from heynova.stt import LocalSTT
-from heynova.theme import APPLE_DARK_QSS
+from heynova.theme import apply_app_theme
 from heynova.tray import _load_tray_icon, create_tray
+from heynova.uia_tools import HighlightRingOverlay
 from heynova.voice import VoicePlayer
 from heynova.win_target import (
     TargetWindow,
@@ -68,6 +83,18 @@ class AppController(QObject):
     stopwatch_signal = Signal(bool)
     followup_signal = Signal()
     standby_signal = Signal()
+    highlight_signal = Signal(int, int, int, int, str)
+    heart_eyes_signal = Signal()
+    emote_signal = Signal(str, int, str, bool, bool)
+    cu_step_signal = Signal(int, int, str)
+    meeting_signal = Signal(bool, str)
+    context_signal = Signal(str, str)
+    pocket_clip_signal = Signal(str)
+    pocket_cmd_signal = Signal(str)
+    stream_start_signal = Signal()
+    stream_chunk_signal = Signal(str)
+    stream_end_signal = Signal(int)
+    visual_event_signal = Signal(object)
 
     def __init__(self, app: QApplication, *, first_launch: bool = False) -> None:
         super().__init__()
@@ -77,6 +104,10 @@ class AppController(QObject):
         self.store = LocalStore()
         self._speaking = False
         self._standby = False
+        self._abort_cu_ev = threading.Event()
+        self._auto_tick_running = False
+        self._magic_target: TargetWindow | None = None
+        set_visual_actions_enabled(self.cfg.live_visual_actions)
         self.voice = VoicePlayer(
             enabled=self.cfg.voice_enabled,
             language=self.cfg.language,
@@ -97,6 +128,20 @@ class AppController(QObject):
             local_auto_fallback=self.cfg.local_auto_fallback,
             openai_api_key=self.cfg.openai_api_key,
         )
+        self.mcp_mgr = McpClientManager(self.cfg.mcp_servers)
+        self.meeting_copilot = MeetingCopilot(
+            self.llm,
+            self._transcribe_audio_any,
+            on_transcript=lambda txt: self.meeting_signal.emit(True, txt),
+        )
+        self.pocket_remote = PocketRemoteServer(
+            port=self.cfg.pocket_remote_port,
+            pin=self.cfg.pocket_remote_pin,
+            on_command=lambda cmd: self.pocket_cmd_signal.emit(cmd),
+            on_action=self._handle_pocket_action,
+            on_clipboard=lambda txt: self.pocket_clip_signal.emit(txt),
+        )
+        self.automations = AutomationEngine(self.store, on_trigger=self._on_automation_triggered)
         self.router = CommandRouter(
             self.store,
             self.voice,
@@ -110,6 +155,18 @@ class AppController(QObject):
             hud_cb=lambda k, l, v=None: self.hud_signal.emit(k, l, v),
             on_language_changed=self._on_language_changed,
             standby_cb=lambda: self.standby_signal.emit(),
+            highlight_cb=lambda x, y, w, h, lbl: self.highlight_signal.emit(x, y, w, h, lbl),
+            thank_you_cb=lambda: self.heart_eyes_signal.emit(),
+            emote_cb=lambda emo, dur=3800, cap="", open_stage=True, pin_stage=False: self.emote_signal.emit(
+                str(emo), int(dur), str(cap), bool(open_stage), bool(pin_stage)
+            ),
+            step_cb=lambda s, tot, lbl: self.cu_step_signal.emit(s, tot, lbl),
+            meeting_cb=self._handle_meeting_cb,
+            pocket_cb=self._handle_pocket_cb,
+            mcp_mgr=self.mcp_mgr,
+            abort_event=self._abort_cu_ev,
+            cdp_port=self.cfg.browser_cdp_port,
+            rag_folders=self.cfg.rag_folders or ["documents", "desktop"],
         )
         self.router.user_title = self.cfg.user_title
         self.router.language = self.cfg.language
@@ -132,11 +189,14 @@ class AppController(QObject):
                 "notch_shape": self.cfg.notch_shape,
                 "notch_color": self.cfg.notch_color,
                 "eye_color": self.cfg.eye_color,
+                "notch_outfit": self.cfg.notch_outfit,
+                "seasonal_looks": "on" if self.cfg.seasonal_looks else "off",
                 "song_bar_style": self.cfg.song_bar_style,
                 "in_bar_style": self.cfg.in_bar_style,
                 "behind_music": self.cfg.behind_music,
             },
         )
+        self.pill.set_language_badge(self.cfg.language)
 
         self.status_signal.connect(self._on_status_signal)
         self.level_signal.connect(self.pill.set_audio_level)
@@ -151,6 +211,23 @@ class AppController(QObject):
             lambda mins, lbl: self.pill.start_focus_timer(mins, lbl) if mins > 0 else self.pill.stop_focus_timer()
         )
         self.stopwatch_signal.connect(lambda start: self.pill.start_stopwatch() if start else self.pill.stop_stopwatch())
+        self._highlight_ring = HighlightRingOverlay()
+        self._visual_overlay = VisualActionOverlay()
+        self._word_preview = LiveWordTypewriterWindow()
+        self._visual_sub = lambda evt: self.visual_event_signal.emit(evt)
+        subscribe_visual_events(self._visual_sub)
+        self.visual_event_signal.connect(self._on_visual_event)
+        self.highlight_signal.connect(self._highlight_ring.show_target)
+        self.heart_eyes_signal.connect(self.pill.trigger_heart_eyes)
+        self.emote_signal.connect(self.pill.trigger_emotion)
+        self.cu_step_signal.connect(self.pill.set_computer_use_step)
+        self.meeting_signal.connect(self.pill.show_meeting_copilot)
+        self.context_signal.connect(self.pill.set_foreground_context)
+        self.pocket_clip_signal.connect(lambda txt: (self.app.clipboard().setText(txt), self.pill.show_reply("Beamed from Phone to PC Clipboard!", duration_ms=4000)))
+        self.pocket_cmd_signal.connect(self._on_text_command)
+        self.stream_start_signal.connect(self.pill.stream_reply_start)
+        self.stream_chunk_signal.connect(self.pill.stream_reply_chunk)
+        self.stream_end_signal.connect(self.pill.stream_reply_finish)
         self.followup_signal.connect(lambda: self.toggle_mode("command", is_followup=True))
         self.standby_signal.connect(lambda: self.enter_standby(say_goodbye=False))
 
@@ -171,6 +248,12 @@ class AppController(QObject):
         self.pill.system_check_requested.connect(self.open_system_check)
         self.pill.exit_requested.connect(lambda: self.enter_standby(say_goodbye=True))
         self.pill.teleprompter_requested.connect(lambda: self._handle_teleprompter(True))
+        self.pill.clipboard_requested.connect(self._open_clipboard_studio)
+        self.pill.meeting_requested.connect(self._toggle_meeting_copilot)
+        self.pill.pocket_requested.connect(self._toggle_pocket_remote)
+        self.pill.drop_action_requested.connect(self._handle_drop_action)
+        self.pill.magic_paste_requested.connect(self._handle_magic_paste)
+        self.pill.abort_computer_use_requested.connect(self._abort_computer_use)
         self.pill.focus_finished.connect(self._on_focus_finished)
         self.pill.media_action_requested.connect(self._handle_media_action)
         self.pill.position_changed.connect(self._save_position)
@@ -195,10 +278,13 @@ class AppController(QObject):
                 "dictate": self.cfg.hotkeys.dictate,
                 "write": self.cfg.hotkeys.write,
                 "type_bar": self.cfg.hotkeys.type_bar,
+                "magic_paste": self.cfg.hotkeys.magic_paste,
             }
         )
         self.hotkeys.triggered.connect(self._on_hotkey)
         self.hotkeys.start()
+        if self.cfg.pocket_remote_enabled:
+            self.pocket_remote.start()
 
         self._recorder: SpeechRecorder | None = None
         self._busy = False
@@ -240,6 +326,8 @@ class AppController(QObject):
 
     def _on_hotkey(self, action: str) -> None:
         self._standby = False
+        # Instant voice barge-in if Nova is currently speaking
+        self.voice.barge_in()
         if not self.cfg.wake_word_enabled:
             self._wake_listener.stop()
         self._hidden_for_fullscreen = False
@@ -247,6 +335,8 @@ class AppController(QObject):
         self.pill.raise_()
         if action == "type_bar":
             self.pill.toggle_text_bar()
+        elif action == "magic_paste":
+            self._open_clipboard_studio()
         else:
             self.toggle_mode(action)
 
@@ -254,10 +344,18 @@ class AppController(QObject):
         if self._busy:
             return
         self._busy = True
+        self._abort_cu_ev.clear()
         self.voice.stop_speaking()
         threading.Thread(
             target=self._run_text_command_worker, args=(text,), daemon=True
         ).start()
+
+    def _on_emo_action(self, action: str) -> None:
+        if action == "sing_song":
+            self.voice.stop_speaking()
+            if self._busy:
+                return
+            self._on_text_command("sing a song")
 
     def _run_text_command_worker(self, text: str) -> None:
         try:
@@ -457,6 +555,172 @@ class AppController(QObject):
         if self._wake_listener._paused.is_set():
             self._maybe_resume_wake()
 
+        # Chameleon foreground context update
+        try:
+            pill_hwnd = int(self.pill.winId())
+            fg = capture_foreground_target(exclude_hwnds={pill_hwnd})
+            title = (fg.title if fg else "").strip()
+            low_t = title.lower()
+            if any(k in low_t for k in ("visual studio code", "vscode", "cursor", "windsurf", "pycharm", "powershell", "terminal", "cmd")):
+                cat = "code"
+            elif any(k in low_t for k in ("excel", ".xlsx", ".csv")):
+                cat = "excel"
+            elif any(k in low_t for k in ("chrome", "edge", "firefox", "brave", "opera")):
+                cat = "browser"
+            elif any(k in low_t for k in ("word", "outlook", "gmail", "notion", "docs")):
+                cat = "word_mail"
+            else:
+                cat = "general"
+            short_lbl = title.split(" - ")[-1][:24] if title else ""
+            self.context_signal.emit(cat, short_lbl)
+        except Exception:
+            pass
+
+        # Event-driven Automations Engine tick
+        if not self._auto_tick_running:
+            self._auto_tick_running = True
+
+            def _tick_auto() -> None:
+                try:
+                    self.automations.tick()
+                finally:
+                    self._auto_tick_running = False
+
+            threading.Thread(target=_tick_auto, daemon=True).start()
+
+    def _on_automation_triggered(self, name: str, detail: str, cmd: str) -> None:
+        self.reply_signal.emit(f"Automation '{name}' ({detail}): {cmd}")
+        self.pocket_cmd_signal.emit(cmd)
+
+    def _open_clipboard_studio(self) -> None:
+        pill_hwnd = int(self.pill.winId())
+        self._magic_target = capture_foreground_target(exclude_hwnds={pill_hwnd})
+        entries = self.store.list_clipboard_history(5)
+        self.pill.show_clipboard_studio(entries)
+
+    def _handle_magic_paste(self, mode: str, text: str) -> None:
+        if not text.strip():
+            self.pill.show_reply("Clipboard is empty.", duration_ms=3500)
+            return
+        if self._magic_target is None:
+            pill_hwnd = int(self.pill.winId())
+            self._magic_target = capture_foreground_target(exclude_hwnds={pill_hwnd})
+
+        if mode == "raw":
+            insert_text_safely(self._magic_target, text)
+            return
+
+        prompts = {
+            "markdown_table": "Convert the following data into a clean Markdown table. Return ONLY the table.",
+            "json": "Convert or format the following text into valid pretty JSON. Return ONLY JSON.",
+            "tsv": "Convert the following text/data into clean tab-separated (TSV) rows ready to paste into Excel. Return ONLY the TSV.",
+            "polish": "Fix grammar, spelling, and formatting cleanly while preserving meaning. Return ONLY the edited text.",
+            "summarize": "Summarize the following text into 2-4 crisp bullet points. Return ONLY the summary.",
+        }
+        sys_p = prompts.get(mode, prompts["polish"])
+
+        def _worker() -> None:
+            self.status_signal.emit("write", "Magic Paste...", "thinking")
+            transformed = self.llm.chat(sys_p, text[:6000], max_tokens=700)
+            out = transformed.strip() if transformed else text
+            ok, msg = insert_text_safely(self._magic_target, out)
+            if ok:
+                self.voice.play_cue("done")
+                self.reply_signal.emit(f"Magic Paste ({mode}) inserted.")
+            else:
+                self.app.clipboard().setText(out)
+                self.reply_signal.emit(f"Copied Magic Paste ({mode}) — {msg}")
+            self.status_signal.emit("idle", "HeyNova", "speaking" if self._speaking else "idle")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _handle_drop_action(self, action: str, item_val: str) -> None:
+        p = Path(item_val)
+        is_file = p.exists()
+        if action == "open" and is_file:
+            os.startfile(str(p))  # noqa: S606
+            return
+        if action == "save_note":
+            self.store.add_note(item_val)
+            self.pill.show_reply("Saved dropped item to Notes!", duration_ms=4000)
+            return
+        cmd_map = {
+            "summarize": f"summarize and explain '{item_val}'" if is_file else f"summarize this: {item_val}",
+            "ocr": f"extract text and explain image '{item_val}'",
+            "palette": f"extract color palette from image '{item_val}'",
+            "to_excel": f"convert '{item_val}' to xlsx",
+            "review_code": f"read '{item_val}' and find any bugs or improvements",
+            "transcribe": f"read or inspect '{item_val}'",
+            "translate": f"translate this to English: {item_val}",
+        }
+        prompt = cmd_map.get(action, f"inspect '{item_val}'")
+        self._on_text_command(prompt)
+
+    def _handle_meeting_cb(self, action: str, question: str) -> dict[str, object]:
+        if action == "start":
+            ok, msg = self.meeting_copilot.start(self.cfg.mic_device)
+            self.meeting_signal.emit(ok, msg)
+            return {"ok": ok, "message": msg}
+        if action == "stop":
+            self.meeting_copilot.stop()
+            res = self.meeting_copilot.summarize_and_extract()
+            for t in res.get("tasks") or []:
+                self.store.add_task(str(t))
+            if res.get("summary"):
+                self.store.add_note(f"Meeting Summary:\n{res['summary']}")
+            self.meeting_signal.emit(False, "")
+            return res
+        if action == "ask":
+            ans = self.meeting_copilot.ask_question(question)
+            return {"ok": True, "answer": ans}
+        return {"ok": False, "error": f"Unknown meeting action: {action}"}
+
+    def _toggle_meeting_copilot(self) -> None:
+        if self.meeting_copilot.is_running:
+            self._on_text_command("stop meeting copilot")
+        else:
+            self._on_text_command("start meeting copilot")
+
+    def _handle_pocket_cb(self, action: str) -> dict[str, object]:
+        if action == "start":
+            res = self.pocket_remote.start()
+            if res.get("ok"):
+                self.cfg.pocket_remote_enabled = True
+                self.cfg.pocket_remote_pin = str(res.get("pin") or "")
+                self.cfg.save()
+            return res
+        self.pocket_remote.stop()
+        self.cfg.pocket_remote_enabled = False
+        self.cfg.save()
+        return {"ok": True, "message": "Pocket Remote stopped."}
+
+    def _toggle_pocket_remote(self) -> None:
+        if self.pocket_remote.is_running:
+            self._handle_pocket_cb("stop")
+            self.pill.show_reply("Pocket Remote stopped.", duration_ms=4000)
+        else:
+            res = self._handle_pocket_cb("start")
+            if res.get("ok"):
+                self.pill.show_reply(f"Pocket Remote: {res.get('url')}\nPIN: {res.get('pin')}", duration_ms=10000)
+            else:
+                self.pill.show_reply(str(res.get("error") or "Failed to start Pocket Remote."))
+
+    def _handle_pocket_action(self, action: str) -> None:
+        from heynova.win_target import VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP
+
+        if action in {"prev", "play_pause", "next"}:
+            self._handle_media_action(action)
+        elif action == "vol_up":
+            send_virtual_key(VK_VOLUME_UP)
+        elif action == "vol_down":
+            send_virtual_key(VK_VOLUME_DOWN)
+        elif action == "mute":
+            send_virtual_key(VK_VOLUME_MUTE)
+        elif action == "slide_next":
+            pc_tools.press_key_combo("right")
+        elif action == "slide_prev":
+            pc_tools.press_key_combo("left")
+
     def _transcribe_audio(self, audio, allow_lazy_load: bool = True) -> tuple[str, str | None]:
         """Transcribe speech with Gemini Audio and automatic fallback to Local ONNX STT."""
         gemini_err: str | None = None
@@ -499,6 +763,7 @@ class AppController(QObject):
         self.cfg.language = code
         self.stt.language = code
         self.voice.language = code
+        self.pill.set_language_badge(code)
         self.cfg.save()
 
     def wake_from_standby(self) -> None:
@@ -642,9 +907,28 @@ class AppController(QObject):
         self.status_signal.emit("command", "Working...", "thinking")
         result = self.router.execute(transcript)
         self.store.log_turn("command", transcript, result.reply)
-        # Speak replies with the animated mouth instead of showing spoken text lines
-        if (not result.ok) or (not self.voice.enabled):
-            self.reply_signal.emit(result.reply)
+        has_rich_content = (
+            "```" in result.reply
+            or "Pocket Remote" in result.reply
+            or "Second Brain" in result.reply
+            or "http://" in result.reply
+            or "https://" in result.reply
+        )
+        if (not result.ok) or (not self.voice.enabled) or has_rich_content:
+            if self.cfg.streaming_replies and len(result.reply) > 40 and result.ok:
+                self.stream_start_signal.emit()
+                words = result.reply.split(" ")
+                buf = []
+                for idx, w in enumerate(words):
+                    buf.append(w)
+                    if len(buf) >= 3 or idx == len(words) - 1:
+                        piece = " ".join(buf) + (" " if idx < len(words) - 1 else "")
+                        self.stream_chunk_signal.emit(piece)
+                        buf.clear()
+                        time.sleep(0.018)
+                self.stream_end_signal.emit(9500)
+            else:
+                self.reply_signal.emit(result.reply)
 
     def _on_focus_finished(self, label: str) -> None:
         self.voice.play_clip("timer_up")
@@ -660,6 +944,7 @@ class AppController(QObject):
             snippets=self.store.get_snippets(),
             window_title=target.title if target else "",
             language=self.cfg.language,
+            app_styles=self.cfg.app_dictation_styles,
         )
         ok, msg = insert_text_safely(target, formatted)
         self.store.log_turn("dictate", transcript, formatted if ok else msg)
@@ -699,13 +984,22 @@ class AppController(QObject):
         self.cfg.notch_shape = look.get("notch_shape", self.cfg.notch_shape)
         self.cfg.notch_color = look.get("notch_color", self.cfg.notch_color)
         self.cfg.eye_color = look.get("eye_color", self.cfg.eye_color)
+        self.cfg.notch_outfit = look.get("notch_outfit", self.cfg.notch_outfit)
+        if "seasonal_looks" in look:
+            self.cfg.seasonal_looks = look["seasonal_looks"] != "off"
         self.cfg.song_bar_style = look.get("song_bar_style", self.cfg.song_bar_style)
         self.cfg.in_bar_style = look.get("in_bar_style", self.cfg.in_bar_style)
         self.cfg.behind_music = look.get("behind_music", self.cfg.behind_music)
         self.cfg.save()
 
     def open_dashboard(self, initial_tab: int = 0) -> None:
-        dlg = DashboardDialog(self.store, parent=self.pill, initial_tab=initial_tab)
+        dlg = DashboardDialog(
+            self.store,
+            parent=self.pill,
+            initial_tab=initial_tab,
+            cfg=self.cfg,
+            llm=self.llm,
+        )
         dlg.exec()
 
     def start_new_chat(self) -> None:
@@ -746,14 +1040,36 @@ class AppController(QObject):
         dlg = ReportProblemDialog(self.cfg, self.store, on_system_check=self.open_system_check, parent=self.pill)
         dlg.exec()
 
+    def _on_visual_event(self, evt: object) -> None:
+        if not isinstance(evt, dict):
+            return
+        self._visual_overlay.handle_event(evt)
+        if str(evt.get("kind") or "") in {"word_start", "word_chunk", "word_done", "hide"}:
+            self._word_preview.handle_event(evt)
+
+    def _abort_computer_use(self) -> None:
+        self._abort_cu_ev.set()
+        clear_visual_state("Stopped by Esc", "Not clicking or typing anymore", status="blocked")
+
     def open_settings(self) -> None:
-        dlg = SettingsDialog(self.cfg, on_saved=self._apply_settings, parent=self.pill)
+        dlg = SettingsDialog(
+            self.cfg,
+            on_saved=self._apply_settings,
+            mcp_mgr=self.mcp_mgr,
+            pocket_cb=self._handle_pocket_cb,
+            pocket_running=self.pocket_remote.is_running,
+            pocket_url=self.pocket_remote.url if self.pocket_remote.is_running else "",
+            parent=self.pill,
+        )
         dlg.exec()
 
     def _apply_settings(self) -> None:
+        apply_app_theme(self.app, self.cfg.ui_theme)
+        set_visual_actions_enabled(self.cfg.live_visual_actions)
         self.voice.enabled = self.cfg.voice_enabled
         self.voice.language = self.cfg.language
         self.stt.language = self.cfg.language
+        self.pill.set_language_badge(self.cfg.language)
         self.pill.setWindowOpacity(self.cfg.pill_opacity)
         self.pill.set_idle_tuck(self.cfg.idle_tuck_line)
         self.pill.apply_look(
@@ -761,6 +1077,11 @@ class AppController(QObject):
                 "notch_shape": self.cfg.notch_shape,
                 "notch_color": self.cfg.notch_color,
                 "eye_color": self.cfg.eye_color,
+                "notch_outfit": self.cfg.notch_outfit,
+                "seasonal_looks": "on" if self.cfg.seasonal_looks else "off",
+                "song_bar_style": self.cfg.song_bar_style,
+                "in_bar_style": self.cfg.in_bar_style,
+                "behind_music": self.cfg.behind_music,
             }
         )
         if self.cfg.pill_x is None or self.cfg.pill_y is None:
@@ -776,6 +1097,10 @@ class AppController(QObject):
         self.llm._key_cooldown_until.clear()
         self.router.user_title = self.cfg.user_title
         self.router.language = self.cfg.language
+        self.router.agent.cdp_port = self.cfg.browser_cdp_port
+        self.router.agent.rag_folders = self.cfg.rag_folders or ["documents", "desktop"]
+        self.pocket_remote.pin = self.cfg.pocket_remote_pin
+        self.pocket_remote.port = self.cfg.pocket_remote_port
         old_dev = self._wake_listener.device
         self._wake_listener.device = self.cfg.mic_device
         self._wake_listener.noise_gate = self.cfg.noise_gate
@@ -804,6 +1129,15 @@ class AppController(QObject):
 
     def shutdown(self) -> None:
         self._media_running = False
+        unsubscribe_visual_events(self._visual_sub)
+        self._visual_overlay.stop()
+        self._visual_overlay.close()
+        self._word_preview.hide()
+        self._word_preview.close()
+        self._highlight_ring.stop()
+        self._highlight_ring.close()
+        self.pocket_remote.stop()
+        self.meeting_copilot.stop()
         mega_tools.stop_ambient_sound()
         self.music_player.shutdown()
         self.media.shutdown()
@@ -820,15 +1154,18 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setStyleSheet(APPLE_DARK_QSS)
+    cfg = HeyNovaConfig.load()
+    apply_app_theme(app, cfg.ui_theme)
     app.setWindowIcon(_load_tray_icon(ASSETS_DIR))
 
-    cfg = HeyNovaConfig.load()
     was_first_setup = not cfg.setup_completed
     if "--setup" in sys.argv or was_first_setup:
         wiz = SetupWizardDialog(cfg)
         if wiz.exec() != wiz.DialogCode.Accepted:
+            wiz.deleteLater()
+            app.processEvents()
             return 0
+        wiz.deleteLater()
 
     from heynova.startup import register_start_menu_shortcut
 

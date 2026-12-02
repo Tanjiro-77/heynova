@@ -60,6 +60,9 @@ def patch_code_file(path: str, target: str, replacement: str) -> dict[str, objec
         count = text.count(target)
         if count == 0:
             return {"ok": False, "error": "Target snippet not found in file."}
+        from heynova.undo_vault import get_undo_vault
+
+        get_undo_vault().record_backups(f"Patch {fp.name}", [fp])
         fp.write_text(text.replace(target, replacement), encoding="utf-8")
         return {"ok": True, "path": str(fp), "replacements": count}
     except Exception as exc:

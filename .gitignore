@@ -12,6 +12,9 @@ dist/
 build/
 *.spec
 Output/
+node_modules/
+video/out/
+video/build/
 
 # Local User Data, Secrets & Logs
 .env
@@ -23,3 +26,5 @@ config.json
 *.log
 .DS_Store
 Thumbs.db
+
+video\build

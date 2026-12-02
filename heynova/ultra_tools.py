@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -36,15 +37,81 @@ def _unique_dest(folder: str, stem: str, ext: str) -> Path:
     return cand
 
 
+def _stream_word_preview(dest: Path, title: str, sections: list[dict[str, object]]) -> None:
+    """Visually stream a Word document word-by-word so the user watches Nova compose it live."""
+    from heynova.live_visuals import emit_visual_event, has_visual_subscribers, is_visual_actions_enabled
+
+    if not is_visual_actions_enabled():
+        return
+
+    emit_visual_event(
+        "word_start",
+        title=title or "Document",
+        filename=dest.name,
+        status="typing",
+        doing=f"Writing Word file '{dest.name}'...",
+        not_doing="Not modifying your other files or windows",
+    )
+
+    blocks: list[tuple[str, str]] = [("title", str(title or "Document"))]
+    for sec in sections or []:
+        if not isinstance(sec, dict):
+            blocks.append(("body", str(sec)))
+            continue
+        h = str(sec.get("heading") or "").strip()
+        b = str(sec.get("body") or "").strip()
+        bullets = sec.get("bullets") or []
+        if h:
+            blocks.append(("heading", h))
+        for para in b.splitlines():
+            if para.strip():
+                blocks.append(("body", para.strip()))
+        if isinstance(bullets, list):
+            for bul in bullets:
+                if str(bul).strip():
+                    blocks.append(("bullet", str(bul).strip()))
+
+    # Tokenize words so animation stays smooth & crisp (<= ~2.6s total)
+    stream_items: list[tuple[str, str, bool]] = []
+    for bkind, txt in blocks:
+        words = txt.split(" ")
+        first = True
+        buf: list[str] = []
+        for idx, w in enumerate(words):
+            buf.append(w)
+            if len(buf) >= 2 or idx == len(words) - 1:
+                piece = " ".join(buf) + (" " if idx < len(words) - 1 else "")
+                stream_items.append((bkind, piece, first))
+                buf.clear()
+                first = False
+
+    pace_s = min(0.042, 2.5 / max(1, len(stream_items))) if has_visual_subscribers() else 0.0
+    for idx, (bkind, piece, is_new) in enumerate(stream_items, start=1):
+        emit_visual_event(
+            "word_chunk",
+            block_kind=bkind,
+            text=piece,
+            new_block=is_new,
+            status="typing",
+            doing=f"Typing {dest.name} ({idx}/{len(stream_items)}): {piece.strip()[:28]}",
+            not_doing="Not clicking or touching other windows",
+        )
+        if pace_s > 0:
+            time.sleep(pace_s)
+
+
 def create_word_document(
     title: str,
     sections: list[dict[str, object]],
     folder: str = "desktop",
     filename: str = "",
     open_after: bool = True,
+    live_typing: bool = True,
 ) -> dict[str, object]:
-    """Create a real styled Microsoft Word (.docx) document natively via OOXML and open it."""
+    """Create a real styled Microsoft Word (.docx) document natively via OOXML, showing live typing, and open it."""
     dest = _unique_dest(folder, re.sub(r"\.docx$", "", filename, flags=re.I) if filename else str(title or "Document")[:50], ".docx")
+    if live_typing:
+        _stream_word_preview(dest, str(title or "Document"), sections or [])
 
     def _p(text: str, sz_half_pt: int = 22, bold: bool = False, color: str = "0F172A", bullet: bool = False) -> str:
         prefix = "•  " if bullet else ""
@@ -109,6 +176,18 @@ def create_word_document(
             os.startfile(str(dest))  # noqa: S606
         except OSError:
             pass
+    if live_typing:
+        from heynova.live_visuals import clear_visual_state, emit_visual_event
+
+        emit_visual_event(
+            "word_done",
+            filename=dest.name,
+            path=str(dest),
+            status="acting",
+            doing=f"Saved & opened {dest.name}",
+            not_doing="Done writing Word file",
+        )
+        clear_visual_state(f"Created {dest.name}", "Not typing anymore")
     return {"ok": True, "path": str(dest), "sections": valid_sections}
 
 
@@ -360,6 +439,7 @@ def organize_folder(folder: str = "downloads", confirm_cb=None) -> dict[str, obj
         "Code": {".py", ".js", ".ts", ".html", ".css", ".json", ".cpp", ".java"},
     }
     moved = 0
+    moves: list[tuple[Path, Path]] = []
     for item in list(root.iterdir()):
         if not item.is_file():
             continue
@@ -372,10 +452,15 @@ def organize_folder(folder: str = "downloads", confirm_cb=None) -> dict[str, obj
                 if not target.exists():
                     try:
                         shutil.move(str(item), str(target))
+                        moves.append((item, target))
                         moved += 1
                     except OSError:
                         pass
                 break
+    if moves:
+        from heynova.undo_vault import get_undo_vault
+
+        get_undo_vault().record_moves(f"Organize {root.name}", moves)
     return {"ok": True, "folder": str(root), "moved_files": moved}
 
 

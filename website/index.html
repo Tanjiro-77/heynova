@@ -3,17 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HeyNova — The AI That Lives in Your Windows Notch | By Arnav Khari</title>
-  <meta name="description" content="HeyNova is a free, multilingual, local-first Windows AI notch assistant built by Arnav Khari. Speaks 16+ languages, writes live into Microsoft Word, builds PowerPoint &amp; Excel files, and codes alongside you." />
-  <meta property="og:title" content="HeyNova — Windows AI Notch Assistant by Arnav Khari" />
-  <meta property="og:description" content="Dynamic Notch HUD, 16+ languages, voice-synced Word writing, PowerPoint/Excel studio, music + lyrics, and one-click Windows setup." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23050609'/%3E%3Crect x='20' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3Crect x='36' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+  <title>HeyNova 3D — The AI Assistant That Lives in Your Notch | By Arnav Khari</title>
+  <meta name="description" content="Explore HeyNova in interactive 3D: expressive Cozmo OLED notch companion, 16+ languages, live voice-synced Microsoft Word writing, 152+ AI tools, Meeting Copilot, Local RAG, and Pocket Remote." />
+  <meta property="og:title" content="HeyNova 3D Showcase — AI Desktop Companion by Arnav Khari" />
+  <meta property="og:description" content="Orbit the 3D HeyNova Notch, customize colors & outfits live, stream words into Microsoft Word, and explore 152+ local-first AI tools." />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-page="home">
+  <canvas id="bg3dCanvas" class="bg-canvas-3d" aria-hidden="true"></canvas>
   <div class="bg-aurora" aria-hidden="true">
     <div class="aurora-orb orb-1"></div>
     <div class="aurora-orb orb-2"></div>
@@ -21,9 +22,9 @@
   </div>
   <div class="bg-grid" aria-hidden="true"></div>
 
-  <!-- Live Sticky Cursor-Tracking Top Dynamic Notch -->
+  <!-- Live Sticky Cursor-Tracking & Pettable Top Dynamic Notch -->
   <div class="top-notch-dock" aria-label="Interactive HeyNova Notch">
-    <div id="liveNotch" class="live-notch" data-state="idle" title="Click to cycle Nova states">
+    <div id="liveNotch" class="live-notch" data-state="idle" title="Click to cycle states or scrub cursor to pet Nova">
       <div class="notch-content">
         <div class="nova-face" id="topFace">
           <div class="nova-aura"></div>
@@ -41,17 +42,25 @@
     </div>
   </div>
 
-  <!-- Shared Multi-Page Header -->
+  <!-- Floating Glass Multi-Page Header -->
   <header class="site-header">
     <nav class="nav-shell">
       <a href="./index.html" class="brand-link">
-        <span class="brand-pill-icon" aria-hidden="true"><span></span><span></span></span>
+        <span class="brand-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 42 20" fill="none">
+            <path d="M5 13C5 9 9 9 9 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="21" y1="4" x2="21" y2="16" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="27" y1="7" x2="27" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M33 13C33 9 37 9 37 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
         <span class="brand-name">HeyNova</span>
-        <span class="brand-ver">v1.2.3</span>
+        <span class="brand-ver">v2.0.0</span>
       </a>
 
       <div class="nav-links">
-        <a href="./index.html" class="active">Home</a>
+        <a href="./index.html" class="active">3D Showcase</a>
         <a href="./features.html">Features</a>
         <a href="./commands.html">Commands</a>
         <a href="./creator.html">Creator</a>
@@ -64,11 +73,11 @@
           <svg class="moon-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
         <button id="mobileMenuBtn" class="icon-btn mobile-menu-btn" type="button" aria-label="Open menu">&#9776;</button>
-        <a href="./download.html" class="btn btn-primary btn-sm">Download Setup</a>
+        <a href="./download.html" class="btn btn-cyan btn-sm">Download v2.0.0</a>
       </div>
     </nav>
     <div id="mobileDrawer" class="mobile-drawer">
-      <a href="./index.html" class="active">Home</a>
+      <a href="./index.html" class="active">3D Showcase</a>
       <a href="./features.html">Features</a>
       <a href="./commands.html">Commands</a>
       <a href="./creator.html">Creator (Arnav Khari)</a>
@@ -77,46 +86,206 @@
   </header>
 
   <main id="top">
-    <!-- Hero Section -->
+    <!-- Hero + Interactive 3D HeyNova Spatial Stage -->
     <section class="hero container">
       <div class="hero-copy reveal">
         <div class="eyebrow-pill">
           <span class="live-dot"></span>
-          Windows 10/11 &bull; 16+ Languages &bull; Built by Arnav Khari
+          Windows &bull; macOS &bull; Linux &bull; 16+ Languages &bull; Built by Arnav Khari
         </div>
         <h1 class="hero-title">
-          The AI assistant that<br />
+          Meet the living AI that<br />
           <span class="text-gradient">lives in your notch.</span>
         </h1>
         <p class="hero-subtitle">
-          Speak in English, Hindi, Japanese, or 16+ languages. HeyNova follows your cursor,
-          thinks &amp; speaks with expressive animations, writes live word-by-word inside Microsoft
-          Word as it talks, builds PowerPoint &amp; Excel files, and keeps all memories 100% locally.
+          Explore HeyNova in real-time 3D. Expressive Cozmo-style OLED eyes track your cursor,
+          voice commands stream live word-by-word into Microsoft Word across 16+ languages,
+          152+ tools automate apps &amp; browsers, and everything stays private on your device.
         </p>
 
         <div class="hero-cta-row">
-          <a href="#demo" class="btn btn-primary btn-lg">
-            <span>Try Interactive Demo</span>
-            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h10M11 6l4 4-4 4"/></svg>
+          <a href="#studio3d" class="btn btn-cyan btn-lg">
+            <span>Interact in 3D Studio</span>
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h10M11 6l4 4-4 4"/></svg>
           </a>
-          <a href="./download.html" class="btn btn-ghost btn-lg">Get Windows Installer</a>
-          <a href="./creator.html" class="btn btn-ghost btn-lg">Meet Arnav Khari</a>
+          <a href="#launch-film" class="btn btn-ghost btn-lg">&#9654; Watch Launch Film</a>
+          <a href="#word-demo" class="btn btn-ghost btn-lg">Voice &rarr; Word Demo</a>
+          <a href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.0/HeyNova-Setup-2.0.0.exe" download class="btn btn-ghost btn-lg">Download Setup .exe &darr;</a>
         </div>
 
         <div class="hero-metrics">
           <div class="metric-item"><strong>16+</strong><span>Voice Languages</span></div>
           <div class="metric-divider"></div>
-          <div class="metric-item"><strong>60 FPS</strong><span>Notch &amp; Island HUD</span></div>
+          <div class="metric-item"><strong>152+</strong><span>AI &amp; OS Tools</span></div>
           <div class="metric-divider"></div>
-          <div class="metric-item"><strong>120+</strong><span>PC, Office &amp; Apex Tools</span></div>
+          <div class="metric-item"><strong>58</strong><span>OLED Expressions</span></div>
           <div class="metric-divider"></div>
-          <div class="metric-item"><strong>Hybrid AI</strong><span>Local Ollama + Gemini</span></div>
+          <div class="metric-item"><strong>9 Editions</strong><span>Win &bull; Mac &bull; Linux</span></div>
         </div>
       </div>
 
-      <!-- Interactive Bloom Laptop Showcase -->
-      <div class="hero-showcase reveal" id="demo">
-        <!-- Language Live Preview Pills -->
+      <!-- Interactive 3D Spatial Viewport & Live Customizer -->
+      <div id="studio3d" class="stage-3d-shell reveal">
+        <div class="stage-3d-grid">
+          <div class="stage-3d-viewport">
+            <canvas id="hero3dCanvas" aria-label="Interactive 3D HeyNova Notch Showcase"></canvas>
+
+            <div class="stage-hud-top">
+              <div class="hud-pill">
+                <span class="hud-pill-dot"></span>
+                <span>LIVE 3D OLED</span>
+                <span>&bull;</span>
+                <span id="heroStatePill">Tracking Cursor</span>
+              </div>
+              <div class="camera-presets" role="group" aria-label="3D Camera Angles">
+                <button class="cam-btn active" data-cam="hero" type="button">3/4 Hero</button>
+                <button class="cam-btn" data-cam="front" type="button">Front</button>
+                <button class="cam-btn" data-cam="side" type="button">Side Bezel</button>
+                <button class="cam-btn" data-cam="rear" type="button">Rear Spec</button>
+              </div>
+            </div>
+
+            <div class="stage-hud-bottom">
+              <div class="stage-caption" id="heroStageCaption">
+                <strong>OLED Cursor Tracking</strong> &mdash; Drag to orbit 360&deg;, or move your pointer to guide Nova's eyes.
+              </div>
+              <span class="orbit-hint">Drag to Rotate &bull; Double-Click Reset</span>
+            </div>
+          </div>
+
+          <aside class="stage-3d-panel" aria-label="3D Hardware and Look Customizer">
+            <div class="panel-hdr">
+              <h2>3D Notch Look Studio</h2>
+              <span class="panel-badge">REAL-TIME WEBGL</span>
+            </div>
+
+            <div class="studio-group">
+              <div class="studio-label"><span>Hardware Shape</span><span>Notch / Island</span></div>
+              <div class="segmented-row">
+                <button class="seg-btn shape-btn active" data-shape="notch" type="button">MacBook Notch</button>
+                <button class="seg-btn shape-btn" data-shape="island" type="button">Dynamic Island</button>
+              </div>
+            </div>
+
+            <div class="studio-group">
+              <div class="studio-label"><span>9 Chassis Finishes</span><span>Anodized</span></div>
+              <div class="swatch-row">
+                <button class="swatch-btn body-swatch active" data-color="#000000" style="background:#000000" title="Pure Obsidian" type="button"></button>
+                <button class="swatch-btn body-swatch" data-color="#1C1F26" style="background:#1C1F26" title="Space Gray" type="button"></button>
+                <button class="swatch-btn body-swatch" data-color="#111C2D" style="background:#111C2D" title="Midnight Blue" type="button"></button>
+                <button class="swatch-btn body-swatch" data-color="#1D162B" style="background:#1D162B" title="Deep Violet" type="button"></button>
+                <button class="swatch-btn body-swatch" data-color="#0E221A" style="background:#0E221A" title="Forest Slate" type="button"></button>
+                <button class="swatch-btn body-swatch" data-color="#291320" style="background:#291320" title="Berry Noir" type="button"></button>
+                <button class="swatch-btn body-swatch" data-color="#181533" style="background:#181533" title="Indigo Night" type="button"></button>
+                <button class="swatch-btn body-swatch" data-color="#241814" style="background:#241814" title="Espresso Bronze" type="button"></button>
+                <button class="swatch-btn body-swatch" data-color="#23121E" style="background:#23121E" title="Plum Carbon" type="button"></button>
+              </div>
+            </div>
+
+            <div class="studio-group">
+              <div class="studio-label"><span>OLED Eye Glow</span><span>Phosphor</span></div>
+              <div class="swatch-row">
+                <button class="swatch-btn eye-swatch active" data-color="#22E8FF" style="background:#22E8FF" title="Cozmo Cyan" type="button"></button>
+                <button class="swatch-btn eye-swatch" data-color="#FFFFFF" style="background:#FFFFFF" title="Pure White" type="button"></button>
+                <button class="swatch-btn eye-swatch" data-color="#38BDF8" style="background:#38BDF8" title="Sky Blue" type="button"></button>
+                <button class="swatch-btn eye-swatch" data-color="#86EFAC" style="background:#86EFAC" title="Mint Emerald" type="button"></button>
+                <button class="swatch-btn eye-swatch" data-color="#FDE68A" style="background:#FDE68A" title="Warm Gold" type="button"></button>
+                <button class="swatch-btn eye-swatch" data-color="#F9A8D4" style="background:#F9A8D4" title="Sakura Pink" type="button"></button>
+                <button class="swatch-btn eye-swatch" data-color="#FB7185" style="background:#FB7185" title="Coral Rose" type="button"></button>
+                <button class="swatch-btn eye-swatch" data-color="#A78BFA" style="background:#A78BFA" title="Electric Violet" type="button"></button>
+              </div>
+            </div>
+
+            <div class="studio-group">
+              <div class="studio-label"><span>3D Accessories &amp; Outfits</span><span>Wearables</span></div>
+              <div class="chip-wrap">
+                <button class="studio-chip outfit-btn active" data-outfit="none" type="button">Clean</button>
+                <button class="studio-chip outfit-btn" data-outfit="headphones" type="button">Headphones</button>
+                <button class="studio-chip outfit-btn" data-outfit="shades" type="button">Shades</button>
+                <button class="studio-chip outfit-btn" data-outfit="crown" type="button">Crown</button>
+                <button class="studio-chip outfit-btn" data-outfit="cat_ears" type="button">Cat Ears</button>
+                <button class="studio-chip outfit-btn" data-outfit="halo" type="button">Halo</button>
+              </div>
+            </div>
+
+            <div class="studio-group">
+              <div class="studio-label"><span>Live State &amp; Emotions</span><span>60 FPS</span></div>
+              <div class="chip-wrap">
+                <button class="studio-chip studio-mode-btn active" data-mode="idle" type="button">Idle Eyes</button>
+                <button class="studio-chip studio-mode-btn" data-mode="listening" type="button">Listening</button>
+                <button class="studio-chip studio-mode-btn" data-mode="thinking" type="button">Thinking</button>
+                <button class="studio-chip studio-mode-btn" data-mode="speaking" type="button">Speaking</button>
+                <button class="studio-chip studio-mode-btn" data-mode="music" type="button">Music</button>
+                <button class="studio-chip studio-mode-btn" data-mode="focus" type="button">Focus</button>
+                <button class="studio-chip studio-mode-btn" data-mode="love" type="button">Love &#9829;</button>
+                <button class="studio-chip studio-mode-btn" data-mode="celebrate" type="button">Celebrate</button>
+                <button class="studio-chip studio-mode-btn" data-mode="singing" type="button">Singing &#9834;</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Official 60 FPS Liquid Glass Launch Film -->
+    <section class="section container" id="launch-film">
+      <div class="section-head reveal">
+        <span class="section-tag">OFFICIAL 60 FPS LIQUID GLASS FILM</span>
+        <h2>Experience HeyNova v2.0.0 in motion.</h2>
+        <p>Rendered at 1920&times;1080 &bull; 60 FPS in Remotion Liquid Glass &mdash; watch the Dynamic Notch, live Word sync, 152+ superpowers, and meet creator Arnav Khari.</p>
+      </div>
+
+      <div class="cinema-shell reveal">
+        <div class="cinema-hud">
+          <div class="hud-pill">
+            <span class="hud-pill-dot"></span>
+            <span>LIQUID GLASS FILM</span>
+            <span>&bull;</span>
+            <span id="videoStatusPill">60 FPS &bull; 0:30</span>
+          </div>
+          <div class="cinema-hud-right">
+            <span class="panel-badge">1080p60 HD</span>
+            <button id="videoFullscreenBtn" class="cam-btn" type="button">Fullscreen</button>
+          </div>
+        </div>
+
+        <div class="cinema-viewport" id="cinemaViewport">
+          <video
+            id="showcaseVideo"
+            class="cinema-video"
+            src="./assets/heynova-showcase.mp4"
+            playsinline
+            preload="none"
+            controls
+          ></video>
+
+          <button id="videoPlayOverlay" class="cinema-play-overlay" type="button" aria-label="Play HeyNova v2.0.0 Launch Film">
+            <span class="cinema-play-circle">&#9654;</span>
+            <span class="cinema-play-title">Watch HeyNova v2.0.0 Launch Film</span>
+            <span class="cinema-play-sub">30s &bull; 60 FPS Liquid Glass &bull; Featuring Arnav Khari</span>
+          </button>
+        </div>
+
+        <div class="cinema-chapters" role="group" aria-label="Launch Film Chapters">
+          <button class="chapter-btn active" data-time="0" type="button">0:00 Awakening</button>
+          <button class="chapter-btn" data-time="4.2" type="button">0:04 Living Notch</button>
+          <button class="chapter-btn" data-time="9.1" type="button">0:09 Voice &rarr; Word</button>
+          <button class="chapter-btn" data-time="14.6" type="button">0:14 152+ Tools</button>
+          <button class="chapter-btn" data-time="20.5" type="button">0:20 9 Editions</button>
+          <button class="chapter-btn" data-time="24.25" type="button">0:24 About Arnav Khari</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Multilingual Voice -> Microsoft Word Live Simulator -->
+    <section class="section container" id="word-demo">
+      <div class="section-head reveal">
+        <span class="section-tag">SIGNATURE VOICE &rarr; WORD ENGINE</span>
+        <h2>Speak in any language. Watch Word type live.</h2>
+        <p>Pick a language or voice command below to watch both the 3D Notch and the Bloom Desktop Notch listen, think, speak, and stream every word into Microsoft Word.</p>
+      </div>
+
+      <div class="hero-showcase reveal">
         <div class="lang-strip" aria-label="Multilingual voice simulator">
           <button class="lang-chip active" data-lang="en" type="button">English</button>
           <button class="lang-chip" data-lang="hi" type="button">&#2361;&#2367;&#2344;&#2381;&#2342;&#2368; Hindi</button>
@@ -150,7 +319,7 @@
                 </div>
                 <div class="screen-notch-text">
                   <div class="screen-notch-title" id="screenTitle">HeyNova</div>
-                  <div class="screen-notch-sub" id="screenSub">Move your cursor &mdash; watch the eyes follow you.</div>
+                  <div class="screen-notch-sub" id="screenSub">Move your cursor &mdash; watch the Cozmo OLED eyes follow you.</div>
                 </div>
               </div>
 
@@ -178,7 +347,6 @@
               </div>
             </div>
 
-            <!-- Live Word Simulator -->
             <div class="word-window" id="wordSimulator">
               <div class="word-titlebar">
                 <span class="word-app-badge">W</span>
@@ -212,19 +380,19 @@
       </div>
     </section>
 
-    <!-- Highlights Bento -->
+    <!-- Highlights 3D Bento Grid -->
     <section class="section container">
       <div class="section-head reveal">
-        <span class="section-tag">EVERYTHING IN ONE NOTCH</span>
-        <h2>Built for desktop power, not browser tabs.</h2>
-        <p>Explore the full architecture on our <a href="./features.html" style="color: var(--accent-sky);">Features Page</a> or browse every prompt on <a href="./commands.html" style="color: var(--accent-sky);">Commands</a>.</p>
+        <span class="section-tag">152+ DESKTOP SUPERPOWERS</span>
+        <h2>Built for OS-level mastery, not browser tabs.</h2>
+        <p>Explore the full 5-layer architecture on <a href="./features.html" style="color: var(--accent-cyan);">Features</a> or copy every prompt on <a href="./commands.html" style="color: var(--accent-cyan);">Commands</a>.</p>
       </div>
 
       <div class="bento-grid">
         <article class="bento-card bento-wide reveal">
           <div class="bento-badge badge-orange">OFFICE &amp; VOICE-TO-WORD</div>
           <h3>PowerPoint, Excel, Word &amp; Live Voice Sync</h3>
-          <p>Ask Nova to build styled 16:9 <code>.pptx</code> slides, multi-sheet <code>.xlsx</code> workbooks with real formulas, PDF reports, or speak an answer while watching words stream into Microsoft Word in real time.</p>
+          <p>Generate styled 16:9 <code>.pptx</code> decks, formula-driven <code>.xlsx</code> workbooks, PDF reports, or speak in 16+ languages while words stream into Microsoft Word in real time.</p>
           <div class="office-visual">
             <div class="mini-doc ppt"><span class="doc-ext">PPTX</span><strong>2026 Slides</strong><div class="mini-bars"><span></span><span></span><span></span></div></div>
             <div class="mini-doc xls"><span class="doc-ext">XLSX</span><strong>=SUM(B2:B12)</strong><div class="mini-grid"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
@@ -235,7 +403,7 @@
         <article class="bento-card reveal">
           <div class="bento-badge badge-cyan">TRY LIVE SOUND</div>
           <h3>Procedural Focus Audio</h3>
-          <p>Zero-MP3 synthesized soundscapes (Rain, Brown, Pink &amp; Ocean) with Focus Timer &amp; Stopwatch:</p>
+          <p>Zero-MP3 synthesized soundscapes (Rain, Brown, Pink &amp; Ocean) paired with a live Focus Timer:</p>
           <div class="ambient-tester">
             <button class="ambient-btn" data-sound="rain" type="button">&#127783; Rain</button>
             <button class="ambient-btn" data-sound="brown" type="button">&#127911; Brown</button>
@@ -246,37 +414,55 @@
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-emerald">HYBRID ZERO-LIMIT AI</div>
-          <h3>Local Ollama + Multi-Key Gemini</h3>
-          <p>Auto-scans your RAM, disk &amp; GPU during setup, installs local Ollama models in 1 click, rotates Gemini keys automatically, and falls back to offline ONNX ASR speech recognition.</p>
+          <div class="bento-badge badge-violet">COMPUTER USE &amp; CDP</div>
+          <h3>Ghost Cursor, Browser DOM &amp; UIA</h3>
+          <p>Autonomous Observe &rarr; Plan &rarr; Act &rarr; Verify engine controls desktop apps via Windows UI Automation and Chrome/Edge via DevTools Protocol, with a smooth visible Ghost Cursor and safety guardrails.</p>
           <div class="pill-tags">
-            <span>Offline Ollama</span><span>Key Auto-Rotation</span><span>120+ Tools Everywhere</span>
+            <span>Browser CDP</span><span>Ghost Cursor</span><span>Safety Guardrails</span>
           </div>
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-violet">5-STAGE FIRST-RUN SETUP</div>
-          <h3>Live Notch Look &amp; Mic Studio</h3>
-          <p>Interactive 60 FPS onboarding lets you customize <strong>Notch vs Dynamic Island</strong>, 9 body themes, 5 glowing eye colors, and test your mic with a real-time 22-bar level visualizer.</p>
+          <div class="bento-badge badge-emerald">MEETING COPILOT &amp; SECOND BRAIN</div>
+          <h3>Live Transcripts &amp; Local Semantic RAG</h3>
+          <p>Capture meetings &amp; lectures with rolling Q&amp;A and action-item extraction, plus instant semantic search across local PC files, Notes, Memories, History &amp; Clipboard.</p>
           <div class="pill-tags">
-            <span>Live Look Preview</span><span>22-Bar Mic Meter</span><span>Voice Sample</span>
+            <span>Meeting Copilot</span><span>Semantic RAG</span><span>SQLite WAL</span>
           </div>
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-pink">HUB, MENU &amp; APEX TOOLS</div>
-          <h3>Searchable Memory &amp; Power Suite</h3>
-          <p>Search Tasks, Notes, Habits, Routines, Snippets &amp; Clipboard in HeyNova Hub, launch the 13-tile Menu, or run Daily Briefings, Disk Analyzer, Bluetooth, Battery Health &amp; Stealth Teleprompter.</p>
+          <div class="bento-badge badge-pink">POCKET REMOTE &amp; MCP</div>
+          <h3>Phone Wi-Fi Companion &amp; Undo Vault</h3>
+          <p>Pair your phone via QR/PIN to beam commands &amp; control presentations over Wi-Fi, connect external MCP servers or Outlook COM, and roll back file changes anytime with Atomic Undo Vault.</p>
           <div class="pill-tags">
-            <span>HeyNova Hub</span><span>Standby Sleep</span><span>Stealth Teleprompter</span>
+            <span>Pocket Remote</span><span>MCP + Outlook</span><span>Undo Vault</span>
+          </div>
+        </article>
+
+        <article class="bento-card bento-wide reveal">
+          <div class="bento-badge badge-cyan">HYBRID ZERO-LIMIT AI &amp; 5-STAGE SETUP</div>
+          <h3>Local Ollama + Multi-Key Gemini + 60 FPS Live Look Studio</h3>
+          <p>Inspects your RAM, disk &amp; GPU automatically during the 5-stage setup, installs local Ollama models in 1 click, rotates Gemini keys cleanly, falls back to offline ONNX ASR, and lets you customize Notch/Island, 9 body finishes, 8 eye glows &amp; 22-bar mic levels live.</p>
+          <div class="pill-tags">
+            <span>Offline Ollama</span><span>Key Auto-Rotation</span><span>ONNX Parakeet ASR</span><span>9 OS Editions</span>
+          </div>
+        </article>
+
+        <article class="bento-card reveal">
+          <div class="bento-badge badge-orange">PRIVACY &amp; TELEPROMPTER</div>
+          <h3>Stealth Overlay &amp; 100% Local Data</h3>
+          <p>Capture-excluded Stealth Teleprompter invisible to screen recordings, plus all personal memories, habits, notes &amp; snippets safely locked inside <code>%LOCALAPPDATA%\HeyNova\</code>.</p>
+          <div class="pill-tags">
+            <span>Stealth Teleprompter</span><span>Upgrade-Safe</span>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- Developer & Creator Spotlight -->
+    <!-- Creator Spotlight -->
     <section class="section container">
-      <div class="creator-card reveal">
+      <div class="creator-card tilt-3d reveal">
         <div class="creator-portrait-wrap">
           <div class="creator-portrait-inner" id="homePortraitBox">
             <img class="creator-photo" src="./assets/developer-photo.png" alt="Arnav Khari — Creator of HeyNova" data-fallback-target="homePortraitBox" />
@@ -290,12 +476,12 @@
           <span class="creator-role">CREATOR &amp; LEAD DEVELOPER</span>
           <h2>Arnav Khari</h2>
           <p class="creator-quote">
-            &ldquo;I created HeyNova to give Windows a genuinely fast, private, expressive AI notch companion &mdash;
-            one that understands your language, controls your apps, builds real Office files, and keeps all your personal
-            memories safely on your own PC.&rdquo;
+            &ldquo;I built HeyNova so your desktop has a genuinely fast, expressive, private AI companion &mdash;
+            one that lives in your notch, understands 16+ languages, writes straight into Word, runs real Office &amp; coding
+            workflows, and keeps your personal memories safely on your own machine.&rdquo;
           </p>
           <div style="display:flex; flex-wrap:wrap; gap:10px;">
-            <a href="./creator.html" class="btn btn-primary btn-sm">Read Arnav's Story &rarr;</a>
+            <a href="./creator.html" class="btn btn-cyan btn-sm">Explore Arnav's Story &rarr;</a>
             <a href="./download.html" class="btn btn-ghost btn-sm">Download HeyNova</a>
           </div>
         </div>
@@ -306,11 +492,19 @@
   <footer class="site-footer container">
     <div class="footer-row">
       <div class="footer-brand">
-        <span class="brand-pill-icon" aria-hidden="true"><span></span><span></span></span>
+        <span class="brand-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 42 20" fill="none">
+            <path d="M5 13C5 9 9 9 9 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="21" y1="4" x2="21" y2="16" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="27" y1="7" x2="27" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M33 13C33 9 37 9 37 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
         <span><strong>HeyNova</strong> &bull; Created by <strong>Arnav Khari</strong></span>
       </div>
       <div class="footer-links">
-        <a href="./index.html">Home</a>
+        <a href="./index.html">3D Showcase</a>
         <a href="./features.html">Features</a>
         <a href="./commands.html">Commands</a>
         <a href="./creator.html">Creator</a>
@@ -320,6 +514,6 @@
   </footer>
 
   <div id="toast" class="toast" role="status" aria-live="polite">Copied!</div>
-  <script src="./app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

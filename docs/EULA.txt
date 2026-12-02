@@ -1,5 +1,5 @@
 HeyNova End-User License Agreement (EULA)
-Version 1.2.3 — Created by Arnav Khari
+Version 2.0.0 — Created by Arnav Khari
 
 1. Grant of License
 HeyNova is provided to you free of charge for personal desktop use on Windows.

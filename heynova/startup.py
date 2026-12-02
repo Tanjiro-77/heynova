@@ -53,6 +53,10 @@ def _launcher_vbs_path() -> Path:
 
 
 def is_startup_enabled() -> bool:
+    if sys.platform == "darwin":
+        return (Path.home() / "Library" / "LaunchAgents" / "com.heynova.assistant.plist").exists()
+    if sys.platform != "win32":
+        return (Path.home() / ".config" / "autostart" / "heynova.desktop").exists()
     ps = f"(Get-ItemProperty -Path '{_REG_PATH}' -Name '{_VALUE_NAME}' -ErrorAction SilentlyContinue).{_VALUE_NAME}"
     try:
         res = subprocess.run(
@@ -60,7 +64,7 @@ def is_startup_enabled() -> bool:
             capture_output=True,
             text=True,
             timeout=5,
-            creationflags=subprocess.CREATE_NO_WINDOW,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return bool(res.stdout.strip())
     except (subprocess.SubprocessError, OSError):
@@ -80,7 +84,19 @@ def _ensure_source_vbs() -> Path:
 
 
 def register_start_menu_shortcut() -> tuple[bool, str]:
-    """Create a Start Menu shortcut so Windows Search finds and launches HeyNova like any installed app."""
+    """Create a Start Menu / Applications shortcut so OS Search launches HeyNova cleanly."""
+    if sys.platform == "darwin":
+        return True, "macOS Applications"
+    if sys.platform != "win32":
+        apps_dir = Path.home() / ".local" / "share" / "applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        desk = apps_dir / "heynova.desktop"
+        exec_cmd = str(_packaged_executable()) if _is_packaged() else f"{sys.executable} -m heynova.app"
+        desk.write_text(
+            f"[Desktop Entry]\nType=Application\nName=HeyNova\nExec={exec_cmd}\nTerminal=false\nCategories=Utility;AudioVideo;\n",
+            encoding="utf-8",
+        )
+        return True, str(desk)
     common_lnk = (
         Path(os.environ.get("ProgramData", r"C:\ProgramData"))
         / "Microsoft"
@@ -142,6 +158,37 @@ def register_start_menu_shortcut() -> tuple[bool, str]:
 
 
 def set_startup_enabled(enabled: bool) -> tuple[bool, str]:
+    if sys.platform == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / "com.heynova.assistant.plist"
+        if enabled:
+            plist.parent.mkdir(parents=True, exist_ok=True)
+            prog = str(_packaged_executable()) if _is_packaged() else sys.executable
+            args_xml = f"<string>{prog}</string>" if _is_packaged() else f"<string>{prog}</string><string>-m</string><string>heynova.app</string>"
+            plist.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '<plist version="1.0"><dict><key>Label</key><string>com.heynova.assistant</string>'
+                f'<key>ProgramArguments</key><array>{args_xml}</array><key>RunAtLoad</key><true/></dict></plist>\n',
+                encoding="utf-8",
+            )
+            return True, "Enabled on macOS login."
+        if plist.exists():
+            plist.unlink(missing_ok=True)
+        return True, "Disabled on macOS login."
+
+    if sys.platform != "win32":
+        desk = Path.home() / ".config" / "autostart" / "heynova.desktop"
+        if enabled:
+            desk.parent.mkdir(parents=True, exist_ok=True)
+            exec_cmd = str(_packaged_executable()) if _is_packaged() else f"{sys.executable} -m heynova.app"
+            desk.write_text(
+                f"[Desktop Entry]\nType=Application\nName=HeyNova\nExec={exec_cmd}\nX-GNOME-Autostart-enabled=true\n",
+                encoding="utf-8",
+            )
+            return True, "Enabled on Linux login."
+        if desk.exists():
+            desk.unlink(missing_ok=True)
+        return True, "Disabled on Linux login."
+
     if enabled:
         if _is_packaged():
             cmd_val = f'"{_packaged_executable()}"'

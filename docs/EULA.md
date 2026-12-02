@@ -1,6 +1,6 @@
 # HeyNova End-User License Agreement (EULA)
 
-Version 1.2.3 — Created by Arnav Khari
+Version 2.0.0 — Created by Arnav Khari
 
 1. **Grant of License:** HeyNova is provided to you free of charge for personal desktop use on Windows.
 2. **Your Responsibility:** HeyNova can read/write files, execute PowerShell commands, and control applications on your PC at your request. Always review confirmation prompts before approving file deletions, system power actions, or modifying PowerShell commands.

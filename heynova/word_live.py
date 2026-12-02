@@ -235,6 +235,17 @@ def stream_text_synced(
     """Type text word-by-word (or CJK chunk-by-chunk) in sync with spoken duration_s."""
 
     def _worker() -> None:
+        from heynova.live_visuals import clear_visual_state, emit_visual_event
+
+        target_label = "Notepad / Editor" if session.fallback_mode else "Microsoft Word"
+        emit_visual_event(
+            "word_start",
+            title=f"Live Typing ({target_label})",
+            filename=target_label,
+            status="typing",
+            doing=f"Typing live into {target_label}...",
+            not_doing="Not clicking or touching other windows",
+        )
         try:
             tokens = _tokenize_for_typing(text)
             if not tokens:
@@ -248,6 +259,7 @@ def stream_text_synced(
             total_w = max(1.0, sum(weights))
             for idx, tok in enumerate(tokens):
                 if stop_ev is not None and stop_ev.is_set():
+                    clear_visual_state("Stopped typing in Word", "Aborted remaining words", status="blocked")
                     break
                 cur_cjk = any(0x3040 <= ord(c) <= 0x9FFF or 0xAC00 <= ord(c) <= 0xD7AF for c in tok)
                 nxt = tokens[idx + 1] if idx + 1 < len(tokens) else ""
@@ -255,10 +267,27 @@ def stream_text_synced(
                 no_space = tok == "\n" or idx == len(tokens) - 1 or nxt == "\n" or (cur_cjk and nxt_cjk)
                 out = "\n" if tok == "\n" else (tok if no_space else f"{tok} ")
                 session.write_chunk(out)
+                emit_visual_event(
+                    "word_chunk",
+                    block_kind="body",
+                    text=out,
+                    new_block=(idx == 0),
+                    status="typing",
+                    doing=f"Typing in {target_label}: {tok[:24]}",
+                    not_doing="Not submitting or leaving document",
+                )
                 delay = (weights[idx] / total_w) * usable_s
                 time.sleep(max(0.03, min(0.65, delay)))
             if stop_ev is None or not stop_ev.is_set():
                 session.write_chunk("\n")
+                emit_visual_event(
+                    "word_done",
+                    filename=target_label,
+                    status="idle",
+                    doing=f"Finished typing in {target_label}",
+                    not_doing="Not typing anymore — control is yours",
+                )
+                clear_visual_state(f"Finished typing in {target_label}", "Not typing anymore")
         finally:
             session.close()
 

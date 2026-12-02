@@ -18,17 +18,38 @@ _SPOKEN_PUNCTUATION = [
     (re.compile(r"\bfull stop\b", re.IGNORECASE), "."),
 ]
 _REPAIR_MARKERS = re.compile(
-    r"\b(?:scratch that|no,? i mean|make that)\b", re.IGNORECASE
+    r"\b(?:scratch that|no,? i mean|make that)\b|(?:[,.]\s*actually(?:,\s*|\s+))",
+    re.IGNORECASE,
 )
 
 
-def detect_app_style(window_title: str) -> str:
+def detect_app_style(window_title: str, custom_styles: dict[str, str] | None = None) -> str:
     low = window_title.lower()
-    if any(k in low for k in ("visual studio code", "vscode", "terminal", "powershell", "cmd", "pycharm")):
+    if custom_styles:
+        for app_kw, style_val in custom_styles.items():
+            if app_kw and app_kw.lower() in low and style_val in {"casual", "formal", "code", "neutral"}:
+                return style_val
+    if any(
+        k in low
+        for k in (
+            "visual studio code",
+            "vscode",
+            "cursor",
+            "windsurf",
+            "terminal",
+            "powershell",
+            "cmd",
+            "pycharm",
+            "intellij",
+            "neovim",
+            "sublime",
+            "jupyter",
+        )
+    ):
         return "code"
-    if any(k in low for k in ("discord", "whatsapp", "slack", "telegram", "messages")):
+    if any(k in low for k in ("discord", "whatsapp", "slack", "telegram", "messages", "messenger")):
         return "casual"
-    if any(k in low for k in ("outlook", "gmail", "word", "docs", "notion")):
+    if any(k in low for k in ("outlook", "gmail", "word", "docs", "notion", "linear", "teams")):
         return "formal"
     return "neutral"
 
@@ -85,6 +106,32 @@ def clean_dictation(
     text = re.sub(r"\s+([,.!?])", r"\1", text)
     text = re.sub(r"[ \t]{2,}", " ", text).strip()
     text = apply_dictionary(text, dictionary)
+    if style == "code":
+        for spoken_sym, real_sym in (
+            (r"\bopen\s+paren\b", "("),
+            (r"\bclose\s+paren\b", ")"),
+            (r"\bequals\b", "="),
+            (r"\bcolon\b", ":"),
+        ):
+            text = re.sub(spoken_sym, real_sym, text, flags=re.IGNORECASE)
+        ident_pat = r"([a-zA-Z0-9]+(?:[ \t]+[a-zA-Z0-9]+){0,5})"
+        text = re.sub(
+            rf"\bsnake\s+case\s+{ident_pat}",
+            lambda m: "_".join(m.group(1).lower().split()),
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(
+            rf"\bcamel\s+case\s+{ident_pat}",
+            lambda m: "".join(
+                w.lower() if i == 0 else w.capitalize()
+                for i, w in enumerate(m.group(1).split())
+            ),
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(r"\s*\(\s*", "(", text)
+        text = re.sub(r"\s*\)", ")", text)
     if style == "casual" and text.endswith(".") and text.count(".") == 1:
         text = text[:-1]
     if text and text[0].islower() and style != "code":
@@ -100,6 +147,7 @@ def format_dictation(
     snippets: dict[str, str] | None = None,
     window_title: str = "",
     language: str = "auto",
+    app_styles: dict[str, str] | None = None,
 ) -> str:
     """Format dictated speech according to exact / clean / polished mode + snippets."""
     snippet_hit = expand_snippet(raw_text, snippets)
@@ -109,7 +157,7 @@ def format_dictation(
     if mode == "exact":
         return apply_dictionary(raw_text.strip(), dictionary)
 
-    style = detect_app_style(window_title)
+    style = detect_app_style(window_title, custom_styles=app_styles)
     cleaned = clean_dictation(raw_text, dictionary=dictionary, style=style)
     if mode != "polished" or llm is None or not cleaned:
         return cleaned

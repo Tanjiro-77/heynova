@@ -127,6 +127,7 @@ class LocalStore:
                 CREATE TABLE IF NOT EXISTS clipboard_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     text TEXT NOT NULL,
+                    pinned INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL
                 );
 
@@ -139,8 +140,22 @@ class LocalStore:
                     name TEXT PRIMARY KEY,
                     target TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS automations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    trigger_type TEXT NOT NULL,
+                    trigger_value TEXT NOT NULL,
+                    action_command TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    last_fired_ts REAL NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
                 """
             )
+            cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(clipboard_history)").fetchall()}
+            if "pinned" not in cols:
+                conn.execute("ALTER TABLE clipboard_history ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
 
     # --- Tasks ---
     def add_task(self, title: str) -> int:
@@ -425,17 +440,27 @@ class LocalStore:
                 (clean[:8000], time.time()),
             )
             conn.execute(
-                "DELETE FROM clipboard_history WHERE id NOT IN "
-                "(SELECT id FROM clipboard_history ORDER BY id DESC LIMIT 25)"
+                "DELETE FROM clipboard_history WHERE pinned = 0 AND id NOT IN "
+                "(SELECT id FROM clipboard_history ORDER BY pinned DESC, id DESC LIMIT 30)"
             )
 
-    def list_clipboard_history(self, limit: int = 15) -> list[dict[str, object]]:
+    def list_clipboard_history(self, limit: int = 20) -> list[dict[str, object]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id, text, created_at FROM clipboard_history ORDER BY id DESC LIMIT ?",
+                "SELECT id, text, pinned, created_at FROM clipboard_history "
+                "ORDER BY pinned DESC, id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def toggle_clipboard_pin(self, entry_id: int) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT pinned FROM clipboard_history WHERE id = ?", (entry_id,)).fetchone()
+            if row is None:
+                return False
+            new_val = 0 if int(row["pinned"]) else 1
+            conn.execute("UPDATE clipboard_history SET pinned = ? WHERE id = ?", (new_val, entry_id))
+            return bool(new_val)
 
     def clear_clipboard(self) -> None:
         with self._connect() as conn:
@@ -490,6 +515,52 @@ class LocalStore:
             rows = conn.execute("SELECT name, target FROM custom_apps ORDER BY name").fetchall()
         return {str(r["name"]): str(r["target"]) for r in rows}
 
+    # --- Event-Driven Automations ---
+    def add_automation(self, name: str, trigger_type: str, trigger_value: str, action_command: str) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO automations (name, trigger_type, trigger_value, action_command, enabled, last_fired_ts, created_at) "
+                "VALUES (?, ?, ?, ?, 1, 0, ?)",
+                (
+                    name.strip() or "Automation",
+                    trigger_type.strip().lower(),
+                    trigger_value.strip(),
+                    action_command.strip(),
+                    time.time(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_automations(self, enabled_only: bool = False) -> list[dict[str, object]]:
+        q = "SELECT id, name, trigger_type, trigger_value, action_command, enabled, last_fired_ts, created_at FROM automations"
+        if enabled_only:
+            q += " WHERE enabled = 1"
+        q += " ORDER BY id DESC"
+        with self._connect() as conn:
+            rows = conn.execute(q).fetchall()
+        return [dict(r) for r in rows]
+
+    def toggle_automation(self, auto_id: int) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT enabled FROM automations WHERE id = ?", (auto_id,)).fetchone()
+            if row is None:
+                return False
+            new_val = 0 if int(row["enabled"]) else 1
+            conn.execute("UPDATE automations SET enabled = ? WHERE id = ?", (new_val, auto_id))
+            return bool(new_val)
+
+    def delete_automation(self, auto_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM automations WHERE id = ?", (auto_id,))
+            return cur.rowcount > 0
+
+    def mark_automation_fired(self, auto_id: int, ts: float | None = None) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE automations SET last_fired_ts = ? WHERE id = ?",
+                (ts if ts is not None else time.time(), auto_id),
+            )
+
     def export_all_json(self) -> dict[str, object]:
         return {
             "tasks": [dict(id=t.id, title=t.title, done=t.done) for t in self.list_tasks(include_done=True)],
@@ -501,5 +572,6 @@ class LocalStore:
             "dictionary": self.get_dictionary(),
             "custom_sites": self.get_custom_sites(),
             "custom_apps": self.get_custom_apps(),
+            "automations": self.list_automations(),
             "history": self.recent_history(100),
         }

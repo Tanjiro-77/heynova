@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -229,7 +231,7 @@ class MediaMonitor:
                     pass
 
     def _ensure_proc(self) -> subprocess.Popen | None:
-        if self._stopped:
+        if self._stopped or sys.platform != "win32":
             return None
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
@@ -251,6 +253,8 @@ class MediaMonitor:
             return None
 
     def poll(self) -> MediaState:
+        if sys.platform != "win32":
+            return self._poll_unix()
         with self._lock:
             proc = self._ensure_proc()
             if proc is None or proc.stdin is None or proc.stdout is None:
@@ -290,6 +294,35 @@ class MediaMonitor:
         self, title: str, artist: str, duration_s: float, pos_s: float
     ) -> tuple[str, str, str]:
         return self._lyrics.get_window(title, artist, "", duration_s, pos_s)
+
+    def _poll_unix(self) -> MediaState:
+        try:
+            if sys.platform != "darwin" and shutil.which("playerctl"):
+                st = subprocess.run(["playerctl", "status"], capture_output=True, text=True, timeout=1.5).stdout.strip()
+                if st.lower() in {"playing", "paused"}:
+                    meta = subprocess.run(
+                        ["playerctl", "metadata", "--format", "{{title}}\n{{artist}}\n{{album}}"],
+                        capture_output=True,
+                        text=True,
+                        timeout=1.5,
+                    ).stdout.splitlines()
+                    title = meta[0].strip() if len(meta) > 0 else ""
+                    artist = meta[1].strip() if len(meta) > 1 else ""
+                    album = meta[2].strip() if len(meta) > 2 else ""
+                    if title:
+                        prev_l, curr_l, next_l = self.lyrics.get_window(title, artist, 0.0)
+                        return MediaState(
+                            active=True,
+                            title=title,
+                            artist=artist,
+                            album=album,
+                            status=st,
+                            lyric_line=curr_l,
+                            lyric_window=(prev_l, curr_l, next_l),
+                        )
+        except Exception:
+            pass
+        return MediaState(active=False)
 
     def shutdown(self) -> None:
         self._stopped = True

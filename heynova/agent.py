@@ -5,11 +5,14 @@ from __future__ import annotations
 import datetime as dt
 import json
 
-from heynova import apex_tools, beast_tools, coding_tools, hyper_tools, mega_tools, office_tools, pc_tools, pro_tools, super_tools, ultra_tools
+from heynova import apex_tools, beast_tools, browser_cdp, coding_tools, hyper_tools, mcp_client, mega_tools, office_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools
+from heynova.computer_use import AutonomousComputerUse
 from heynova.llm import LocalLLM
+from heynova.rag_brain import get_semantic_brain
 from heynova.screen import capture_screen_png_b64
 from heynova.skills import fetch_weather, is_spotify_installed, open_spotify_search
 from heynova.storage import LocalStore
+from heynova.undo_vault import get_undo_vault
 
 TOOL_DECLARATIONS = [
     {
@@ -693,7 +696,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "create_word_document",
-        "description": "Create a real styled Microsoft Word (.docx) document with title, headings, paragraphs, and bullets, then open it automatically.",
+        "description": "Create a real styled Microsoft Word (.docx) document with title, headings, paragraphs, and bullets while showing live word-by-word typing preview to the user, then open it automatically.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
@@ -1237,6 +1240,260 @@ TOOL_DECLARATIONS = [
             },
         },
     },
+    {
+        "name": "uia_click_control",
+        "description": "Click or toggle a named UI control (button, checkbox, link, tab, filter) in the foreground window via Windows UI Automation. Never clicks buy/pay/send/delete actions.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "control_name": {"type": "STRING", "description": "Visible label of the button, checkbox, link, or option to click."},
+            },
+            "required": ["control_name"],
+        },
+    },
+    {
+        "name": "uia_fill_control",
+        "description": "Find a named text box or field in the foreground window via Windows UI Automation and fill it with text.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "field_name": {"type": "STRING", "description": "Label or placeholder of the field (e.g. 'Name', 'Email', 'Search')."},
+                "value": {"type": "STRING", "description": "Text to enter into the field."},
+            },
+            "required": ["field_name", "value"],
+        },
+    },
+    {
+        "name": "uia_highlight_control",
+        "description": "Locate a named button or UI control in the foreground window and draw a glowing visual ring around it on screen ('show me where to click').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "control_name": {"type": "STRING", "description": "Visible label of the control to highlight."},
+            },
+            "required": ["control_name"],
+        },
+    },
+    {
+        "name": "uia_list_controls",
+        "description": "List visible interactive UI controls (buttons, links, inputs, tabs) in the active foreground window.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "undo_last_action",
+        "description": "Rollback the most recent file edit, patch, batch rename, or folder organization from the Undo Vault.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "list_undo_history",
+        "description": "List recent reversible file snapshots stored in the Undo Vault.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "index_second_brain",
+        "description": "Index local PC folders (Documents, Desktop, Downloads, or custom paths) + Notes/Memories into Second Brain semantic RAG search.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "folders": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Folder shortcuts or paths to index."},
+            },
+        },
+    },
+    {
+        "name": "search_second_brain",
+        "description": "Semantically search across indexed PC files, PDFs, Office docs, Notes, Memories, History & Clipboard and answer with citations.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"query": {"type": "STRING"}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "browser_launch_copilot",
+        "description": "Launch Edge or Chrome with CDP DOM Copilot enabled so HeyNova can read and automate tabs directly.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "browser": {"type": "STRING", "description": "'edge' or 'chrome'"},
+                "url": {"type": "STRING", "description": "Optional starting URL"},
+            },
+        },
+    },
+    {
+        "name": "browser_list_tabs",
+        "description": "List open browser tabs (title and URL) via CDP.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "browser_read_page",
+        "description": "Read visible DOM text and interactive elements from an open browser tab via CDP.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"tab_query": {"type": "STRING", "description": "Optional substring matching tab title or URL."}},
+        },
+    },
+    {
+        "name": "browser_click_element",
+        "description": "Click a button or link in an open browser tab by CSS selector or visible text (blocked for pay/buy/send/delete).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {"type": "STRING"},
+                "tab_query": {"type": "STRING"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "browser_fill_input",
+        "description": "Visibly move cursor and type text live into an input field in an open browser tab via CDP.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "field_query": {"type": "STRING"},
+                "value": {"type": "STRING"},
+                "tab_query": {"type": "STRING"},
+            },
+            "required": ["field_query", "value"],
+        },
+    },
+    {
+        "name": "browser_scroll_tab",
+        "description": "Smoothly scroll an open browser tab up or down via CDP while showing live web status HUD.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "direction": {"type": "STRING", "description": "up or down"},
+                "amount": {"type": "INTEGER"},
+                "tab_query": {"type": "STRING"},
+            },
+        },
+    },
+    {
+        "name": "run_computer_use_task",
+        "description": "Autonomously complete a multi-step desktop or browser task using an Observe -> Plan -> Act -> Verify loop with live Notch progress.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "goal": {"type": "STRING"},
+                "max_steps": {"type": "INTEGER"},
+            },
+            "required": ["goal"],
+        },
+    },
+    {
+        "name": "mcp_list_servers",
+        "description": "List configured external MCP servers (GitHub, Calendar, Notion, Slack, etc.).",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "mcp_discover_tools",
+        "description": "Discover available tools exposed by configured external MCP servers.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"server_name": {"type": "STRING"}},
+        },
+    },
+    {
+        "name": "mcp_call_tool",
+        "description": "Invoke a tool on a configured external MCP server.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "server_name": {"type": "STRING"},
+                "tool_name": {"type": "STRING"},
+                "arguments_json": {"type": "STRING"},
+            },
+            "required": ["server_name", "tool_name"],
+        },
+    },
+    {
+        "name": "outlook_list_calendar",
+        "description": "List upcoming appointments from local Windows Outlook calendar.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"days": {"type": "INTEGER"}},
+        },
+    },
+    {
+        "name": "outlook_send_email",
+        "description": "Send an email via local Windows Outlook after explicit user confirmation.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "to_addr": {"type": "STRING"},
+                "subject": {"type": "STRING"},
+                "body": {"type": "STRING"},
+            },
+            "required": ["to_addr", "subject", "body"],
+        },
+    },
+    {
+        "name": "create_automation",
+        "description": "Create an event-driven 'If This Then Nova' rule (schedule, folder_watch, app_launch, battery_low, url_watch).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "name": {"type": "STRING"},
+                "trigger_type": {"type": "STRING", "description": "'schedule' | 'folder_watch' | 'app_launch' | 'battery_low' | 'url_watch'"},
+                "trigger_value": {"type": "STRING", "description": "e.g. '09:00', 'downloads|pdf', 'zoom', '20%', or 'https://...'"},
+                "action_command": {"type": "STRING", "description": "HeyNova command to execute when triggered."},
+            },
+            "required": ["name", "trigger_type", "trigger_value", "action_command"],
+        },
+    },
+    {
+        "name": "list_automations",
+        "description": "List all configured event-driven automations.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "toggle_automation",
+        "description": "Enable or pause an automation rule by ID.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"automation_id": {"type": "INTEGER"}},
+            "required": ["automation_id"],
+        },
+    },
+    {
+        "name": "delete_automation",
+        "description": "Delete an automation rule by ID.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"automation_id": {"type": "INTEGER"}},
+            "required": ["automation_id"],
+        },
+    },
+    {
+        "name": "start_meeting_copilot",
+        "description": "Start real-time Meeting & Lecture Copilot listening to system/mic audio and showing stealth live captions.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "stop_meeting_copilot",
+        "description": "Stop Meeting Copilot, summarize key points, and extract action items.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "ask_meeting_copilot",
+        "description": "Ask a question about what was just discussed in the active Meeting Copilot session.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"question": {"type": "STRING"}},
+            "required": ["question"],
+        },
+    },
+    {
+        "name": "start_pocket_remote",
+        "description": "Start HeyNova Pocket Remote Wi-Fi phone companion and generate a QR code to control PC from mobile.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "stop_pocket_remote",
+        "description": "Stop HeyNova Pocket Remote mobile companion server.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
 ]
 
 
@@ -1251,6 +1508,14 @@ class NovaAgent:
         music_player=None,
         focus_cb=None,
         hud_cb=None,
+        highlight_cb=None,
+        step_cb=None,
+        meeting_cb=None,
+        pocket_cb=None,
+        mcp_mgr=None,
+        abort_event=None,
+        cdp_port: int = 9222,
+        rag_folders: list[str] | None = None,
     ) -> None:
         self.llm = llm
         self.store = store
@@ -1258,6 +1523,14 @@ class NovaAgent:
         self.music_player = music_player
         self.focus_cb = focus_cb
         self.hud_cb = hud_cb
+        self.highlight_cb = highlight_cb
+        self.step_cb = step_cb
+        self.meeting_cb = meeting_cb
+        self.pocket_cb = pocket_cb
+        self.mcp_mgr = mcp_mgr or mcp_client.McpClientManager()
+        self.abort_event = abort_event
+        self.cdp_port = cdp_port
+        self.rag_folders = list(rag_folders or ["documents", "desktop"])
 
     @staticmethod
     def _normalize_schema(node: object) -> object:
@@ -1893,6 +2166,141 @@ class NovaAgent:
                 str(args.get("city", "")),
                 bool(args.get("save_to_desktop", False)),
             )
+        if name == "uia_click_control":
+            res = uia_tools.click_ui_element(str(args.get("control_name", "")))
+            el = res.get("element")
+            if res.get("blocked") and isinstance(el, dict) and self.highlight_cb is not None:
+                self.highlight_cb(int(el["x"]), int(el["y"]), int(el["w"]), int(el["h"]), str(el.get("name") or "Confirm manually"))
+            return res
+        if name == "uia_fill_control":
+            return uia_tools.fill_ui_element(str(args.get("field_name", "")), str(args.get("value", "")))
+        if name == "uia_highlight_control":
+            ok, el, err = uia_tools.locate_ui_element(str(args.get("control_name", "")))
+            if ok and el is not None:
+                if self.highlight_cb is not None:
+                    self.highlight_cb(el.x, el.y, el.w, el.h, el.name or el.control_type)
+                return {"ok": True, "name": el.name, "type": el.control_type, "rect": [el.x, el.y, el.w, el.h]}
+            return {"ok": False, "error": err}
+        if name == "uia_list_controls":
+            ok, els, err = uia_tools.find_ui_elements(limit=40)
+            if not ok:
+                return {"ok": False, "error": err}
+            return {
+                "ok": True,
+                "controls": [{"name": e.name, "type": e.control_type} for e in els if e.name][:35],
+            }
+        if name == "undo_last_action":
+            return get_undo_vault().undo_last()
+        if name == "list_undo_history":
+            return {"ok": True, "snapshots": get_undo_vault().list_snapshots()}
+        if name == "index_second_brain":
+            folders = list(args.get("folders") or self.rag_folders or ["documents", "desktop"])
+            brain = get_semantic_brain()
+            res = brain.index_folders(folders)
+            brain.sync_store(self.store)
+            return res
+        if name == "search_second_brain":
+            return get_semantic_brain().ask(self.llm, str(args.get("query", "")), store=self.store)
+        if name == "browser_launch_copilot":
+            return browser_cdp.launch_browser_with_cdp(
+                str(args.get("browser", "edge")),
+                port=self.cdp_port,
+                url=str(args.get("url", "")),
+            )
+        if name == "browser_list_tabs":
+            return browser_cdp.list_tabs(port=self.cdp_port)
+        if name == "browser_read_page":
+            return browser_cdp.read_tab_dom(str(args.get("tab_query", "")), port=self.cdp_port)
+        if name == "browser_click_element":
+            return browser_cdp.click_tab_element(
+                str(args.get("query", "")),
+                str(args.get("tab_query", "")),
+                port=self.cdp_port,
+            )
+        if name == "browser_fill_input":
+            return browser_cdp.fill_tab_input(
+                str(args.get("field_query", "")),
+                str(args.get("value", "")),
+                str(args.get("tab_query", "")),
+                port=self.cdp_port,
+            )
+        if name == "browser_scroll_tab":
+            return browser_cdp.scroll_tab(
+                direction=str(args.get("direction", "down")),
+                amount=int(args.get("amount", 480)),
+                tab_query=str(args.get("tab_query", "")),
+                port=self.cdp_port,
+            )
+        if name == "run_computer_use_task":
+            cu = AutonomousComputerUse(
+                self.llm,
+                abort_event=self.abort_event,
+                step_cb=self.step_cb,
+                highlight_cb=self.highlight_cb,
+                cdp_port=self.cdp_port,
+            )
+            return cu.run_task(str(args.get("goal", "")), max_steps=int(args.get("max_steps", 8)))
+        if name == "mcp_list_servers":
+            return {"ok": True, "servers": self.mcp_mgr.list_servers()}
+        if name == "mcp_discover_tools":
+            return self.mcp_mgr.discover_tools(str(args.get("server_name", "")))
+        if name == "mcp_call_tool":
+            raw_a = str(args.get("arguments_json") or "{}").strip()
+            try:
+                parsed_a = json.loads(raw_a) if raw_a else {}
+            except Exception:
+                parsed_a = {}
+            return self.mcp_mgr.call_tool(
+                str(args.get("server_name", "")),
+                str(args.get("tool_name", "")),
+                parsed_a if isinstance(parsed_a, dict) else {},
+                confirm_cb=self.confirm_cb,
+            )
+        if name == "outlook_list_calendar":
+            return mcp_client.outlook_list_upcoming_events(int(args.get("days", 3)))
+        if name == "outlook_send_email":
+            return mcp_client.outlook_send_email(
+                str(args.get("to_addr", "")),
+                str(args.get("subject", "")),
+                str(args.get("body", "")),
+                confirm_cb=self.confirm_cb,
+            )
+        if name == "create_automation":
+            aid = self.store.add_automation(
+                str(args.get("name", "Automation")),
+                str(args.get("trigger_type", "schedule")),
+                str(args.get("trigger_value", "")),
+                str(args.get("action_command", "")),
+            )
+            return {"ok": True, "id": aid, "message": "Automation rule created and enabled."}
+        if name == "list_automations":
+            return {"ok": True, "automations": self.store.list_automations()}
+        if name == "toggle_automation":
+            on = self.store.toggle_automation(int(args.get("automation_id", 0)))
+            return {"ok": True, "enabled": on}
+        if name == "delete_automation":
+            ok_d = self.store.delete_automation(int(args.get("automation_id", 0)))
+            return {"ok": ok_d}
+        if name == "start_meeting_copilot":
+            if self.meeting_cb is not None:
+                return self.meeting_cb("start", "")
+            return {"ok": False, "error": "Meeting Copilot callback is not connected."}
+        if name == "stop_meeting_copilot":
+            if self.meeting_cb is not None:
+                return self.meeting_cb("stop", "")
+            return {"ok": False, "error": "Meeting Copilot callback is not connected."}
+        if name == "ask_meeting_copilot":
+            if self.meeting_cb is not None:
+                return self.meeting_cb("ask", str(args.get("question", "")))
+            return {"ok": False, "error": "Meeting Copilot callback is not connected."}
+        if name == "start_pocket_remote":
+            if self.pocket_cb is not None:
+                return self.pocket_cb("start")
+            return {"ok": False, "error": "Pocket Remote callback is not connected."}
+        if name == "stop_pocket_remote":
+            if self.pocket_cb is not None:
+                return self.pocket_cb("stop")
+            return {"ok": False, "error": "Pocket Remote callback is not connected."}
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     def run(
@@ -1939,8 +2347,21 @@ class NovaAgent:
             "- Use git_inspect for repository status/diff/history, inspect_port to check occupied TCP ports, launch_app_or_file to open installed apps, hash_or_base64 / developer_toolkit for developer utilities, and define_word / get_crypto_price / days_until for quick lookups. "
             "- You also have Mega & Hyper OS/Productivity tools: get_wifi_details, create_wifi_qr (scannable guest Wi-Fi QR), repair_network_dns, manage_power_plan, get_pc_hardware_specs, list_startup_apps, empty_recycle_bin, schedule_pc_power, set_desktop_wallpaper, start_ambient_sound / stop_ambient_sound, extract_screen_text_ocr, save_text_as_audio_file, summarize_webpage_url, find_recent_files, batch_rename_files, add_expense / get_expense_summary, save_bookmark / open_or_list_bookmarks, add_journal_entry / list_journal_entries, create_calendar_ics_event, developer_toolkit (uuid/timestamp/jwt/word_count/ip_lookup/regex), draft_message, generate_study_deck, translate_text_quick, and export_nova_brain_backup. "
             "- You also have Apex Power tools: analyze_disk_drives, list_bluetooth_devices, list_windows_services_summary, get_battery_health_detail, record_voice_memo, images_to_pdf, extract_image_palette, transform_clipboard_text, file_checksums, check_website_status, quick_http_request, kill_process_on_port, and build_daily_briefing. "
+            "- You also have Windows UI Automation tools: uia_click_control (click buttons/checkboxes/links in the front window safely — never buy/pay/send/delete), uia_fill_control (fill named text inputs), uia_highlight_control ('show me where to click' visual ring), and uia_list_controls. "
+            "- You also have GOD-LEVEL AUTONOMY & KNOWLEDGE TOOLS: "
+            "run_computer_use_task (multi-step visual + UIA + browser Observe->Plan->Act->Verify loop), "
+            "browser_launch_copilot / browser_list_tabs / browser_read_page / browser_click_element / browser_fill_input (direct Chrome/Edge DOM & tab control), "
+            "index_second_brain / search_second_brain (local semantic RAG search across Documents, Desktop, PDFs, Office files, Notes, Memories & Clipboard), "
+            "undo_last_action / list_undo_history (rollback recent file edits, patches, renames & folder sorting), "
+            "mcp_list_servers / mcp_discover_tools / mcp_call_tool + outlook_list_calendar / outlook_send_email, "
+            "create_automation / list_automations / toggle_automation / delete_automation (schedules, folder watchers, app & battery triggers), "
+            "start_meeting_copilot / stop_meeting_copilot / ask_meeting_copilot, and start_pocket_remote / stop_pocket_remote (QR phone remote). "
             "You also have tools for files, apps, windows, screen vision, mouse/keyboard, brightness, power, live web search, "
-            "music, weather, and PowerShell. Always report the exact metric asked. Keep your final spoken reply concise (1-3 plain sentences, no markdown, no LaTeX, never wrap numbers or equations in $ or $$ or use # headings)."
+            "music, weather, and PowerShell. Always report the exact metric asked. "
+            "EXPRESSIVE EMO AVATAR: You can optionally start your reply with one emotion tag like "
+            "[EMOTE:love], [EMOTE:glee], [EMOTE:excited], [EMOTE:celebrate], [EMOTE:singing], [EMOTE:cool], [EMOTE:shy], [EMOTE:surprised], [EMOTE:awe], [EMOTE:skeptic], [EMOTE:worried], [EMOTE:sad], [EMOTE:angry], [EMOTE:hero], [EMOTE:hacker], [EMOTE:fire], [EMOTE:idea], [EMOTE:kiss], [EMOTE:hug], [EMOTE:laugh_cry], [EMOTE:curious_tilt], or [EMOTE:magic] "
+            "when it matches the moment (it animates your on-screen Cozmo/EMO eyes synced with voice and is stripped before speaking). "
+            "Keep your final spoken reply concise (1-3 plain sentences, no markdown, no LaTeX, never wrap numbers or equations in $ or $$ or use # headings)."
         )
         if memories:
             sys_prompt += "\nSaved user memories (stored locally on PC):\n" + "\n".join(

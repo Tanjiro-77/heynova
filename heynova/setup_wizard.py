@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import sys
 import threading
 import time
 
@@ -18,6 +19,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QRadialGradient,
+    QRegion,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -47,6 +49,7 @@ from heynova.llm import (
     recommend_ai_setup,
 )
 from heynova.startup import is_startup_enabled, register_start_menu_shortcut, set_startup_enabled
+from heynova.theme import apply_app_theme, get_theme_tokens, is_dark_theme
 
 _NOTCH_COLORS = (
     "#000000",
@@ -74,6 +77,18 @@ class LocalAIBrainHelper(QObject):
         super().__init__(parent)
         self._checking = False
         self._installing = False
+        self._cancelled = False
+        self._threads: list[threading.Thread] = []
+
+    def cancel(self, wait_s: float = 0.8) -> None:
+        """Stop pending signal delivery and briefly join spec/test workers before dialog teardown."""
+        self._cancelled = True
+        deadline = time.monotonic() + max(0.0, wait_s)
+        for t in list(self._threads):
+            rem = max(0.0, deadline - time.monotonic())
+            if t.is_alive() and rem > 0:
+                t.join(timeout=rem)
+        self._threads = [t for t in self._threads if t.is_alive()]
 
     @property
     def is_installing(self) -> bool:
@@ -90,20 +105,23 @@ class LocalAIBrainHelper(QObject):
         combo.setCurrentText(cur if cur in models else models[0])
 
     def check_specs_async(self, preferred_url: str = "") -> None:
-        if self._checking:
+        if self._checking or self._cancelled:
             return
         self._checking = True
 
         def _worker() -> None:
             try:
                 rec = recommend_ai_setup(preferred_url)
-                self.specs_ready.emit(rec)
+                if not self._cancelled:
+                    self.specs_ready.emit(rec)
             except RuntimeError:
                 pass
             finally:
                 self._checking = False
 
-        threading.Thread(target=_worker, daemon=True).start()
+        t = threading.Thread(target=_worker, daemon=True)
+        self._threads.append(t)
+        t.start()
 
     def install_async(self, model: str, cfg: HeyNovaConfig | None = None) -> bool:
         if self._installing:
@@ -141,6 +159,7 @@ class LocalAIBrainHelper(QObject):
         gemini_api_key: str,
         gemini_model: str,
         gemini_fallback_keys: list[str],
+        local_auto_fallback: bool = True,
     ) -> None:
         """Run LLM connectivity test off the GUI thread and emit test_done(ok, message)."""
 
@@ -153,7 +172,7 @@ class LocalAIBrainHelper(QObject):
                 gemini_api_key=gemini_api_key,
                 gemini_model=gemini_model,
                 gemini_fallback_keys=gemini_fallback_keys,
-                local_auto_fallback=True,
+                local_auto_fallback=local_auto_fallback,
             )
             try:
                 reply = tester.chat("Reply with only: OK", "Test", max_tokens=16)
@@ -234,14 +253,15 @@ class IOSToggle(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         t = max(0.0, min(1.0, self._pos))
-        r = int(229 + (52 - 229) * t)
-        g = int(229 + (199 - 229) * t)
-        b = int(234 + (89 - 234) * t)
+        off_rgb = (51, 65, 85) if is_dark_theme() else (229, 229, 234)
+        r = int(off_rgb[0] + (52 - off_rgb[0]) * t)
+        g = int(off_rgb[1] + (199 - off_rgb[1]) * t)
+        b = int(off_rgb[2] + (89 - off_rgb[2]) * t)
         p.setBrush(QColor(r, g, b))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(QRectF(0, 1, 48, 26), 13, 13)
         kx = 3.0 + self._pos * 20.0
-        p.setBrush(QColor(0, 0, 0, 24))
+        p.setBrush(QColor(0, 0, 0, 32))
         p.drawEllipse(QRectF(kx, 4.5, 21, 21))
         p.setBrush(QColor("#FFFFFF"))
         p.drawEllipse(QRectF(kx, 3.5, 21, 21))
@@ -948,23 +968,24 @@ class _StepPillBar(QWidget):
             is_done = idx < self._current
             is_reachable = idx <= self._max_reached
 
+            tk = get_theme_tokens()
             if is_cur:
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor("#18181B"))
+                p.setBrush(QColor(tk["primary_bg"]))
                 p.drawRoundedRect(rect, 13, 13)
-                p.setPen(QColor("#FFFFFF"))
+                p.setPen(QColor(tk["primary_fg"]))
                 txt = f"{idx + 1}. {lbl}"
             elif is_done:
-                p.setPen(QPen(QColor("#BBF7D0"), 1.0))
-                p.setBrush(QColor("#ECFDF5"))
+                p.setPen(QPen(QColor(tk["success_border"]), 1.0))
+                p.setBrush(QColor(tk["success_bg"]))
                 p.drawRoundedRect(rect, 13, 13)
-                p.setPen(QColor("#047857"))
+                p.setPen(QColor(tk["success_fg"]))
                 txt = f"✓ {lbl}"
             else:
-                p.setPen(QPen(QColor("#E2E8F0"), 1.0))
-                p.setBrush(QColor("#F8FAFC") if is_reachable else QColor("#FFFFFF"))
+                p.setPen(QPen(QColor(tk["border"]), 1.0))
+                p.setBrush(QColor(tk["card_soft"]) if is_reachable else QColor(tk["card"]))
                 p.drawRoundedRect(rect, 13, 13)
-                p.setPen(QColor("#64748B") if is_reachable else QColor("#94A3B8"))
+                p.setPen(QColor(tk["text_muted"]) if is_reachable else QColor(tk["text_dim"]))
                 txt = f"{idx + 1}. {lbl}"
 
             p.drawText(rect, Qt.AlignmentFlag.AlignCenter, txt)
@@ -1002,21 +1023,22 @@ class _TourChipButton(QAbstractButton):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tk = get_theme_tokens()
         rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
         if self._active:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#18181B"))
+            p.setBrush(QColor(tk["primary_bg"]))
             p.drawRoundedRect(rect, 15, 15)
             if self._progress > 0.0:
                 bar_w = max(8.0, (rect.width() - 20.0) * self._progress)
-                p.setBrush(QColor("#38BDF8"))
+                p.setBrush(QColor("#0284C7" if is_dark_theme() else "#38BDF8"))
                 p.drawRoundedRect(QRectF(rect.left() + 10.0, rect.bottom() - 3.2, bar_w, 2.0), 1.0, 1.0)
-            p.setPen(QColor("#FFFFFF"))
+            p.setPen(QColor(tk["primary_fg"]))
         else:
-            p.setPen(QPen(QColor("#CBD5E1" if self._hovered else "#E2E8F0"), 1.0))
-            p.setBrush(QColor("#F1F5F9" if self._hovered else "#F8FAFC"))
+            p.setPen(QPen(QColor(tk["border_strong"] if self._hovered else tk["border"]), 1.0))
+            p.setBrush(QColor(tk["hover"] if self._hovered else tk["card_soft"]))
             p.drawRoundedRect(rect, 15, 15)
-            p.setPen(QColor("#0F172A" if self._hovered else "#475569"))
+            p.setPen(QColor(tk["text"] if self._hovered else tk["text_muted"]))
 
         f = p.font()
         f.setPointSize(9)
@@ -1072,28 +1094,33 @@ class _SegmentedPill(QWidget):
             btn.clicked.connect(lambda _=False, v=val: self.set_value(v, emit=True))
             self._buttons[val] = btn
             layout.addWidget(btn, stretch=1)
-        self.setStyleSheet(
-            "QWidget { background-color: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 17px; }"
-        )
-        self.set_value(initial, emit=False)
+        self.refresh_theme()
 
     @property
     def value(self) -> str:
         return self._value
 
+    def refresh_theme(self) -> None:
+        tk = get_theme_tokens()
+        self.setStyleSheet(
+            f"QWidget {{ background-color: {tk['card_soft']}; border: 1px solid {tk['border']}; border-radius: 17px; }}"
+        )
+        self.set_value(self._value, emit=False)
+
     def set_value(self, val: str, emit: bool = False) -> None:
         self._value = val
+        tk = get_theme_tokens()
         for k, btn in self._buttons.items():
             if k == val:
                 btn.setStyleSheet(
-                    "QPushButton { background-color: #18181B; color: #FFFFFF; border: none; "
-                    "border-radius: 14px; font-size: 12px; font-weight: 600; padding: 0 10px; }"
+                    f"QPushButton {{ background-color: {tk['primary_bg']}; color: {tk['primary_fg']}; border: none; "
+                    "border-radius: 14px; font-size: 12px; font-weight: 700; padding: 0 10px; }"
                 )
             else:
                 btn.setStyleSheet(
-                    "QPushButton { background: transparent; color: #475569; border: none; "
+                    f"QPushButton {{ background: transparent; color: {tk['text_muted']}; border: none; "
                     "border-radius: 14px; font-size: 12px; font-weight: 500; padding: 0 10px; }"
-                    "QPushButton:hover { color: #0F172A; }"
+                    f"QPushButton:hover {{ color: {tk['text']}; }}"
                 )
         if emit:
             self.changed.emit(val)
@@ -1119,13 +1146,14 @@ class _AIModeCard(QFrame):
         self._dot = QLabel("○")
         self._dot.setStyleSheet("font-size: 13px; font-weight: 800; color: #94A3B8;")
         self._title = QLabel(title)
-        self._title.setStyleSheet("font-size: 12.5px; font-weight: 700; color: #0F172A;")
+        self._title.setStyleSheet("font-size: 12.5px; font-weight: 700;")
         top.addWidget(self._dot)
         top.addWidget(self._title, stretch=1)
         if badge:
+            tk = get_theme_tokens()
             b = QLabel(badge)
             b.setStyleSheet(
-                "background-color: #EFF6FF; color: #0284C7; border: 1px solid #BAE6FD; "
+                f"background-color: {tk['accent_soft']}; color: {tk['accent']}; border: 1px solid {tk['soft_border']}; "
                 "border-radius: 7px; padding: 1px 7px; font-size: 9.5px; font-weight: 700;"
             )
             top.addWidget(b)
@@ -1133,25 +1161,27 @@ class _AIModeCard(QFrame):
 
         sub = QLabel(subtitle)
         sub.setWordWrap(True)
-        sub.setStyleSheet("font-size: 11px; color: #64748B; padding-left: 19px;")
+        sub.setObjectName("Sub")
+        sub.setStyleSheet("font-size: 11px; padding-left: 19px;")
         lay.addWidget(sub)
         self.set_selected(False)
 
     def set_selected(self, selected: bool) -> None:
         self._selected = selected
+        tk = get_theme_tokens()
         if selected:
             self.setStyleSheet(
-                "_AIModeCard { background-color: #F8FAFC; border: 1.8px solid #18181B; border-radius: 13px; }"
+                f"_AIModeCard {{ background-color: {tk['card_soft']}; border: 1.8px solid {tk['accent']}; border-radius: 13px; }}"
             )
             self._dot.setText("●")
-            self._dot.setStyleSheet("font-size: 13px; font-weight: 800; color: #0EA5E9;")
+            self._dot.setStyleSheet(f"font-size: 13px; font-weight: 800; color: {tk['accent']};")
         else:
             self.setStyleSheet(
-                "_AIModeCard { background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 13px; }"
-                "_AIModeCard:hover { border-color: #94A3B8; background-color: #F8FAFC; }"
+                f"_AIModeCard {{ background-color: {tk['card']}; border: 1px solid {tk['border']}; border-radius: 13px; }}"
+                f"_AIModeCard:hover {{ border-color: {tk['border_strong']}; background-color: {tk['hover']}; }}"
             )
             self._dot.setText("○")
-            self._dot.setStyleSheet("font-size: 13px; font-weight: 800; color: #94A3B8;")
+            self._dot.setStyleSheet(f"font-size: 13px; font-weight: 800; color: {tk['text_dim']};")
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1242,9 +1272,10 @@ class LiveMicMeter(QWidget):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tk = get_theme_tokens()
         w, h = float(self.width()), float(self.height())
-        p.setPen(QPen(QColor("#E2E8F0"), 1.0))
-        p.setBrush(QColor("#F8FAFC"))
+        p.setPen(QPen(QColor(tk["border"]), 1.0))
+        p.setBrush(QColor(tk["card_soft"]))
         p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 11, 11)
 
         n = len(self._bars)
@@ -1263,7 +1294,7 @@ class LiveMicMeter(QWidget):
             elif val > 0.22:
                 col = QColor("#0EA5E9")
             else:
-                col = QColor("#CBD5E1")
+                col = QColor(tk["border_strong"])
             p.setBrush(col)
             p.drawRoundedRect(QRectF(bx, cy - bh / 2.0, bar_w, bh), bar_w / 2.0, bar_w / 2.0)
 
@@ -1271,135 +1302,148 @@ class LiveMicMeter(QWidget):
 class SetupWizardDialog(QDialog):
     """God-level 5-stage 60 FPS Apple-clean onboarding & Local AI install wizard."""
 
-    _WIZARD_CSS = """
-    QDialog { background-color: #FFFFFF; font-family: 'Segoe UI Variable', 'Segoe UI'; }
-    QLabel { color: #0F172A; background: transparent; }
-    QLabel#Sub { color: #64748B; font-size: 13px; }
-    QLabel#StepBadge {
-        background-color: #F1F5F9;
-        color: #475569;
-        border: 1px solid #E2E8F0;
+    @staticmethod
+    def _build_wizard_css(mode: str | None = None) -> str:
+        t = get_theme_tokens(mode)
+        return f"""
+    QDialog {{ background-color: {t['bg']}; font-family: 'Segoe UI Variable', 'Segoe UI'; }}
+    QLabel {{ color: {t['text']}; background: transparent; }}
+    QLabel#Sub {{ color: {t['text_muted']}; font-size: 13px; }}
+    QLabel#StepBadge {{
+        background-color: {t['card_soft']};
+        color: {t['text_muted']};
+        border: 1px solid {t['border']};
         border-radius: 10px;
         padding: 3px 10px;
         font-size: 11px;
         font-weight: 700;
-    }
-    QLabel#SpecChip {
-        background-color: #F8FAFC;
-        color: #1E293B;
-        border: 1px solid #E2E8F0;
+    }}
+    QLabel#SpecChip {{
+        background-color: {t['card_soft']};
+        color: {t['text']};
+        border: 1px solid {t['border']};
         border-radius: 8px;
         padding: 4px 10px;
         font-size: 11px;
         font-weight: 600;
-    }
-    QFrame#WhitePanel {
-        background-color: #FFFFFF;
-        border: 1px solid #E2E8F0;
+    }}
+    QFrame#WhitePanel {{
+        background-color: {t['card']};
+        border: 1px solid {t['border']};
         border-radius: 16px;
-    }
-    QFrame#PreviewPanel {
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #DCEBFB, stop:0.55 #EDF5FD, stop:1 #F8FAFC);
-        border: 1px solid #DBEAFE;
+    }}
+    QFrame#PreviewPanel {{
+        background: {t['preview_grad']};
+        border: 1px solid {t['preview_border']};
         border-radius: 16px;
-    }
-    QFrame#AgreeBox {
-        background-color: #F8FAFC;
-        border: 1px solid #E2E8F0;
+    }}
+    QFrame#AgreeBox {{
+        background-color: {t['card_soft']};
+        border: 1px solid {t['border']};
         border-radius: 12px;
-    }
-    QLineEdit, QComboBox {
-        background-color: #F8FAFC;
-        color: #0F172A;
-        border: 1px solid #CBD5E1;
+    }}
+    QLineEdit, QComboBox {{
+        background-color: {t['card_soft']};
+        color: {t['text']};
+        border: 1px solid {t['border_strong']};
         border-radius: 10px;
         padding: 7px 12px;
         font-size: 12.5px;
-    }
-    QComboBox {
+    }}
+    QComboBox {{
         padding-right: 28px;
-    }
-    QComboBox::drop-down {
+    }}
+    QComboBox::drop-down {{
         subcontrol-origin: padding;
         subcontrol-position: center right;
         border: none;
         width: 24px;
         background: transparent;
-    }
-    QComboBox::down-arrow {
+    }}
+    QComboBox::down-arrow {{
         width: 0px;
         height: 0px;
         border-left: 4px solid transparent;
         border-right: 4px solid transparent;
-        border-top: 5px solid #475569;
+        border-top: 5px solid {t['text_muted']};
         margin-right: 6px;
-    }
-    QLineEdit:focus, QComboBox:focus { border: 1.5px solid #0F172A; background-color: #FFFFFF; }
-    QProgressBar {
-        background-color: #E2E8F0;
+    }}
+    QComboBox QAbstractItemView {{
+        background-color: {t['card']};
+        color: {t['text']};
+        border: 1px solid {t['border_strong']};
+        selection-background-color: {t['sel_bg']};
+        selection-color: {t['sel_fg']};
+        border-radius: 10px;
+        padding: 4px;
+        outline: none;
+    }}
+    QLineEdit:focus, QComboBox:focus {{ border: 1.5px solid {t['accent']}; background-color: {t['card']}; }}
+    QProgressBar {{
+        background-color: {t['border']};
         border: none;
         border-radius: 3px;
-    }
-    QProgressBar::chunk {
+    }}
+    QProgressBar::chunk {{
         background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0EA5E9, stop:1 #6366F1);
         border-radius: 3px;
-    }
-    QPushButton#ContinueBtn {
-        background-color: #18181B;
-        color: #FFFFFF;
+    }}
+    QPushButton#ContinueBtn {{
+        background-color: {t['primary_bg']};
+        color: {t['primary_fg']};
         border: none;
         border-radius: 20px;
         min-height: 40px;
         max-height: 40px;
         padding: 0px 34px;
         font-size: 13.5px;
-        font-weight: 600;
-    }
-    QPushButton#ContinueBtn:hover { background-color: #27272A; }
-    QPushButton#ContinueBtn:disabled { background-color: #CBD5E1; color: #64748B; }
-    QPushButton#GhostBtn {
+        font-weight: 700;
+    }}
+    QPushButton#ContinueBtn:hover {{ background-color: {t['primary_hover']}; }}
+    QPushButton#ContinueBtn:disabled {{ background-color: {t['border']}; color: {t['text_dim']}; }}
+    QPushButton#GhostBtn {{
         background: transparent;
-        color: #64748B;
+        color: {t['text_muted']};
         border: none;
         font-size: 12.5px;
         padding: 6px 10px;
         font-weight: 500;
-    }
-    QPushButton#GhostBtn:hover { color: #0F172A; }
-    QPushButton#CloseTopBtn {
-        background-color: rgba(15, 23, 42, 16);
-        color: #334155;
+    }}
+    QPushButton#GhostBtn:hover {{ color: {t['text']}; }}
+    QPushButton#CloseTopBtn {{
+        background-color: {t['hover']};
+        color: {t['text_muted']};
         border: none;
         border-radius: 13px;
         font-size: 12px;
         font-weight: 700;
-    }
-    QPushButton#CloseTopBtn:hover { background-color: rgba(15, 23, 42, 32); color: #0F172A; }
-    QPushButton#SoftBtn {
-        background-color: #F1F5F9;
-        color: #0F172A;
-        border: 1px solid #E2E8F0;
+    }}
+    QPushButton#CloseTopBtn:hover {{ background-color: {t['border_strong']}; color: {t['text']}; }}
+    QPushButton#SoftBtn {{
+        background-color: {t['soft_bg']};
+        color: {t['soft_fg']};
+        border: 1px solid {t['soft_border']};
         border-radius: 10px;
         padding: 6px 12px;
         font-size: 12px;
-        font-weight: 500;
-    }
-    QPushButton#SoftBtn:hover { background-color: #E2E8F0; }
-    QPushButton#SoftBtn:disabled { color: #94A3B8; background-color: #F8FAFC; }
-    QPushButton#PromptChip {
-        background-color: #F8FAFC;
-        color: #0F172A;
-        border: 1px solid #E2E8F0;
+        font-weight: 600;
+    }}
+    QPushButton#SoftBtn:hover {{ background-color: {t['soft_hover']}; }}
+    QPushButton#SoftBtn:disabled {{ color: {t['text_dim']}; background-color: {t['card_soft']}; }}
+    QPushButton#PromptChip {{
+        background-color: {t['card_soft']};
+        color: {t['text']};
+        border: 1px solid {t['border']};
         border-radius: 12px;
         padding: 9px 13px;
         font-size: 12px;
         font-weight: 500;
         text-align: left;
-    }
-    QPushButton#PromptChip:hover {
-        background-color: #F1F5F9;
-        border-color: #94A3B8;
-    }
+    }}
+    QPushButton#PromptChip:hover {{
+        background-color: {t['hover']};
+        border-color: {t['accent']};
+    }}
     """
 
     _TOUR_SLIDES = [
@@ -1423,19 +1467,32 @@ class SetupWizardDialog(QDialog):
         self._selected_notch_color: str = cfg.notch_color or "#000000"
         self._selected_eye_color: str = cfg.eye_color or "#FFFFFF"
         self._selected_notch_shape: str = cfg.notch_shape or "notch"
+        self._selected_theme: str = cfg.ui_theme or "system"
         self._tour_idx = 0
         self._tour_auto_paused = False
         self._tour_elapsed = 0.0
 
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setFixedSize(860, 628)
-        self.setStyleSheet(self._WIZARD_CSS)
+        target_w, target_h = 860, 628
+        scr = QApplication.primaryScreen()
+        if scr is not None:
+            avail = scr.availableGeometry()
+            target_w = min(860, max(720, avail.width() - 32))
+            target_h = min(628, max(540, avail.height() - 32))
+        self.setFixedSize(target_w, target_h)
+        apply_app_theme(QApplication.instance() if isinstance(QApplication.instance(), QApplication) else None, self._selected_theme)
+        self.setStyleSheet(self._build_wizard_css(self._selected_theme))
         self._center_on_screen()
-        try:
-            rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, 861, 629, 44, 44)
-            ctypes.windll.user32.SetWindowRgn(int(self.winId()), rgn, True)
-        except Exception:
-            pass
+        if sys.platform == "win32":
+            try:
+                rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, target_w + 1, target_h + 1, 44, 44)
+                ctypes.windll.user32.SetWindowRgn(int(self.winId()), rgn, True)
+            except Exception:
+                pass
+        else:
+            p_mask = QPainterPath()
+            p_mask.addRoundedRect(QRectF(0, 0, target_w, target_h), 22, 22)
+            self.setMask(QRegion(p_mask.toFillPolygon().toPolygon()))
 
         shell_l = QVBoxLayout(self)
         shell_l.setContentsMargins(0, 0, 0, 16)
@@ -1569,7 +1626,7 @@ class SetupWizardDialog(QDialog):
 
         self.tour_title = QLabel("")
         self.tour_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.tour_title.setStyleSheet("font-size: 26px; font-weight: 800; color: #0F172A;")
+        self.tour_title.setStyleSheet("font-size: 26px; font-weight: 800;")
         self.tour_sub = QLabel("")
         self.tour_sub.setObjectName("Sub")
         self.tour_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1639,13 +1696,14 @@ class SetupWizardDialog(QDialog):
         pv_right = QVBoxLayout()
         pv_right.setSpacing(6)
         pv_title = QLabel("<b>Live Notch Appearance</b>")
-        pv_title.setStyleSheet("font-size: 12.5px; color: #0F172A;")
+        pv_title.setStyleSheet("font-size: 12.5px;")
         pv_right.addWidget(pv_title)
 
         shape_row = QHBoxLayout()
         shape_row.setSpacing(8)
         shape_lbl = QLabel("Shape")
-        shape_lbl.setStyleSheet("font-size: 11.5px; color: #475569; font-weight: 600;")
+        shape_lbl.setObjectName("Sub")
+        shape_lbl.setStyleSheet("font-size: 11.5px; font-weight: 600;")
         self.shape_seg = _SegmentedPill((("Notch", "notch"), ("Dynamic Island", "island")), self._selected_notch_shape)
         self.shape_seg.changed.connect(self._on_look_updated)
         shape_row.addWidget(shape_lbl)
@@ -1662,7 +1720,8 @@ class SetupWizardDialog(QDialog):
         swatches_row = QHBoxLayout()
         swatches_row.setSpacing(4)
         c_lbl = QLabel("Body")
-        c_lbl.setStyleSheet("font-size: 11px; color: #64748B; font-weight: 600;")
+        c_lbl.setObjectName("Sub")
+        c_lbl.setStyleSheet("font-size: 11px; font-weight: 600;")
         swatches_row.addWidget(c_lbl)
         self._notch_swatches: list[_ColorDotButton] = []
         for hx in _NOTCH_COLORS:
@@ -1674,7 +1733,8 @@ class SetupWizardDialog(QDialog):
 
         swatches_row.addSpacing(10)
         e_lbl = QLabel("Eyes")
-        e_lbl.setStyleSheet("font-size: 11px; color: #64748B; font-weight: 600;")
+        e_lbl.setObjectName("Sub")
+        e_lbl.setStyleSheet("font-size: 11px; font-weight: 600;")
         swatches_row.addWidget(e_lbl)
         self._eye_swatches: list[_ColorDotButton] = []
         for hx in _EYE_COLORS:
@@ -1696,17 +1756,31 @@ class SetupWizardDialog(QDialog):
         card_t.setObjectName("WhitePanel")
         ct_l = QVBoxLayout(card_t)
         ct_l.setContentsMargins(18, 12, 18, 12)
-        ct_l.setSpacing(10)
-        ct_l.addWidget(QLabel("<b>Identity & Language</b>"))
+        ct_l.setSpacing(9)
+        ct_l.addWidget(QLabel("<b>Identity, Language & Theme</b>"))
 
         addr_lbl = QLabel("How should Nova address you?")
-        addr_lbl.setStyleSheet("font-size: 12px; color: #475569;")
+        addr_lbl.setObjectName("Sub")
+        addr_lbl.setStyleSheet("font-size: 12px;")
         ct_l.addWidget(addr_lbl)
         self.title_seg = _SegmentedPill(
             (("No Title", ""), ("Sir", "sir"), ("Ma'am", "maam")),
             self.cfg.user_title or "",
         )
         ct_l.addWidget(self.title_seg)
+
+        theme_row = QHBoxLayout()
+        theme_lbl = QLabel("Theme")
+        theme_lbl.setStyleSheet("font-size: 12px; font-weight: 500;")
+        self.theme_seg = _SegmentedPill(
+            (("Auto", "system"), ("Light", "light"), ("Dark", "dark")),
+            self._selected_theme,
+        )
+        self.theme_seg.changed.connect(self._on_theme_changed)
+        theme_row.addWidget(theme_lbl)
+        theme_row.addSpacing(8)
+        theme_row.addWidget(self.theme_seg, stretch=1)
+        ct_l.addLayout(theme_row)
 
         lang_row = QHBoxLayout()
         lang_lbl = QLabel("Language")
@@ -1762,6 +1836,20 @@ class SetupWizardDialog(QDialog):
         l.addLayout(cols)
         l.addStretch()
         self.stack.addWidget(page)
+
+    def _on_theme_changed(self, mode: str) -> None:
+        self._selected_theme = mode
+        app = QApplication.instance()
+        apply_app_theme(app if isinstance(app, QApplication) else None, mode)
+        self.setStyleSheet(self._build_wizard_css(mode))
+        for seg in (self.shape_seg, self.title_seg, self.theme_seg):
+            seg.refresh_theme()
+        for card in self._mode_cards.values():
+            card.set_selected(card.mode_id == self._selected_ai_mode)
+        self.stepper_bar.update()
+        self.mic_meter.update()
+        if hasattr(self, "_stage4_hk_labels"):
+            self._refresh_stage4_theme_styles()
 
     def _on_look_updated(self, shape: str) -> None:
         self._selected_notch_shape = shape
@@ -1892,7 +1980,8 @@ class SetupWizardDialog(QDialog):
         ):
             pl = QLabel(pt)
             pl.setWordWrap(True)
-            pl.setStyleSheet("font-size: 11.5px; color: #334155;")
+            pl.setObjectName("Sub")
+            pl.setStyleSheet("font-size: 11.5px;")
             pc_l.addWidget(pl)
 
         ag_btn = QPushButton("Read Full Terms && Privacy Notice")
@@ -2168,33 +2257,42 @@ class SetupWizardDialog(QDialog):
 
         self.copied_toast_lbl = QLabel("")
         self.copied_toast_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.copied_toast_lbl.setStyleSheet(
-            "color: #065F46; background-color: #ECFDF5; border: 1px solid #A7F3D0; "
-            "border-radius: 9px; padding: 4px 12px; font-size: 11.5px; font-weight: 600;"
-        )
         self.copied_toast_lbl.setVisible(False)
         l.addWidget(self.copied_toast_lbl, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         hk_row = QHBoxLayout()
         hk_row.setSpacing(10)
         hk_row.addStretch()
+        self._stage4_hk_labels: list[tuple[QLabel, str, str]] = []
         for keys_txt, action_txt in (
             ("Ctrl+Alt+Space", "Ask"),
             ("Ctrl+Alt+D", "Dictate"),
             ("Ctrl+Alt+W", "Write"),
             ("Ctrl+Alt+K", "Type"),
         ):
-            kb = QLabel(
-                f"<span style='background:#F1F5F9;border:1px solid #CBD5E1;border-radius:5px;"
-                f"padding:2px 6px;font-weight:700;color:#0F172A;'>{keys_txt}</span>"
-                f" <span style='color:#64748B;'>{action_txt}</span>"
-            )
+            kb = QLabel("")
             kb.setStyleSheet("font-size: 11px;")
+            self._stage4_hk_labels.append((kb, keys_txt, action_txt))
             hk_row.addWidget(kb)
         hk_row.addStretch()
         l.addLayout(hk_row)
         l.addStretch()
         self.stack.addWidget(page)
+        self._refresh_stage4_theme_styles()
+
+    def _refresh_stage4_theme_styles(self) -> None:
+        tk = get_theme_tokens(self._selected_theme)
+        self.copied_toast_lbl.setStyleSheet(
+            f"color: {tk['success_fg']}; background-color: {tk['success_bg']}; "
+            f"border: 1px solid {tk['success_border']}; "
+            "border-radius: 9px; padding: 4px 12px; font-size: 11.5px; font-weight: 600;"
+        )
+        for kb, keys_txt, action_txt in self._stage4_hk_labels:
+            kb.setText(
+                f"<span style='background:{tk['keycap_bg']};border:1px solid {tk['keycap_border']};border-radius:5px;"
+                f"padding:2px 6px;font-weight:700;color:{tk['text']};'>{keys_txt}</span>"
+                f" <span style='color:{tk['text_muted']};'>{action_txt}</span>"
+            )
 
     def _refresh_summary_strip(self) -> None:
         title = self.title_seg.value
@@ -2255,12 +2353,13 @@ class SetupWizardDialog(QDialog):
         QTimer.singleShot(3000, self.copied_toast_lbl, lambda: self.copied_toast_lbl.setVisible(False))
 
     def _show_terms_modal(self) -> None:
+        tk = get_theme_tokens(self._selected_theme)
         dlg = QDialog(self)
         dlg.setWindowTitle("HeyNova License & Privacy Notice")
         dlg.resize(560, 440)
         dlg.setStyleSheet(
-            "QDialog { background: #FFFFFF; } "
-            "QTextEdit { color: #0F172A; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px; }"
+            f"QDialog {{ background: {tk['bg']}; }} "
+            f"QTextEdit {{ color: {tk['text']}; background: {tk['card']}; border: 1px solid {tk['border']}; border-radius: 10px; padding: 10px; }}"
         )
         l = QVBoxLayout(dlg)
         te = QTextEdit()
@@ -2525,9 +2624,12 @@ class SetupWizardDialog(QDialog):
             self._preview_reset_timer.stop()
         if self._preview_voice is not None:
             self._preview_voice.stop_speaking()
+        if hasattr(self, "_ai_helper"):
+            self._ai_helper.cancel(0.8)
 
     def _finish(self) -> None:
         self._stop_all_anims()
+        self.cfg.ui_theme = self._selected_theme
         self.cfg.user_title = self.title_seg.value
         self.cfg.notch_shape = self._selected_notch_shape
         self.cfg.notch_color = self._selected_notch_color

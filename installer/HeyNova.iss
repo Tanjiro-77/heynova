@@ -1,10 +1,26 @@
 ; Inno Setup Script for HeyNova Windows Installer (Protected Single-Click Distribution)
-; End-users run HeyNova-Setup-1.2.3.exe directly — zero Python, venv, pip, or terminal steps.
+; End-users run HeyNova-Setup-2.0.0.exe directly — zero Python, venv, pip, or terminal steps.
 
 #define MyAppName "HeyNova"
-#define MyAppVersion "1.2.3"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "Arnav Khari"
 #define MyAppExeName "HeyNova.exe"
+
+#ifdef LiteBuild
+  #define SourceDir "..\dist\HeyNova-Lite\*"
+  #ifdef UserInstall
+    #define OutName "HeyNova-Lite-User-Setup-" + MyAppVersion
+  #else
+    #define OutName "HeyNova-Lite-Setup-" + MyAppVersion
+  #endif
+#else
+  #define SourceDir "..\dist\HeyNova\*"
+  #ifdef UserInstall
+    #define OutName "HeyNova-User-Setup-" + MyAppVersion
+  #else
+    #define OutName "HeyNova-Setup-" + MyAppVersion
+  #endif
+#endif
 
 [Setup]
 AppId={{8D6E4A12-9B3F-4E21-A5C0-778899AABBCC}
@@ -13,22 +29,26 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppComments=HeyNova — Ambient AI Desktop Companion & Voice Assistant
+#ifdef UserInstall
+DefaultDirName={localappdata}\Programs\{#MyAppName}
+PrivilegesRequired=lowest
+#else
 DefaultDirName={autopf}\{#MyAppName}
+PrivilegesRequired=admin
+#endif
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 DisableReadyPage=yes
-PrivilegesRequired=admin
 LicenseFile=..\docs\EULA.txt
 OutputDir=..\dist\installer
-OutputBaseFilename=HeyNova-Setup-{#MyAppVersion}
+OutputBaseFilename={#OutName}
 SetupIconFile=..\assets\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 WizardImageFile=wizard_banner.bmp
 WizardSmallImageFile=wizard_small.bmp
 WizardImageStretch=yes
-WizardResizable=no
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -50,19 +70,19 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startupicon"; Description: "Launch HeyNova automatically when Windows starts"; GroupDescription: "Startup"
 
 [Files]
-; Installs ONLY compiled executable artifacts (no .py source files) into read/execute-locked Program Files
-Source: "..\dist\HeyNova\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Permissions: users-readexec; Attribs: readonly
+; Installs ONLY compiled executable artifacts (no .py source files)
+Source: "{#SourceDir}"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Attribs: readonly
 
 [Icons]
-Name: "{commonprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Comment: "HeyNova Voice & AI Assistant"
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Comment: "HeyNova Voice & AI Assistant"
 Name: "{group}\{#MyAppName} Setup Wizard"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--setup"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
-Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletekey
-Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: "Path"; ValueData: "{app}"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "HeyNova"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startupicon
+Root: HKA; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletekey
+Root: HKA; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: "Path"; ValueData: "{app}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "HeyNova"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startupicon
 
 [Run]
 ; Fresh installs auto-open Setup Wizard (cfg.setup_completed == False); upgrades launch straight in with preserved data

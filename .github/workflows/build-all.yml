@@ -1,0 +1,90 @@
+name: Build All 9 HeyNova Editions
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  windows-all-5:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Inno Setup 6
+        run: choco install innosetup -y
+      - name: Build all 5 Windows packages (Standard, User, Lite, Portable ZIPs)
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -BuildAll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: dist/releases/*
+
+  macos-arm64:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PortAudio for sounddevice
+        run: brew install portaudio
+      - name: Build macOS Apple Silicon DMG
+        run: bash scripts/build_macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-package
+          path: dist/releases/*.dmg
+
+  macos-intel:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PortAudio for sounddevice
+        run: brew install portaudio
+      - name: Build macOS Intel DMG
+        run: bash scripts/build_macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-intel-package
+          path: dist/releases/*.dmg
+
+  linux-x64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system deps (PortAudio, Qt XCB, FUSE)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 libxcb-cursor0 libxkbcommon-x11-0 libfuse2 desktop-file-utils
+      - name: Build Linux AppImage + DEB
+        run: bash scripts/build_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/releases/*
+
+  release:
+    needs: [windows-all-5, macos-arm64, macos-intel, linux-x64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*

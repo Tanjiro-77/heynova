@@ -11,13 +11,19 @@ import math
 import queue
 import random
 import re
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
 import wave
-import winsound
 from pathlib import Path
+
+if sys.platform == "win32":
+    import winsound
+else:
+    winsound = None  # type: ignore[assignment]
 
 import httpx
 import numpy as np
@@ -26,6 +32,122 @@ import sounddevice as sd
 from heynova.config import MODELS_DIR, VOICE_DIR, get_data_dir
 
 _MARKDOWN_STRIP = re.compile(r"[`*_#>~]+")
+
+# Musical note frequencies (Hz) for built-in EMO singing & chimes
+_NOTE_HZ: dict[str, float] = {
+    "R": 0.0,
+    "C4": 261.63, "D4": 293.66, "E4": 329.63, "F4": 349.23, "G4": 392.00, "A4": 440.00, "Bb4": 466.16, "B4": 493.88,
+    "C5": 523.25, "D5": 587.33, "E5": 659.25, "F5": 698.46, "G5": 783.99, "A5": 880.00, "C6": 1046.50,
+}
+
+EMO_SONGS: dict[str, tuple[str, list[tuple[str, list[tuple[str, float]]]]]] = {
+    "nova_theme": (
+        "Nova's Robot Serenade",
+        [
+            ("La la la, I'm HeyNova ♪", [("C5", 0.24), ("E5", 0.24), ("G5", 0.28), ("E5", 0.22), ("A5", 0.42), ("G5", 0.36)]),
+            ("Dancing on your screen today ♫", [("F5", 0.22), ("E5", 0.22), ("D5", 0.24), ("E5", 0.24), ("C5", 0.45)]),
+            ("Glowing bright with melodies ♬", [("G4", 0.22), ("C5", 0.22), ("E5", 0.24), ("G5", 0.26), ("E5", 0.22), ("D5", 0.42)]),
+            ("Always right here by your side ♥", [("E5", 0.22), ("F5", 0.22), ("G5", 0.26), ("A5", 0.26), ("G5", 0.22), ("C6", 0.56)]),
+        ],
+    ),
+    "twinkle": (
+        "Twinkle Twinkle Little Star",
+        [
+            ("Twinkle, twinkle, little star ♪", [("C4", 0.34), ("C4", 0.34), ("G4", 0.34), ("G4", 0.34), ("A4", 0.34), ("A4", 0.34), ("G4", 0.62)]),
+            ("How I wonder what you are ♫", [("F4", 0.34), ("F4", 0.34), ("E4", 0.34), ("E4", 0.34), ("D4", 0.34), ("D4", 0.34), ("C4", 0.62)]),
+            ("Up above the world so high ♬", [("G4", 0.34), ("G4", 0.34), ("F4", 0.34), ("F4", 0.34), ("E4", 0.34), ("E4", 0.34), ("D4", 0.62)]),
+            ("Like a diamond in the sky ★", [("C4", 0.34), ("C4", 0.34), ("G4", 0.34), ("G4", 0.34), ("A4", 0.34), ("A4", 0.34), ("G4", 0.52), ("F4", 0.28), ("E4", 0.28), ("C4", 0.62)]),
+        ],
+    ),
+    "birthday": (
+        "Happy Birthday",
+        [
+            ("Happy Birthday to you ♪", [("G4", 0.26), ("G4", 0.18), ("A4", 0.38), ("G4", 0.38), ("C5", 0.38), ("B4", 0.64)]),
+            ("Happy Birthday to you ♫", [("G4", 0.26), ("G4", 0.18), ("A4", 0.38), ("G4", 0.38), ("D5", 0.38), ("C5", 0.64)]),
+            ("Happy Birthday, my friend ♬", [("G4", 0.26), ("G4", 0.18), ("G5", 0.38), ("E5", 0.38), ("C5", 0.34), ("B4", 0.34), ("A4", 0.58)]),
+            ("Happy Birthday to you ★", [("F5", 0.26), ("F5", 0.18), ("E5", 0.38), ("C5", 0.38), ("D5", 0.38), ("C5", 0.68)]),
+        ],
+    ),
+    "lullaby": (
+        "Starlight Lullaby",
+        [
+            ("Close your eyes and drift away ♪", [("E4", 0.32), ("E4", 0.32), ("G4", 0.72), ("E4", 0.32), ("E4", 0.32), ("G4", 0.72)]),
+            ("Softly shining stars tonight ♫", [("E4", 0.30), ("G4", 0.30), ("C5", 0.48), ("B4", 0.42), ("A4", 0.38), ("A4", 0.38), ("G4", 0.62)]),
+            ("Rest peacefully with Nova near ♥", [("D4", 0.32), ("E4", 0.32), ("F4", 0.48), ("D4", 0.42), ("E4", 0.36), ("D4", 0.36), ("C4", 0.78)]),
+        ],
+    ),
+    "celebrate": (
+        "Victory Chime",
+        [
+            ("Woohoo! Nailed it! ★", [("C5", 0.16), ("E5", 0.16), ("G5", 0.18), ("C6", 0.46)]),
+        ],
+    ),
+}
+
+
+_CHORDS_HZ: list[tuple[float, float, float, float]] = [
+    (261.63, 329.63, 392.00, 130.81),  # C major + C3 bass
+    (196.00, 246.94, 293.66, 98.00),   # G major + G2 bass
+    (220.00, 261.63, 329.63, 110.00),  # A minor + A2 bass
+    (174.61, 220.00, 261.63, 87.31),   # F major + F2 bass
+]
+
+
+def render_melody_wav(notes: list[tuple[str, float]], sr: int = 22050, with_backing: bool = True) -> bytes:
+    """Synthesize a rich multi-track EMO song (lead vocal synth + warm chord pad + bass + soft lo-fi beat)."""
+    chunks: list[np.ndarray] = []
+    rng = np.random.default_rng(42)
+    for idx, (note_name, dur) in enumerate(notes):
+        dur_s = max(0.06, float(dur))
+        n_samp = max(256, int(sr * dur_s))
+        t = np.arange(n_samp, dtype=np.float32) / float(sr)
+        freq = _NOTE_HZ.get(note_name, 0.0)
+
+        # 1. Lead melody vocal synth (formant-rich vibrato)
+        if freq > 0.0:
+            vibrato = 1.0 + 0.006 * np.sin(2.0 * math.pi * 5.2 * t)
+            phase = 2.0 * math.pi * freq * vibrato * t
+            lead = 0.56 * np.sin(phase) + 0.22 * np.sin(2.0 * phase) + 0.08 * np.sin(3.0 * phase)
+            att = min(n_samp // 4, max(64, int(sr * 0.018)))
+            rel = min(n_samp // 2, max(128, int(sr * 0.055)))
+            env = np.ones(n_samp, dtype=np.float32)
+            env[:att] = np.linspace(0.0, 1.0, att, dtype=np.float32)
+            env[-rel:] = np.linspace(1.0, 0.0, rel, dtype=np.float32)
+            mix = lead * env * 0.44
+        else:
+            mix = np.zeros(n_samp, dtype=np.float32)
+
+        # 2. Background chord pad + warm bass + soft beat groove
+        if with_backing:
+            c1, c2, c3, bass_f = _CHORDS_HZ[(idx // 2) % len(_CHORDS_HZ)]
+            pad = (np.sin(2 * math.pi * c1 * t) + 0.85 * np.sin(2 * math.pi * c2 * t) + 0.75 * np.sin(2 * math.pi * c3 * t)) * 0.075
+            bass_env = np.exp(-t * 6.0).astype(np.float32)
+            bass = np.sin(2 * math.pi * bass_f * t) * bass_env * 0.22
+
+            # Soft lo-fi sub-kick on even beats, crisp soft shaker on odd beats
+            if idx % 2 == 0:
+                kick_f = 54.0 + 95.0 * np.exp(-t * 36.0)
+                kick = np.sin(2 * math.pi * np.cumsum(kick_f) / sr) * np.exp(-t * 14.0) * 0.26
+                drum = kick.astype(np.float32)
+            else:
+                noise = rng.standard_normal(n_samp).astype(np.float32)
+                drum = noise * np.exp(-t * 48.0).astype(np.float32) * 0.065
+            mix = mix + pad.astype(np.float32) + bass.astype(np.float32) + drum
+
+        chunks.append(mix)
+
+    pcm = np.concatenate(chunks) if chunks else np.zeros(256, dtype=np.float32)
+    peak = float(np.max(np.abs(pcm)))
+    if peak > 0.88:
+        pcm *= 0.88 / peak
+    i16 = np.clip(pcm * 32767.0, -32767, 32767).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(i16.tobytes())
+    return buf.getvalue()
 
 _EDGE_VOICES: dict[str, str] = {
     "en": "en-US-AriaNeural",
@@ -224,10 +346,11 @@ class VoicePlayer:
                 self._queue.get_nowait()
             except queue.Empty:
                 break
-        try:
-            winsound.PlaySound(None, winsound.SND_PURGE)
-        except Exception:
-            pass
+        if winsound is not None:
+            try:
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            except Exception:
+                pass
 
     def _enqueue(self, kind: str, payload: object) -> None:
         with self._gen_lock:
@@ -271,6 +394,24 @@ class VoicePlayer:
             return False
         self._enqueue("tts", (clean, on_audio_start))
         return True
+
+    def speak_stream_sentence(self, sentence: str) -> bool:
+        """Enqueue a sentence from a streaming LLM reply immediately without waiting for the whole answer."""
+        return self.speak_text(sentence)
+
+    def barge_in(self) -> None:
+        """Immediately halt current speech and clear queued TTS so the user can interrupt naturally."""
+        self.stop_speaking()
+
+    def sing_melody(self, song_key: str = "nova_theme", on_phrase=None, on_done=None) -> str:
+        """Queue an EMO-style musical singing performance with live phrase callbacks."""
+        key = song_key if song_key in EMO_SONGS else "nova_theme"
+        title, phrases = EMO_SONGS[key]
+        if self.enabled:
+            self._enqueue("melody", (phrases, on_phrase, on_done))
+        elif on_done is not None:
+            on_done()
+        return title
 
     def _decode_and_polish_pcm(self, wav_bytes: bytes) -> tuple[np.ndarray, int]:
         """Decode WAV bytes, remove DC offset, de-click fade, peak-normalize, and pad tail."""
@@ -353,7 +494,9 @@ class VoicePlayer:
             except Exception as exc:
                 print(f"[HeyNova] sounddevice playback fallback ({exc})", flush=True)
 
-        # Reliable Windows fallback
+        # Reliable OS fallback when sounddevice cannot play directly
+        if winsound is None:
+            return
         target = file_path
         if target is None:
             target = get_data_dir() / f"_tts_{self._tmp_idx}.wav"
@@ -366,14 +509,33 @@ class VoicePlayer:
         winsound.PlaySound(str(target), winsound.SND_FILENAME)
 
     def _mci_cmd(self, cmd: str) -> str:
+        if sys.platform != "win32":
+            return ""
         buf = ctypes.create_unicode_buffer(256)
         ctypes.windll.winmm.mciSendStringW(cmd, buf, 255, 0)
         return buf.value.strip()
 
     def _play_mp3_file_mci(self, mp3_path: Path, fire_start_cb=None, spoken_text: str = "") -> bool:
-        """Play an MP3 natively via Windows winmm MCI with smooth mouth animation & instant interrupt."""
+        """Play an MP3 natively via Windows winmm MCI (or afplay/ffplay on macOS/Linux)."""
         if self._stop_ev.is_set() or not self.enabled:
             return False
+        if sys.platform != "win32":
+            player = next((c for c in ("afplay", "ffplay", "mpg123", "cvlc") if shutil.which(c)), None)
+            if player is None:
+                return False
+            args = [player, "-nodisp", "-autoexit", "-loglevel", "quiet", str(mp3_path)] if player == "ffplay" else [player, str(mp3_path)]
+            try:
+                if fire_start_cb is not None:
+                    fire_start_cb(spoken_text, max(1.0, len(spoken_text.split()) / 2.6))
+                proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                while proc.poll() is None:
+                    if self._stop_ev.is_set() or not self.enabled:
+                        proc.terminate()
+                        return False
+                    time.sleep(0.05)
+                return proc.returncode == 0
+            except Exception:
+                return False
         alias = f"novamp3_{self._tmp_idx}"
         self._tmp_idx ^= 1
         safe_path = str(mp3_path).replace('"', "")
@@ -554,5 +716,28 @@ class VoicePlayer:
                     finally:
                         if self.on_speaking_changed is not None:
                             self.on_speaking_changed(False)
+                elif kind == "melody":
+                    phrases, on_phrase, on_done = payload  # type: ignore[misc]
+                    if self.on_speaking_changed is not None:
+                        self.on_speaking_changed(True)
+                    try:
+                        for lyric, notes in phrases:
+                            if not self.enabled or self._stop_ev.is_set():
+                                break
+                            if on_phrase is not None:
+                                try:
+                                    on_phrase(lyric)
+                                except Exception:
+                                    pass
+                            wav_bytes = render_melody_wav(notes)
+                            self._play_wav_with_levels(wav_bytes)
+                    finally:
+                        if self.on_speaking_changed is not None:
+                            self.on_speaking_changed(False)
+                        if on_done is not None:
+                            try:
+                                on_done()
+                            except Exception:
+                                pass
             except Exception as exc:
                 print(f"[HeyNova] Voice loop error: {exc}", flush=True)

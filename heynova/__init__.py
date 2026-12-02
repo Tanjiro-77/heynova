@@ -1,3 +1,3 @@
 """HeyNova — Local-first Windows voice assistant."""
 
-__version__ = "1.2.3"
+__version__ = "2.0.0"

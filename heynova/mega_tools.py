@@ -468,6 +468,7 @@ def batch_rename_files(
         return {"ok": False, "error": "Cancelled by user."}
 
     done = 0
+    moves: list[tuple[Path, Path]] = []
     for src, dst in plan:
         try:
             same_file_case_rename = dst.exists() and src.resolve() == dst.resolve()
@@ -477,9 +478,14 @@ def batch_rename_files(
             continue
         try:
             src.rename(dst)
+            moves.append((src, dst))
             done += 1
         except OSError:
             continue
+    if moves:
+        from heynova.undo_vault import get_undo_vault
+
+        get_undo_vault().record_moves(f"Batch rename in {root.name}", moves)
     return {"ok": True, "renamed": done, "folder": str(root)}
 
 

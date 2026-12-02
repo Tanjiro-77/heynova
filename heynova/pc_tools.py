@@ -149,6 +149,9 @@ def read_file_text(path: str, max_chars: int = 8000) -> dict[str, object]:
 def write_file_text(path: str, content: str, append: bool = False) -> dict[str, object]:
     target = resolve_user_path(path)
     try:
+        from heynova.undo_vault import get_undo_vault
+
+        get_undo_vault().record_backups(f"Write {target.name}", [target])
         target.parent.mkdir(parents=True, exist_ok=True)
         mode = "a" if append else "w"
         with target.open(mode, encoding="utf-8") as fh:
@@ -293,12 +296,28 @@ def get_system_stats() -> dict[str, object]:
     }
 
 
-def paste_text_into_active(text: str) -> dict[str, object]:
+def paste_text_into_active(text: str, live_typing: bool | None = None) -> dict[str, object]:
+    from heynova.live_visuals import emit_visual_event, is_visual_actions_enabled, type_text_live
+
+    use_live = is_visual_actions_enabled() if live_typing is None else bool(live_typing)
+    if use_live and 0 < len(text) <= 220:
+        ok_t = type_text_live(
+            text,
+            label="Typing into active window",
+            not_doing="Not clicking or touching other apps",
+        )
+        return {"ok": ok_t, "chars": len(text), "live_typed": True}
     if not _set_clipboard_text(text):
         return {"ok": False, "error": "Clipboard access failed."}
+    emit_visual_event(
+        "typing_done",
+        status="typing",
+        doing=f"Pasting {len(text)} chars into active app",
+        not_doing="Not editing other windows",
+    )
     time.sleep(0.05)
     _send_ctrl_key(VK_V)
-    return {"ok": True, "chars": len(text)}
+    return {"ok": True, "chars": len(text), "live_typed": False}
 
 
 def press_shortcut_key(key_name: str) -> dict[str, object]:
@@ -383,27 +402,23 @@ def web_search(query: str) -> dict[str, object]:
 def mouse_click_normalized(
     x_norm: float, y_norm: float, button: str = "left", double: bool = False
 ) -> dict[str, object]:
-    """Move cursor and click using normalized 0..1000 screen coordinates."""
+    """Move cursor visibly and click using normalized 0..1000 screen coordinates."""
+    from heynova.live_visuals import smooth_click_at
+
     user32 = ctypes.windll.user32
     sw = int(user32.GetSystemMetrics(0))
     sh = int(user32.GetSystemMetrics(1))
     px = max(0, min(sw - 1, int(round((float(x_norm) / 1000.0) * sw))))
     py = max(0, min(sh - 1, int(round((float(y_norm) / 1000.0) * sh))))
 
-    user32.SetCursorPos(px, py)
-    time.sleep(0.04)
-
-    if button.lower() == "right":
-        down, up = 0x0008, 0x0010
-    else:
-        down, up = 0x0002, 0x0004
-
-    clicks = 2 if double else 1
-    for _ in range(clicks):
-        user32.mouse_event(down, 0, 0, 0, 0)
-        time.sleep(0.02)
-        user32.mouse_event(up, 0, 0, 0, 0)
-        time.sleep(0.05)
+    smooth_click_at(
+        px,
+        py,
+        button=button,
+        double=double,
+        label=f"{'Double-click' if double else f'{button.capitalize()}-click'} ({px}, {py})",
+        not_doing="Not pressing keyboard shortcuts",
+    )
 
     return {"ok": True, "x": px, "y": py, "button": button, "double": double}
 

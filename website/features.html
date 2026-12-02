@@ -3,20 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Features &amp; Architecture — HeyNova by Arnav Khari</title>
-  <meta name="description" content="Explore all 120+ HeyNova superpowers: Hybrid Local Ollama + Gemini AI, 5-stage live onboarding, 16+ voice languages, live Word writing, PowerPoint/Excel/PDF generation, Apex system tools, and local SQLite memory." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23050609'/%3E%3Crect x='20' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3Crect x='36' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+  <title>3D Architecture &amp; Features — HeyNova by Arnav Khari</title>
+  <meta name="description" content="Explore HeyNova's 5-layer 3D architecture: 152+ AI tools, Autonomous Computer Use, Browser CDP, Meeting Copilot, Local Semantic RAG, Pocket Remote, Undo Vault, and Hybrid Ollama + Gemini." />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-page="features">
+  <canvas id="bg3dCanvas" class="bg-canvas-3d" aria-hidden="true"></canvas>
   <div class="bg-aurora" aria-hidden="true"><div class="aurora-orb orb-1"></div><div class="aurora-orb orb-2"></div></div>
   <div class="bg-grid" aria-hidden="true"></div>
 
   <div class="top-notch-dock">
-    <div id="liveNotch" class="live-notch" data-state="idle">
+    <div id="liveNotch" class="live-notch" data-state="idle" title="Click to cycle states or scrub cursor to pet Nova">
       <div class="notch-content">
         <div class="nova-face" id="topFace">
           <div class="nova-aura"></div>
@@ -26,16 +27,28 @@
           <svg class="think-mouth" viewBox="0 0 36 16" aria-hidden="true"><path d="M 5 12 Q 18 2 31 12" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" /></svg>
           <div class="speak-mouth-wrap" aria-hidden="true"><span class="speak-ripple left"></span><div class="speak-mouth"><span class="mouth-inner"></span></div><span class="speak-ripple right"></span></div>
         </div>
-        <div class="notch-status-meta"><span class="notch-brand">HeyNova</span><span class="notch-state-pill" id="topNotchLabel">120+ Tools</span></div>
+        <div class="notch-status-meta"><span class="notch-brand">HeyNova</span><span class="notch-state-pill" id="topNotchLabel">152+ Tools</span></div>
       </div>
     </div>
   </div>
 
   <header class="site-header">
     <nav class="nav-shell">
-      <a href="./index.html" class="brand-link"><span class="brand-pill-icon"><span></span><span></span></span><span class="brand-name">HeyNova</span><span class="brand-ver">v1.2.3</span></a>
+      <a href="./index.html" class="brand-link">
+        <span class="brand-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 42 20" fill="none">
+            <path d="M5 13C5 9 9 9 9 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="21" y1="4" x2="21" y2="16" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="27" y1="7" x2="27" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M33 13C33 9 37 9 37 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-name">HeyNova</span>
+        <span class="brand-ver">v2.0.0</span>
+      </a>
       <div class="nav-links">
-        <a href="./index.html">Home</a>
+        <a href="./index.html">3D Showcase</a>
         <a href="./features.html" class="active">Features</a>
         <a href="./commands.html">Commands</a>
         <a href="./creator.html">Creator</a>
@@ -47,36 +60,78 @@
           <svg class="moon-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
         <button id="mobileMenuBtn" class="icon-btn mobile-menu-btn" type="button" aria-label="Open menu">&#9776;</button>
-        <a href="./download.html" class="btn btn-primary btn-sm">Download Setup</a>
+        <a href="./download.html" class="btn btn-cyan btn-sm">Download v2.0.0</a>
       </div>
     </nav>
     <div id="mobileDrawer" class="mobile-drawer">
-      <a href="./index.html">Home</a><a href="./features.html" class="active">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator (Arnav Khari)</a><a href="./download.html">Download Installer</a>
+      <a href="./index.html">3D Showcase</a><a href="./features.html" class="active">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator (Arnav Khari)</a><a href="./download.html">Download Installer</a>
     </div>
   </header>
 
   <main>
     <section class="page-hero container reveal">
-      <span class="section-tag">CAPABILITIES &amp; ARCHITECTURE</span>
-      <h1>Every Windows superpower, <span class="text-gradient">unified.</span></h1>
-      <p>From 16+ spoken languages and live Word typing to Office generation, high-level coding, network diagnostics, and total-recall memory.</p>
+      <span class="section-tag">3D ARCHITECTURE &amp; CAPABILITIES</span>
+      <h1>152+ desktop superpowers, <span class="text-gradient">layered in 3D.</span></h1>
+      <p>Inspect HeyNova's 5-layer local-first engine below &mdash; from the 60 FPS OLED Notch and Multilingual Voice pipeline to Autonomous Computer Use, Semantic RAG, and the Atomic Undo Vault.</p>
     </section>
 
-    <section class="section container" style="padding-top: 12px;">
+    <!-- Interactive 3D Exploded Architecture Stack -->
+    <section class="section container" style="padding-top: 8px;">
+      <div class="sub-3d-card reveal">
+        <div class="arch-3d-grid">
+          <div class="arch-3d-canvas-wrap">
+            <canvas id="arch3dCanvas" class="mini-3d-canvas" aria-label="Interactive 3D 5-Layer Architecture Stack"></canvas>
+            <div class="stage-hud-bottom">
+              <div class="stage-caption"><strong>Interactive Stack</strong> &mdash; Drag to orbit, click any layer to focus.</div>
+            </div>
+          </div>
+
+          <div class="arch-layer-list">
+            <button class="arch-layer-btn active" data-layer="0" type="button">
+              <span class="arch-layer-num">LAYER 01</span>
+              <span class="arch-layer-title">60 FPS Dynamic Notch &amp; Cozmo OLED</span>
+              <span class="arch-layer-desc">58 expressive eye animations, Notch/Island toggle, 9 chassis finishes, 9 outfits &amp; Stealth Teleprompter.</span>
+            </button>
+            <button class="arch-layer-btn" data-layer="1" type="button">
+              <span class="arch-layer-num">LAYER 02</span>
+              <span class="arch-layer-title">Multilingual Voice, VAD &amp; Meeting Copilot</span>
+              <span class="arch-layer-desc">16+ languages, Silero VAD, offline ONNX Parakeet ASR, Piper TTS &amp; real-time Meeting transcription.</span>
+            </button>
+            <button class="arch-layer-btn" data-layer="2" type="button">
+              <span class="arch-layer-num">LAYER 03</span>
+              <span class="arch-layer-title">Hybrid Zero-Limit AI + Second-Brain RAG</span>
+              <span class="arch-layer-desc">Local Ollama + multi-key Gemini rotation + semantic search over PC files, notes, memories &amp; clipboard.</span>
+            </button>
+            <button class="arch-layer-btn" data-layer="3" type="button">
+              <span class="arch-layer-num">LAYER 04</span>
+              <span class="arch-layer-title">152+ Tools, Computer Use &amp; Browser CDP</span>
+              <span class="arch-layer-desc">Office COM (.pptx/.xlsx/.docx), coding scaffolds, Ghost Cursor UIA clicking, Pocket Remote &amp; MCP.</span>
+            </button>
+            <button class="arch-layer-btn" data-layer="4" type="button">
+              <span class="arch-layer-num">LAYER 05</span>
+              <span class="arch-layer-title">SQLite WAL Privacy &amp; Atomic Undo Vault</span>
+              <span class="arch-layer-desc">100% local user storage in %LOCALAPPDATA%\HeyNova\ with reversible file rollbacks and automations.</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section container" style="padding-top: 10px;">
       <div class="bento-grid">
         <article class="bento-card bento-wide reveal">
           <div class="bento-badge badge-cyan">MULTILINGUAL VOICE ENGINE</div>
-          <h3>English, हिन्दी Hindi, 日本語 Japanese, Spanish &amp; 12+ more</h3>
-          <p>Speak naturally without toggling keyboards. Nova transcribes speech in native script, executes tools regardless of language, replies via offline Piper TTS or neural multilingual voices, and even supports CJK/Devanagari word-by-word typing into Microsoft Word.</p>
+          <h3>English, &#2361;&#2367;&#2344;&#2381;&#2342;&#2368; Hindi, &#26085;&#26412;&#35486; Japanese, Spanish &amp; 12+ more</h3>
+          <p>Speak naturally without toggling keyboards. Nova transcribes speech in native script, executes tools regardless of language, replies via offline Piper TTS or neural multilingual voices, and streams CJK/Devanagari/Latin text live into Microsoft Word.</p>
           <div class="pill-tags">
-            <span>Auto Language Detect</span><span>Speak in Hindi / Japanese</span><span>Multilingual Dictation</span><span>Cross-Language Translation</span>
+            <span>Auto Language Detect</span><span>Speak in Hindi / Japanese</span><span>Multilingual Dictation</span><span>Live Word Sync</span>
           </div>
         </article>
 
         <article class="bento-card reveal">
           <div class="bento-badge badge-orange">AUDIO &amp; LYRICS</div>
           <h3>Music Player + Soundscapes</h3>
-          <p>Streams music directly inside HeyNova with synced 3-line lyrics &amp; queue controls, plus procedural rain, brown, pink, and ocean noise:</p>
+          <p>Streams music directly inside HeyNova with synced 3-line lyrics &amp; 6 song-bar visualizers, plus procedural rain, brown, pink, and ocean noise:</p>
           <div class="ambient-tester">
             <button class="ambient-btn" data-sound="rain" type="button">&#127783; Rain</button>
             <button class="ambient-btn" data-sound="brown" type="button">&#127911; Brown</button>
@@ -87,63 +142,64 @@
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-violet">DEVELOPER SUITE</div>
-          <h3>Code Scaffold, Git &amp; Ports</h3>
-          <p>Generate multi-file Python/Web projects, run test commands and fix issues automatically, inspect Git diffs/commits, check TCP port PIDs, decode JWTs, and prettify clipboard JSON.</p>
+          <div class="bento-badge badge-violet">AUTONOMOUS COMPUTER USE</div>
+          <h3>Browser CDP, UIA &amp; Ghost Cursor</h3>
+          <p>Observe &rarr; Plan &rarr; Act &rarr; Verify engine operates Edge/Chrome tabs via DevTools Protocol and native apps via Windows UI Automation with a visible smooth Ghost Cursor and destructive-button guardrails.</p>
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-emerald">SYSTEM &amp; NETWORK</div>
-          <h3>Wi-Fi QR, Power Plans &amp; OCR</h3>
-          <p>Recover saved Wi-Fi passwords, generate guest Wi-Fi QR PNGs, flush DNS &amp; test ping, switch Windows Balanced/High Performance modes, and copy visible screen text with OCR.</p>
+          <div class="bento-badge badge-emerald">MEETING COPILOT &amp; RAG</div>
+          <h3>Rolling Transcripts &amp; Second Brain</h3>
+          <p>Record live loopback or mic audio for instant meeting Q&amp;A and action items, and run semantic vector search across your local folders, Notes, Memories, Chat History &amp; Clipboard.</p>
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-pink">LIFE &amp; FILES</div>
-          <h3>Expenses, Journal &amp; Cleanup</h3>
-          <p>Track expenses by voice with Excel export, keep a private daily journal, organize cluttered Downloads folders, detect SHA-256 duplicate files, and convert CSV/JSON/XLSX/Images.</p>
+          <div class="bento-badge badge-pink">POCKET REMOTE &amp; MCP</div>
+          <h3>Phone Wi-Fi Companion &amp; Outlook</h3>
+          <p>Pair your phone via QR/PIN to send voice/text commands, beam notes, or click slides remotely over local Wi-Fi, plus connect external stdio/HTTP MCP tools and Windows Outlook COM.</p>
         </article>
 
         <article class="bento-card bento-wide reveal">
           <div class="bento-badge badge-cyan">GLOBAL HOTKEYS &amp; TELEPROMPTER</div>
           <h3>Instant access from any app &amp; stealth Teleprompter</h3>
-          <p>Launch any mode without moving your hands from the keyboard, or paste a script and launch the capture-excluded notch Teleprompter invisible to screen recordings.</p>
+          <p>Trigger any mode instantly from anywhere, or launch the capture-excluded Teleprompter invisible to Zoom, OBS, and screen recordings.</p>
           <div class="hotkey-grid">
             <div class="hk-item"><kbd>Ctrl+Alt+Space</kbd><span>Ask / Command</span></div>
             <div class="hk-item"><kbd>Ctrl+Alt+D</kbd><span>Voice Dictate</span></div>
             <div class="hk-item"><kbd>Ctrl+Alt+W</kbd><span>AI Write Selection</span></div>
             <div class="hk-item"><kbd>Ctrl+Alt+K</kbd><span>Spotlight Type Bar</span></div>
+            <div class="hk-item"><kbd>Ctrl+Alt+V</kbd><span>Magic Paste</span></div>
           </div>
         </article>
 
         <article class="bento-card reveal">
           <div class="bento-badge badge-emerald">HYBRID UNLIMITED AI</div>
           <h3>Local Ollama + Multi-Key Gemini</h3>
-          <p>Automatically inspects your PC specs (RAM, disk &amp; GPU), installs Ollama models in one click, rotates multiple Gemini API keys, and falls back to offline ONNX ASR &amp; local models with full 120+ tool calling.</p>
+          <p>Automatically inspects PC specs (RAM, disk &amp; GPU), installs Ollama models in one click, rotates multiple Gemini API keys, and falls back to offline ONNX ASR with full 152+ tool calling.</p>
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-violet">5-STAGE ONBOARDING &amp; LOOK</div>
-          <h3>Live Notch Customizer &amp; Mic Studio</h3>
-          <p>60 FPS setup wizard with 7 interactive Notch demos, live <strong>Notch / Dynamic Island</strong> shape, 9 body themes, 5 eye glow colors, 6 song-bar visualizers, and a 22-bar live microphone meter.</p>
+          <div class="bento-badge badge-violet">DEVELOPER &amp; CODE SUITE</div>
+          <h3>Scaffolds, Git, Ports &amp; Undo Vault</h3>
+          <p>Generate multi-file Python/Web projects, run test commands and fix issues automatically, inspect Git diffs/commits, kill TCP port PIDs safely, and reverse edits via Atomic Undo Vault.</p>
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-pink">APEX SYSTEM &amp; BRIEFING</div>
-          <h3>Daily Briefing, Drives, Bluetooth &amp; Battery</h3>
-          <p>Get a morning Daily Briefing (tasks + reminders + weather + news), analyze multi-drive disk space, inspect Bluetooth devices &amp; Windows services, check Battery Health, and record desktop `.wav` voice memos.</p>
+          <div class="bento-badge badge-pink">APEX SYSTEM &amp; AUTOMATIONS</div>
+          <h3>Daily Briefing, Watchers &amp; Battery</h3>
+          <p>Run morning Daily Briefings, set event-driven folder/battery/schedule automations, analyze drives, inspect Bluetooth &amp; services, share Wi-Fi QR codes, and check Battery Health.</p>
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-cyan">HUB, STANDBY &amp; CUSTOM SHORTCUTS</div>
-          <h3>Searchable Hub, 13-Tile Menu &amp; Sleep</h3>
-          <p>Search Tasks, Notes, Habits, Routines, Snippets, Memories, Chat &amp; Clipboard History in HeyNova Hub, put Nova into Standby sleep until <code>"Hey Nova"</code> wakes it, or add custom voice Sites &amp; App Names.</p>
+          <div class="bento-badge badge-cyan">5-STAGE ONBOARDING &amp; HUB</div>
+          <h3>Searchable Hub &amp; Live Notch Studio</h3>
+          <p>Search Tasks, Notes, Habits, Routines, Snippets, Memories, Chat &amp; Clipboard in HeyNova Hub, customize Notch/Island looks live, or tuck into Standby sleep until <code>"Hey Nova"</code> wakes it.</p>
         </article>
 
         <article class="bento-card reveal">
-          <div class="bento-badge badge-emerald">ONE-CLICK WINDOWS APP</div>
-          <h3>Branded Native Setup &amp; Safe Upgrades</h3>
-          <p>Zero technical steps needed. Run <code>HeyNova-Setup-1.2.3.exe</code> once (built natively with VC++ CRT validation), launch from Windows Search, and upgrade anytime without losing <code>%LOCALAPPDATA%\HeyNova\</code>.</p>
+          <div class="bento-badge badge-emerald">ALL 9 OS EDITIONS</div>
+          <h3>Windows, macOS &amp; Linux Ready</h3>
+          <p>One-click <code>HeyNova-Setup-2.0.0.exe</code> (Standard, User, Lite, Portable ZIPs), Apple Silicon &amp; Intel macOS <code>.dmg</code>, and Linux <code>AppImage</code> + <code>.deb</code> builds.</p>
         </article>
       </div>
     </section>
@@ -151,11 +207,22 @@
 
   <footer class="site-footer container">
     <div class="footer-row">
-      <div class="footer-brand"><span class="brand-pill-icon"><span></span><span></span></span><span><strong>HeyNova</strong> &bull; Built by <strong>Arnav Khari</strong></span></div>
-      <div class="footer-links"><a href="./index.html">Home</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator</a><a href="./download.html">Download</a></div>
+      <div class="footer-brand">
+        <span class="brand-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 42 20" fill="none">
+            <path d="M5 13C5 9 9 9 9 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="21" y1="4" x2="21" y2="16" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="27" y1="7" x2="27" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M33 13C33 9 37 9 37 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span><strong>HeyNova</strong> &bull; Built by <strong>Arnav Khari</strong></span>
+      </div>
+      <div class="footer-links"><a href="./index.html">3D Showcase</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator</a><a href="./download.html">Download</a></div>
     </div>
   </footer>
   <div id="toast" class="toast" role="status" aria-live="polite">Copied!</div>
-  <script src="./app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

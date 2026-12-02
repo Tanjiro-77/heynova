@@ -78,13 +78,15 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 
 
 def get_pc_ai_specs() -> dict[str, object]:
-    """Read Windows physical RAM, free disk space, CPU cores, and optional NVIDIA VRAM."""
+    """Read Windows physical & available RAM, free disk space, CPU cores, VC++ runtime, and optional NVIDIA VRAM."""
     ram_gb = 0.0
+    avail_ram_gb = 0.0
     try:
         stat = _MEMORYSTATUSEX()
         stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
             ram_gb = round(stat.ullTotalPhys / (1024**3), 1)
+            avail_ram_gb = round(stat.ullAvailPhys / (1024**3), 1)
     except Exception:
         pass
 
@@ -117,14 +119,101 @@ def get_pc_ai_specs() -> dict[str, object]:
         except Exception:
             pass
 
+    vcpp_ok = Path(r"C:\Windows\System32\vcruntime140_1.dll").is_file()
     return {
         "ram_gb": ram_gb,
+        "avail_ram_gb": avail_ram_gb,
         "free_disk_gb": free_disk_gb,
         "cpu_cores": os.cpu_count() or 4,
         "gpu_name": gpu_name,
         "vram_gb": vram_gb,
+        "vcpp_ok": vcpp_ok,
         "ollama_installed": bool(find_ollama_exe()),
     }
+
+
+def _safe_ollama_env(force_cpu: bool = True) -> dict[str, str]:
+    env = os.environ.copy()
+    if force_cpu:
+        env["OLLAMA_NUM_GPU"] = "0"
+    env.setdefault("OLLAMA_FLASH_ATTENTION", "0")
+    env.setdefault("OLLAMA_MAX_LOADED_MODELS", "1")
+    env.setdefault("OLLAMA_NUM_PARALLEL", "1")
+    return env
+
+
+def restart_ollama_cpu_safe(base_url: str = "http://127.0.0.1:11434/v1") -> bool:
+    """Restart Ollama in conservative CPU-safe mode (OLLAMA_NUM_GPU=0) after a runner crash (0xe06d7363)."""
+    ollama_exe = find_ollama_exe()
+    if not ollama_exe:
+        return False
+    for proc_name in ("ollama_llama_server.exe", "ollama app.exe", "ollama.exe"):
+        try:
+            subprocess.run(
+                ["taskkill", "/IM", proc_name, "/F"],
+                capture_output=True,
+                timeout=3,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except Exception:
+            pass
+    time.sleep(0.45)
+    try:
+        subprocess.Popen(
+            [ollama_exe, "serve"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=_safe_ollama_env(force_cpu=True),
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except Exception:
+        return False
+    for _ in range(16):
+        time.sleep(0.4)
+        ok, _ = probe_openai_models(base_url, timeout_s=0.8)
+        if ok:
+            return True
+    return False
+
+
+def _is_ollama_runner_crash(status_code: int, body: str) -> bool:
+    low = (body or "").lower()
+    if any(
+        k in low
+        for k in (
+            "0xe06d7363",
+            "runner process has terminated",
+            "unable to allocate",
+            "out of memory",
+            "ggml",
+            "vulkan",
+            "cuda error",
+            "directml",
+        )
+    ):
+        return True
+    return status_code >= 500
+
+
+def diagnose_ollama_crash(model: str, raw_err: str) -> str:
+    """Turn raw Ollama 500 / 0xe06d7363 C++ runner crashes into clear diagnosis + fix."""
+    specs = get_pc_ai_specs()
+    avail = float(specs.get("avail_ram_gb") or 0.0)
+    tot = float(specs.get("ram_gb") or 0.0)
+    vcpp_ok = bool(specs.get("vcpp_ok", True))
+    low = (raw_err or "").lower()
+    if not vcpp_ok:
+        return (
+            f"Ollama runner crashed (0xe06d7363) loading {model}: missing vcruntime140_1.dll. "
+            "Install Microsoft Visual C++ 2015-2022 Redistributable (x64) and retry."
+        )
+    if "0xe06d7363" in low or "runner" in low or "allocate" in low or "memory" in low:
+        return (
+            f"Ollama runner crashed (0xe06d7363) loading '{model}' "
+            f"(free RAM: {avail:.1f}/{tot:.1f} GB). "
+            "Try closing heavy apps or switch Local Model to lighter 'qwen2.5:1.5b' and click Install Local AI."
+        )
+    return f"Local AI error for '{model}': {raw_err[:150]}"
 
 
 def recommend_ai_setup(
@@ -133,13 +222,14 @@ def recommend_ai_setup(
     """Inspect PC specs + Ollama status and return recommended AI mode and local model."""
     hw = specs or get_pc_ai_specs()
     ram_gb = float(hw.get("ram_gb") or 0.0)
+    avail_ram_gb = float(hw.get("avail_ram_gb") or 0.0)
     free_gb = float(hw.get("free_disk_gb") or 0.0)
     vram_gb = float(hw.get("vram_gb") or 0.0)
     gpu_name = str(hw.get("gpu_name") or "")
     ollama_installed = bool(hw.get("ollama_installed"))
 
     srv_label, srv_url, installed_models = detect_local_ai_server(preferred_url)
-    hw_bits = [f"{ram_gb:.1f} GB RAM", f"{free_gb:.0f} GB free"]
+    hw_bits = [f"{ram_gb:.1f} GB RAM ({avail_ram_gb:.1f} GB free)" if avail_ram_gb > 0 else f"{ram_gb:.1f} GB RAM", f"{free_gb:.0f} GB disk"]
     if gpu_name and vram_gb > 0:
         hw_bits.append(f"{gpu_name} ({vram_gb:.1f} GB VRAM)")
     hw_summary = " • ".join(hw_bits)
@@ -160,9 +250,9 @@ def recommend_ai_setup(
             "detail": "Local AI models require at least 6 GB RAM and 4 GB free disk space. Gemini keeps HeyNova fast on this laptop.",
         }
 
-    if (ram_gb >= 15.0 or vram_gb >= 6.0) and free_gb >= 8.0:
+    if (ram_gb >= 15.0 or vram_gb >= 6.0) and (avail_ram_gb == 0.0 or avail_ram_gb >= 5.2) and free_gb >= 8.0:
         rec_model, size_gb, tier = "qwen2.5:7b", 4.7, "Full Power Local AI"
-    elif ram_gb >= 7.5 and free_gb >= 5.0:
+    elif ram_gb >= 7.5 and (avail_ram_gb == 0.0 or avail_ram_gb >= 3.2) and free_gb >= 5.0:
         rec_model, size_gb, tier = "llama3.2:3b", 2.0, "Balanced Fast Local AI"
     else:
         rec_model, size_gb, tier = "qwen2.5:1.5b", 1.0, "Ultra-Light Local AI"
@@ -225,7 +315,9 @@ def probe_openai_models(
 def detect_local_ai_server(
     preferred_url: str = "",
 ) -> tuple[str | None, str | None, list[str]]:
-    """Probe preferred URL and common local AI servers (Ollama, llama-server, LM Studio)."""
+    """Probe preferred URL and common local AI servers concurrently (Ollama, llama-server, LM Studio)."""
+    from concurrent.futures import ThreadPoolExecutor
+
     candidates: list[tuple[str, str]] = []
     pref = preferred_url.strip().rstrip("/")
     if pref:
@@ -234,10 +326,15 @@ def detect_local_ai_server(
         if url != pref:
             candidates.append((label, url))
 
-    for label, url in candidates:
-        online, models = probe_openai_models(url)
-        if online:
-            return label, url, models
+    with ThreadPoolExecutor(max_workers=max(1, len(candidates))) as pool:
+        futs = [pool.submit(probe_openai_models, url, "", 0.45) for _lbl, url in candidates]
+        for (label, url), fut in zip(candidates, futs):
+            try:
+                online, models = fut.result(timeout=0.65)
+                if online:
+                    return label, url, models
+            except Exception:
+                continue
     return None, None, []
 
 
@@ -384,10 +481,13 @@ def install_ollama_and_model(
     online, existing_models = probe_openai_models("http://127.0.0.1:11434/v1", timeout_s=0.8)
     if not online:
         try:
+            specs = get_pc_ai_specs()
+            no_vram = float(specs.get("vram_gb") or 0.0) <= 0.0
             subprocess.Popen(
                 [ollama_exe, "serve"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                env=_safe_ollama_env(force_cpu=no_vram),
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
         except Exception as exc:
@@ -476,6 +576,7 @@ class LocalLLM:
         self.active_backend: str = ""
         self._proc: subprocess.Popen | None = None
         self._ollama_started = False
+        self._ollama_cpu_safe_mode = False
         self._http_lock = threading.Lock()
         self._client = httpx.Client(timeout=max(self.timeout_s, 60.0))
         self._key_cooldown_until: dict[str, float] = {}
@@ -655,6 +756,66 @@ class LocalLLM:
         self.last_error = last_err or "Gemini request failed."
         return None
 
+    def _ollama_native_chat(
+        self,
+        base_v1_url: str,
+        model: str,
+        messages: list[dict[str, object]],
+        max_tokens: int,
+        temperature: float,
+        tools: list[dict[str, object]] | None = None,
+        num_gpu: int = 0,
+        num_ctx: int = 2048,
+    ) -> tuple[dict[str, object] | None, str]:
+        """Call Ollama native /api/chat with explicit CPU/context options to bypass 0xe06d7363 GPU/VRAM crashes."""
+        root_url = base_v1_url.rstrip("/")
+        if root_url.endswith("/v1"):
+            root_url = root_url[:-3]
+        native_url = f"{root_url}/api/chat"
+        payload: dict[str, object] = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "options": {
+                "num_gpu": int(num_gpu),
+                "num_ctx": int(num_ctx),
+                "num_predict": int(max_tokens),
+                "temperature": float(temperature),
+            },
+        }
+        if tools:
+            payload["tools"] = tools
+        try:
+            with httpx.Client(timeout=max(self.timeout_s, 90.0)) as client:
+                r = client.post(native_url, json=payload)
+                if r.status_code != 200:
+                    return None, f"HTTP {r.status_code}: {r.text[:200]}"
+                data = r.json()
+                msg = data.get("message")
+                if not isinstance(msg, dict):
+                    return None, "Ollama native API returned empty message."
+                return dict(msg), ""
+        except Exception as exc:
+            return None, str(exc)
+
+    def _list_ollama_models_by_size(self, base_v1_url: str) -> list[str]:
+        root_url = base_v1_url.rstrip("/")
+        if root_url.endswith("/v1"):
+            root_url = root_url[:-3]
+        try:
+            with httpx.Client(timeout=2.0) as client:
+                r = client.get(f"{root_url}/api/tags")
+                if r.status_code != 200:
+                    return []
+                raw = (r.json() or {}).get("models") or []
+                sorted_m = sorted(
+                    [m for m in raw if isinstance(m, dict) and m.get("name")],
+                    key=lambda m: int(m.get("size") or 0),
+                )
+                return [str(m["name"]) for m in sorted_m]
+        except Exception:
+            return []
+
     def _openai_chat_completions(
         self,
         messages: list[dict[str, object]],
@@ -669,6 +830,23 @@ class LocalLLM:
             return None
 
         target_url, target_model = resolved
+        is_ollama = "11434" in target_url or not self.openai_api_key.strip()
+        if self._ollama_cpu_safe_mode and is_ollama:
+            msg_cpu, err_cpu = self._ollama_native_chat(
+                target_url,
+                target_model,
+                messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                tools=tools,
+                num_gpu=0,
+                num_ctx=2048,
+            )
+            if msg_cpu is not None:
+                self.last_error = None
+                self.active_backend = f"Local CPU-Safe ({target_model})"
+                return msg_cpu
+
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if self.openai_api_key.strip():
             headers["Authorization"] = f"Bearer {self.openai_api_key.strip()}"
@@ -682,23 +860,98 @@ class LocalLLM:
         if tools:
             payload["tools"] = tools
 
+        raw_err = ""
+        status_code = 0
         try:
             with httpx.Client(timeout=max(self.timeout_s, 60.0)) as client:
                 r = client.post(f"{target_url}/chat/completions", headers=headers, json=payload)
-                if r.status_code != 200:
-                    self.last_error = f"Local AI error ({r.status_code}): {r.text[:160]}"
-                    return None
-                data = r.json()
-                choices = data.get("choices") or []
-                if not choices:
-                    self.last_error = "Local AI returned no choices."
-                    return None
-                self.last_error = None
-                self.active_backend = f"Local ({target_model})"
-                return dict(choices[0].get("message") or {})
+                status_code = r.status_code
+                if r.status_code == 200:
+                    data = r.json()
+                    choices = data.get("choices") or []
+                    if not choices:
+                        self.last_error = "Local AI returned no choices."
+                        return None
+                    self.last_error = None
+                    self.active_backend = f"Local ({target_model})"
+                    return dict(choices[0].get("message") or {})
+                raw_err = r.text[:240]
         except Exception as exc:
-            self.last_error = f"Local AI request failed: {exc}"
+            raw_err = str(exc)
+
+        # Auto-recover from Ollama runner crashes (e.g. NTSTATUS 0xe06d7363 C++ GPU/VRAM/OOM crash)
+        if _is_ollama_runner_crash(status_code, raw_err) and is_ollama:
+            for ctx_sz in (2048, 1024):
+                msg_rec, err_rec = self._ollama_native_chat(
+                    target_url,
+                    target_model,
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    tools=tools,
+                    num_gpu=0,
+                    num_ctx=ctx_sz,
+                )
+                if msg_rec is not None:
+                    self._ollama_cpu_safe_mode = True
+                    self.last_error = None
+                    self.active_backend = f"Local CPU-Safe ({target_model})"
+                    return msg_rec
+                if err_rec:
+                    raw_err = err_rec
+
+            # Try smaller installed models (smallest file size first) if current model exhausted RAM
+            for alt_model in self._list_ollama_models_by_size(target_url):
+                if alt_model == target_model:
+                    continue
+                msg_alt, err_alt = self._ollama_native_chat(
+                    target_url,
+                    alt_model,
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    tools=tools,
+                    num_gpu=0,
+                    num_ctx=1024,
+                )
+                if msg_alt is not None:
+                    self._ollama_cpu_safe_mode = True
+                    self.model = alt_model
+                    self.last_error = None
+                    self.active_backend = f"Local Light Fallback ({alt_model})"
+                    return msg_alt
+                if err_alt:
+                    raw_err = err_alt
+
+            # Last automatic attempt: restart real local Ollama daemon in pure CPU-safe env
+            if "11434" in target_url and restart_ollama_cpu_safe(target_url):
+                msg_rs, err_rs = self._ollama_native_chat(
+                    target_url,
+                    target_model,
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    tools=tools,
+                    num_gpu=0,
+                    num_ctx=1024,
+                )
+                if msg_rs is not None:
+                    self._ollama_cpu_safe_mode = True
+                    self.last_error = None
+                    self.active_backend = f"Local CPU-Safe ({target_model})"
+                    return msg_rs
+                if err_rs:
+                    raw_err = err_rs
+
+            self.last_error = diagnose_ollama_crash(target_model, raw_err)
             return None
+
+        self.last_error = (
+            f"Local AI error ({status_code}): {raw_err[:160]}"
+            if status_code
+            else f"Local AI request failed: {raw_err[:160]}"
+        )
+        return None
 
     def openai_generate_raw(
         self,
@@ -743,6 +996,121 @@ class LocalLLM:
             return None
         text = str(msg.get("content") or "").strip()
         return text or None
+
+    def chat_stream(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        on_token: Callable[[str], None] | None = None,
+        max_tokens: int = 450,
+        history: list[dict[str, str]] | None = None,
+    ) -> str | None:
+        """Stream LLM response tokens in real time (Gemini SSE or local OpenAI/Ollama SSE)."""
+        # 1. Gemini SSE stream
+        if self.provider != "local" and self._active_gemini_keys():
+            contents: list[dict[str, object]] = []
+            for turn in history or []:
+                role = "model" if turn.get("role") == "assistant" else "user"
+                contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
+            contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+            payload: dict[str, object] = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": contents,
+                "generationConfig": {"maxOutputTokens": max_tokens},
+            }
+            for key in self._active_gemini_keys():
+                for model in self._gemini_models():
+                    url = f"{GEMINI_API_BASE}/{model}:streamGenerateContent?alt=sse"
+                    chunks: list[str] = []
+                    try:
+                        with self._client.stream(
+                            "POST",
+                            url,
+                            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                            json=payload,
+                        ) as r:
+                            if r.status_code != 200:
+                                continue
+                            for line in r.iter_lines():
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                raw_json = line[5:].strip()
+                                if raw_json == "[DONE]":
+                                    break
+                                try:
+                                    obj = json.loads(raw_json)
+                                except Exception:
+                                    continue
+                                for cand in obj.get("candidates") or []:
+                                    for part in (cand.get("content") or {}).get("parts") or []:
+                                        if isinstance(part, dict) and not part.get("thought") and part.get("text"):
+                                            tok = str(part["text"])
+                                            chunks.append(tok)
+                                            if on_token is not None:
+                                                on_token(tok)
+                        if chunks:
+                            self.active_backend = f"Gemini ({model})"
+                            self.last_error = None
+                            return "".join(chunks).strip()
+                    except Exception:
+                        continue
+
+        # 2. Local OpenAI / Ollama SSE stream
+        if self._allow_local_fallback():
+            resolved = self._resolve_local_target()
+            if resolved is not None:
+                target_url, target_model = resolved
+                headers: dict[str, str] = {"Content-Type": "application/json"}
+                if self.openai_api_key.strip():
+                    headers["Authorization"] = f"Bearer {self.openai_api_key.strip()}"
+                messages: list[dict[str, object]] = [{"role": "system", "content": system_prompt}]
+                for turn in history or []:
+                    messages.append({"role": turn.get("role", "user"), "content": turn.get("content", "")})
+                messages.append({"role": "user", "content": user_prompt})
+                chunks_loc: list[str] = []
+                try:
+                    with httpx.Client(timeout=max(self.timeout_s, 60.0)) as client:
+                        with client.stream(
+                            "POST",
+                            f"{target_url}/chat/completions",
+                            headers=headers,
+                            json={
+                                "model": target_model,
+                                "messages": messages,
+                                "temperature": 0.3,
+                                "max_tokens": max_tokens,
+                                "stream": True,
+                            },
+                        ) as r:
+                            if r.status_code == 200:
+                                for line in r.iter_lines():
+                                    if not line or not line.startswith("data:"):
+                                        continue
+                                    raw_json = line[5:].strip()
+                                    if raw_json == "[DONE]":
+                                        break
+                                    try:
+                                        obj = json.loads(raw_json)
+                                    except Exception:
+                                        continue
+                                    delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content")
+                                    if delta:
+                                        tok = str(delta)
+                                        chunks_loc.append(tok)
+                                        if on_token is not None:
+                                            on_token(tok)
+                                if chunks_loc:
+                                    self.active_backend = f"Local ({target_model})"
+                                    self.last_error = None
+                                    return "".join(chunks_loc).strip()
+                except Exception:
+                    pass
+
+        # 3. Seamless non-stream fallback
+        full = self.chat(system_prompt, user_prompt, max_tokens=max_tokens, history=history)
+        if full and on_token is not None:
+            on_token(full)
+        return full
 
     def transcribe_audio(
         self, audio_f32: np.ndarray, sample_rate: int = 16000, language: str = "auto"
@@ -880,10 +1248,13 @@ class LocalLLM:
             return False
         self._ollama_started = True
         try:
+            specs = get_pc_ai_specs()
+            no_vram = float(specs.get("vram_gb") or 0.0) <= 0.0
             subprocess.Popen(
                 [ollama_exe, "serve"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                env=_safe_ollama_env(force_cpu=no_vram),
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
             time.sleep(0.9)

@@ -1,4 +1,16 @@
-// Interactive Multi-Page Logic for HeyNova Flagship Showcase Website
+/**
+ * HeyNova Multi-Page 3D Interactive Controller
+ * Connects Three.js 3D stages with the sticky Dynamic Notch, Look Customizer,
+ * Voice -> Word Live Simulator, Web Audio Soundscapes, and Page Explorers.
+ */
+
+import {
+  initBg3D,
+  initHero3D,
+  initArch3D,
+  initCreator3D,
+  initDownload3D,
+} from "./3d-showcase.js";
 
 (() => {
   "use strict";
@@ -17,37 +29,63 @@
   const wordOutput = $("#wordOutput");
   const wordSyncBadge = $("#wordSyncBadge");
   const toastEl = $("#toast");
+  const heroStatePill = $("#heroStatePill");
+  const heroStageCaption = $("#heroStageCaption");
 
   const STATE_META = {
     idle: {
       badge: "Tracking Cursor",
       title: "HeyNova",
-      sub: "Move your cursor — watch the eyes follow you.",
+      sub: "Move your cursor — watch the Cozmo OLED eyes follow you.",
+      caption: "<strong>OLED Cursor Tracking</strong> — Drag to orbit 360°, or move your pointer to guide Nova's eyes.",
     },
     listening: {
       badge: "Listening...",
       title: "Listening cleanly",
-      sub: "7-bar voice wave responds live as you speak.",
+      sub: "Silero VAD + 16-language voice spectrum responds live.",
+      caption: "<strong>Listening Wave</strong> — Silero VAD detects speech start & end with sub-second response.",
     },
     thinking: {
       badge: "Thinking...",
-      title: "Working on it",
-      sub: "Expressive thinking curve + floating thought orbs.",
+      title: "Hybrid AI Routing",
+      sub: "Local Ollama + Multi-Key Gemini + Semantic RAG Brain.",
+      caption: "<strong>Thinking Orbs</strong> — Routing across 152+ PC, Office, Browser & Dev tools.",
     },
     speaking: {
       badge: "Speaking...",
       title: "Speaking aloud",
-      sub: "Crystal-clear voice + lip-synced animated mouth.",
+      sub: "Crystal-clear Piper / Neural TTS + lip-synced mouth.",
+      caption: "<strong>Speaking Mode</strong> — Real-time voice playback synchronized with Microsoft Word typing.",
     },
     music: {
       badge: "Now Playing",
       title: "Music + Synced Lyrics",
       sub: "Control playback and sing along right inside the notch.",
+      caption: "<strong>Live Music Card</strong> — Album backdrop, visualizer bars, and synced 3-line lyrics.",
     },
     focus: {
       badge: "Focus 25m",
       title: "Focus Timer Active",
-      sub: "Distraction-free Pomodoro countdown ring.",
+      sub: "Distraction-free Pomodoro ring + procedural soundscapes.",
+      caption: "<strong>Focus Ring</strong> — Circular Pomodoro timer paired with zero-MP3 ambient audio.",
+    },
+    love: {
+      badge: "Loved ♥",
+      title: "Happy Nova!",
+      sub: "Scrub your cursor across the notch anytime to pet Nova.",
+      caption: "<strong>Heart Eyes</strong> — Expressive OLED emotion + particle burst triggered!",
+    },
+    celebrate: {
+      badge: "Celebrate ✨",
+      title: "Task Completed!",
+      sub: "58 built-in Cozmo/OLED animations react to every action.",
+      caption: "<strong>Celebration Mode</strong> — Crescent happy eyes with 3D neon particles.",
+    },
+    singing: {
+      badge: "Singing ♪",
+      title: "Vibing Along",
+      sub: "Dancing eyes & rhythmic voice bars while music plays.",
+      caption: "<strong>Singing Mode</strong> — Crescent musical eyes synced to active audio playback.",
     },
   };
 
@@ -60,7 +98,7 @@
     toastEl.textContent = msg;
     toastEl.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2000);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
   }
 
   function copyText(text, toastMsg = "Copied to clipboard!") {
@@ -87,7 +125,10 @@
     document.body.removeChild(ta);
   }
 
-  // 0. Mobile Nav Drawer & Portrait Monogram Fallback
+  // 0. Initialize 3D Ambient Starfield Background across all pages
+  initBg3D($("#bg3dCanvas"));
+
+  // Mobile Menu Drawer & Portrait Fallback
   const mobileMenuBtn = $("#mobileMenuBtn");
   const mobileDrawer = $("#mobileDrawer");
   if (mobileMenuBtn && mobileDrawer) {
@@ -102,7 +143,7 @@
     if (img.complete && img.naturalWidth === 0) markMissing();
   });
 
-  // 1. Live Clock inside Notch Mockup
+  // 1. Live Clock inside Bloom Laptop Mockup
   function updateClock() {
     if (!mockClock) return;
     const now = new Date();
@@ -114,7 +155,7 @@
   updateClock();
   setInterval(updateClock, 20000);
 
-  // 2. Real-Time Cursor Eye Tracking across ALL pages
+  // 2. Cursor Eye Tracking & Sticky Notch Petting Gesture
   function trackEyesFor(faceEl, clientX, clientY, maxX, maxY) {
     if (!faceEl) return;
     const rect = faceEl.getBoundingClientRect();
@@ -127,28 +168,97 @@
   }
 
   window.addEventListener("mousemove", (ev) => {
-    trackEyesFor(topFace, ev.clientX, ev.clientY, 4.5, 2.8);
-    trackEyesFor(screenFace, ev.clientX, ev.clientY, 5.2, 3.2);
+    trackEyesFor(topFace, ev.clientX, ev.clientY, 4.6, 2.8);
+    trackEyesFor(screenFace, ev.clientX, ev.clientY, 5.4, 3.2);
   }, { passive: true });
 
-  // 3. Notch State Switcher
+  // Petting Easter Egg on Sticky Top Notch (mirrors heynova/pill.py)
+  if (liveNotch) {
+    let lastX = null;
+    let lastDir = 0;
+    let flips = 0;
+    let winStart = 0;
+    let petCooldownUntil = 0;
+    liveNotch.addEventListener("mousemove", (ev) => {
+      const now = performance.now();
+      if (now < petCooldownUntil) return;
+      if (lastX !== null) {
+        const dx = ev.clientX - lastX;
+        if (Math.abs(dx) >= 5) {
+          const dir = dx > 0 ? 1 : -1;
+          if (now - winStart > 1300) {
+            winStart = now;
+            flips = 0;
+          }
+          if (lastDir !== 0 && dir !== lastDir) {
+            flips += 1;
+            if (flips >= 4) {
+              flips = 0;
+              petCooldownUntil = now + 2600;
+              setShowcaseMode("love");
+              showToast("Nova loves the head-pats! ♥");
+            }
+          }
+          lastDir = dir;
+          lastX = ev.clientX;
+        }
+      } else {
+        lastX = ev.clientX;
+        winStart = now;
+      }
+    });
+  }
+
+  // 3. 3D Perspective Card Tilt & Specular Cursor Spotlight
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reducedMotion) {
+    $$(".bento-card, .tilt-3d").forEach((card) => {
+      card.addEventListener("mousemove", (ev) => {
+        const r = card.getBoundingClientRect();
+        const px = (ev.clientX - r.left) / Math.max(1, r.width);
+        const py = (ev.clientY - r.top) / Math.max(1, r.height);
+        card.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+        card.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
+        const rx = (0.5 - py) * 5.2;
+        const ry = (px - 0.5) * 6.2;
+        card.style.setProperty("--rx", `${rx.toFixed(2)}deg`);
+        card.style.setProperty("--ry", `${ry.toFixed(2)}deg`);
+      });
+      card.addEventListener("mouseleave", () => {
+        card.style.setProperty("--rx", "0deg");
+        card.style.setProperty("--ry", "0deg");
+      });
+    });
+  }
+
+  // 4. Hero 3D Stage & Bidirectional State Synchronization
+  const hero3D = initHero3D($("#hero3dCanvas"));
+
   function setShowcaseMode(mode) {
     currentMode = mode;
     const meta = STATE_META[mode] || STATE_META.idle;
-    const faceState = mode === "music" || mode === "focus" ? "idle" : mode;
+    const topState = ["music", "focus", "celebrate", "singing"].includes(mode)
+      ? (mode === "singing" ? "speaking" : "idle")
+      : mode;
 
-    if (liveNotch) liveNotch.setAttribute("data-state", faceState);
+    if (liveNotch) liveNotch.setAttribute("data-state", topState);
     if (topNotchLabel) topNotchLabel.textContent = meta.badge;
-    if (screenNotch) screenNotch.setAttribute("data-state", mode);
+    if (heroStatePill) heroStatePill.textContent = meta.badge;
+    if (heroStageCaption) heroStageCaption.innerHTML = meta.caption;
+
+    const screenState = ["love", "celebrate", "singing"].includes(mode) ? "speaking" : mode;
+    if (screenNotch) screenNotch.setAttribute("data-state", screenState);
     if (screenTitle) screenTitle.textContent = meta.title;
     if (screenSub) screenSub.textContent = meta.sub;
 
-    $$(".mode-btn").forEach((btn) => {
+    if (hero3D) hero3D.setMode(mode);
+
+    $$(".mode-btn, .studio-mode-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.mode === mode);
     });
   }
 
-  $$(".mode-btn").forEach((btn) => {
+  $$(".mode-btn, .studio-mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       stopWordDemo();
       setShowcaseMode(btn.dataset.mode || "idle");
@@ -156,7 +266,7 @@
   });
 
   if (liveNotch) {
-    const cycleOrder = ["idle", "listening", "thinking", "speaking"];
+    const cycleOrder = ["idle", "listening", "thinking", "speaking", "love"];
     liveNotch.addEventListener("click", () => {
       stopWordDemo();
       const idx = cycleOrder.indexOf(currentMode);
@@ -164,7 +274,49 @@
     });
   }
 
-  // 4. Interactive Voice -> Microsoft Word Live Typing Simulator (Prompts + Multilingual!)
+  // Hero 3D Look Customizer (Shape, Body Color, Eye Color, Outfits, Camera Presets)
+  $$(".shape-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const shape = btn.dataset.shape || "notch";
+      $$(".shape-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      hero3D?.setShape(shape);
+    });
+  });
+
+  $$(".body-swatch").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const col = btn.dataset.color || "#000000";
+      $$(".body-swatch").forEach((b) => b.classList.toggle("active", b === btn));
+      hero3D?.setBodyColor(col);
+    });
+  });
+
+  $$(".eye-swatch").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const col = btn.dataset.color || "#22E8FF";
+      $$(".eye-swatch").forEach((b) => b.classList.toggle("active", b === btn));
+      document.documentElement.style.setProperty("--eye-glow", col);
+      hero3D?.setEyeColor(col);
+    });
+  });
+
+  $$(".outfit-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const outfit = btn.dataset.outfit || "none";
+      $$(".outfit-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      hero3D?.setOutfit(outfit);
+    });
+  });
+
+  $$(".cam-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = btn.dataset.cam || "hero";
+      $$(".cam-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      hero3D?.setCameraPreset(preset);
+    });
+  });
+
+  // 5. Interactive Voice -> Microsoft Word Live Typing Simulator
   const WORD_DEMOS = {
     ai: {
       prompt: "Explain AI in simple words and write these lines in Word",
@@ -243,7 +395,7 @@
     wordDemoTimerIds.push(setTimeout(() => {
       setShowcaseMode("thinking");
       if (wordSyncBadge) wordSyncBadge.textContent = "Thinking...";
-    }, 900));
+    }, 850));
 
     wordDemoTimerIds.push(setTimeout(() => {
       setShowcaseMode("speaking");
@@ -268,7 +420,7 @@
         const pause = /[.!?।。]$/.test(tok) ? 160 : /[,;:、]$/.test(tok) ? 105 : 68;
         elapsed += Math.min(240, 38 + tok.length * 13 + pause * 0.4);
       });
-    }, 1850));
+    }, 1750));
   }
 
   $$(".demo-prompt-btn").forEach((btn) => {
@@ -282,7 +434,7 @@
     });
   });
 
-  // 5. Real Web Audio Procedural Soundscape Tester
+  // 6. Real Web Audio Procedural Soundscape Tester
   let audioCtx = null;
   let activeSoundNodes = null;
   const ambientStatus = $("#ambientStatus");
@@ -378,7 +530,94 @@
     });
   });
 
-  // 6. Searchable Command Explorer (commands.html)
+  // 7. Features Page: 3D Architecture Stack Switcher
+  const arch3D = initArch3D($("#arch3dCanvas"));
+  $$(".arch-layer-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.layer || 0);
+      $$(".arch-layer-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      arch3D?.setLayer(idx);
+    });
+  });
+
+  // 8. Creator & Download 3D Modules
+  initCreator3D($("#creator3dCanvas"));
+  const download3D = initDownload3D($("#download3dCanvas"));
+
+  const OS_DATA = {
+    windows: {
+      tag: "WINDOWS 10 & 11 (5 PACKAGES)",
+      title: "HeyNova-Setup-2.0.0.exe",
+      desc: "Branded one-click Inno Setup installer with zero Python or terminal steps. Upgrades replace binaries cleanly while preserving %LOCALAPPDATA%\\HeyNova\\ completely intact.",
+      items: [
+        "✓ Standard, User (no-admin), Lite & Portable ZIP editions",
+        "✓ 5-stage interactive setup with live 3D-feel Notch Look studio",
+        "✓ Real-time 22-bar microphone level check & voice test",
+        "✓ PC hardware scan for 1-click Local Ollama or Gemini AI",
+        "✓ Press Win → HeyNova or Ctrl+Alt+Space anytime",
+      ],
+      actionsHtml: `
+        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.0/HeyNova-Setup-2.0.0.exe" download>
+          <span>Download HeyNova-Setup-2.0.0.exe</span>
+        </a>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.0/HeyNova-User-Setup-2.0.0.exe" download>User Setup (No Admin)</a>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.0/HeyNova-Lite-Setup-2.0.0.exe" download>Lite Setup</a>
+      `,
+    },
+    macos: {
+      tag: "MACOS APPLE SILICON & INTEL",
+      title: "HeyNova-2.0.0-macOS.dmg",
+      desc: "Native macOS app bundle compiled via GitHub Actions for both Apple Silicon (arm64) and Intel (x64) Macs with full Dynamic Notch HUD & PortAudio voice capture.",
+      items: [
+        "✓ Dedicated arm64 (M1–M4) & x86_64 Intel DMG builds",
+        "✓ Native MacBook notch alignment & floating Island mode",
+        "✓ Full Local Ollama + Gemini + Multilingual voice support",
+        "✓ Drag to Applications and launch from Spotlight",
+      ],
+      actionsHtml: `
+        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/tag/heynova_v2.0.0" target="_blank" rel="noopener noreferrer">
+          <span>View Release Builds on GitHub &nearr;</span>
+        </a>
+      `,
+    },
+    linux: {
+      tag: "LINUX X64 (APPIMAGE & DEB)",
+      title: "HeyNova-2.0.0-x86_64.AppImage / .deb",
+      desc: "Portable AppImage and Ubuntu/Debian .deb installers built for modern Linux desktops with Qt XCB + PortAudio audio pipeline.",
+      items: [
+        "✓ Universal AppImage + native .deb desktop package",
+        "✓ Full 152+ tool engine, Coding Copilot & Semantic RAG",
+        "✓ Local SQLite memory stored safely in ~/.local/share/HeyNova",
+        "✓ Pocket Remote QR pairing & MCP stdio/HTTP connectors",
+      ],
+      actionsHtml: `
+        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/tag/heynova_v2.0.0" target="_blank" rel="noopener noreferrer">
+          <span>View Release Builds on GitHub &nearr;</span>
+        </a>
+      `,
+    },
+  };
+
+  $$(".os-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const os = tab.dataset.os || "windows";
+      $$(".os-tab").forEach((t) => t.classList.toggle("active", t === tab));
+      download3D?.setOS(os);
+      const d = OS_DATA[os];
+      if (!d) return;
+      if ($("#osTag")) $("#osTag").textContent = d.tag;
+      if ($("#osTitle")) $("#osTitle").textContent = d.title;
+      if ($("#osDesc")) $("#osDesc").textContent = d.desc;
+      if ($("#osChecklist")) {
+        $("#osChecklist").innerHTML = d.items.map((x) => `<li>${x}</li>`).join("");
+      }
+      if ($("#osDownloadActions") && d.actionsHtml) {
+        $("#osDownloadActions").innerHTML = d.actionsHtml;
+      }
+    });
+  });
+
+  // 9. Searchable Command Encyclopedia (commands.html)
   const COMMANDS = [
     { cat: "multi", label: "Multilingual", phrase: "Speak in Hindi", desc: "Switches Nova live to Hindi voice & replies (works for 16+ languages)" },
     { cat: "multi", label: "Multilingual", phrase: "Speak in Japanese", desc: "Switches Nova live to Japanese 日本語 speech & recognition" },
@@ -390,8 +629,14 @@
     { cat: "office", label: "Office & Files", phrase: "Create an Excel monthly budget with SUM formulas", desc: "Creates multi-sheet .xlsx with live Excel formulas" },
     { cat: "office", label: "Office & Files", phrase: "Create a Word document on healthy morning habits", desc: "Builds styled .docx reports natively" },
     { cat: "office", label: "Office & Files", phrase: "Screenshots to PDF", desc: "Combines Desktop/folder screenshots into a clean multi-page PDF" },
-    { cat: "office", label: "Office & Files", phrase: "Organize my Downloads folder", desc: "Sorts clutter into Images, Docs, Code, Audio, Archives" },
-    { cat: "coding", label: "Coding & Dev", phrase: "Build a Python FastAPI app on Desktop and run tests", desc: "Scaffolds modular files and verifies execution" },
+    { cat: "office", label: "Office & Files", phrase: "Organize my Downloads folder", desc: "Sorts clutter into Images, Docs, Code, Audio, Archives (reversible in Undo Vault)" },
+    { cat: "auto", label: "Computer Use & CDP", phrase: "Open Chrome and read the active tab", desc: "Uses Browser DevTools Protocol (CDP) to inspect live DOM & multi-tab context" },
+    { cat: "auto", label: "Computer Use & CDP", phrase: "Click the Submit button on screen", desc: "Uses Windows UI Automation + Ghost Cursor with destructive-action guardrails" },
+    { cat: "auto", label: "Computer Use & CDP", phrase: "Automate: watch Downloads and sort PDFs", desc: "Creates event-driven folder watchers & scheduled automations" },
+    { cat: "rag", label: "Meeting & RAG", phrase: "Start Meeting Copilot", desc: "Live rolling meeting/lecture transcription with instant Q&A & action items" },
+    { cat: "rag", label: "Meeting & RAG", phrase: "Search my Second Brain for project notes", desc: "Semantic RAG search across local PC files, Notes, Memories & Clipboard" },
+    { cat: "rag", label: "Meeting & RAG", phrase: "Open Pocket Remote", desc: "Launches QR/PIN paired mobile Wi-Fi remote for commands & slide clicker" },
+    { cat: "coding", label: "Coding & Dev", phrase: "Build a Python FastAPI app on Desktop and run tests", desc: "Scaffolds modular files and verifies execution automatically" },
     { cat: "coding", label: "Coding & Dev", phrase: "Check what is running on port 8000", desc: "Inspects owning PID & Windows process name (with confirmed kill)" },
     { cat: "coding", label: "Coding & Dev", phrase: "Check github.com", desc: "Tests website availability, HTTP status & latency (or REST APIs)" },
     { cat: "coding", label: "Coding & Dev", phrase: "Format JSON", desc: "Prettifies and validates JSON on clipboard" },
@@ -407,13 +652,14 @@
     { cat: "apex", label: "Apex & Briefing", phrase: "Battery health", desc: "Reports battery capacity, cycle wear & AC charging status" },
     { cat: "apex", label: "Apex & Briefing", phrase: "Extract screen colors", desc: "Captures dominant HEX color palette from screen or image" },
     { cat: "apex", label: "Apex & Briefing", phrase: "Record voice memo for 6 seconds", desc: "Saves a crisp .wav voice memo straight to your Desktop" },
-    { cat: "music", label: "Music & Focus", phrase: "Play Blinding Lights", desc: "Streams direct inside HeyNova with synced lyrics" },
+    { cat: "music", label: "Music & Focus", phrase: "Play Blinding Lights", desc: "Streams direct inside HeyNova with synced 3-line lyrics" },
     { cat: "music", label: "Music & Focus", phrase: "Play rain sounds", desc: "Synthesizes procedural rain / brown / pink / ocean audio" },
     { cat: "music", label: "Music & Focus", phrase: "Start a 25 minute focus session", desc: "Launches animated circular countdown in notch" },
-    { cat: "daily", label: "Memory & Life", phrase: "Remember that my favorite language is Python", desc: "Stores facts permanently in local SQLite memory" },
-    { cat: "daily", label: "Memory & Life", phrase: "I spent 450 on coffee", desc: "Logs spending locally & exports monthly Excel reports" },
-    { cat: "daily", label: "Memory & Life", phrase: "Set an alarm for 7:30 am", desc: "Schedules clock alarm or 20-20-20 eye break reminder" },
-    { cat: "daily", label: "Memory & Life", phrase: "Go to standby", desc: "Tucks Nova quietly into sleep until you say \"Hey Nova\"" },
+    { cat: "daily", label: "Memory & Undo", phrase: "Remember that my favorite language is Python", desc: "Stores facts permanently in local SQLite WAL memory" },
+    { cat: "daily", label: "Memory & Undo", phrase: "Undo my last file cleanup", desc: "Rolls back batch renames & file edits safely from Undo Vault" },
+    { cat: "daily", label: "Memory & Undo", phrase: "I spent 450 on coffee", desc: "Logs spending locally & exports monthly Excel reports" },
+    { cat: "daily", label: "Memory & Undo", phrase: "Set an alarm for 7:30 am", desc: "Schedules clock alarm or 20-20-20 eye break reminder" },
+    { cat: "daily", label: "Memory & Undo", phrase: "Go to standby", desc: "Tucks Nova quietly into sleep until you say \"Hey Nova\"" },
   ];
 
   const commandsGrid = $("#commandsGrid");
@@ -431,7 +677,7 @@
 
     commandsGrid.innerHTML = "";
     if (!list.length) {
-      commandsGrid.innerHTML = `<div class="cmd-card"><span class="cmd-cat">No Match</span><span class="cmd-phrase">Try searching "hindi", "word", "excel", or "wifi"</span></div>`;
+      commandsGrid.innerHTML = `<div class="cmd-card"><span class="cmd-cat">No Match</span><span class="cmd-phrase">Try searching "hindi", "word", "pocket", "rag", or "wifi"</span></div>`;
       return;
     }
 
@@ -440,11 +686,19 @@
       btn.type = "button";
       btn.className = "cmd-card";
       btn.innerHTML = `
-        <span class="cmd-cat">${item.label}</span>
+        <div class="cmd-card-top">
+          <span class="cmd-cat">${item.label}</span>
+          <span class="cmd-copy-tag">Click to copy</span>
+        </div>
         <span class="cmd-phrase">&ldquo;${item.phrase}&rdquo;</span>
         <span class="cmd-desc">${item.desc}</span>
       `;
-      btn.addEventListener("click", () => copyText(item.phrase, `Copied: "${item.phrase.slice(0, 38)}..."`));
+      btn.addEventListener("click", () => {
+        copyText(item.phrase, `Copied: "${item.phrase.slice(0, 38)}..."`);
+        setShowcaseMode("listening");
+        setTimeout(() => setShowcaseMode("speaking"), 550);
+        setTimeout(() => setShowcaseMode("idle"), 1500);
+      });
       commandsGrid.appendChild(btn);
     });
   }
@@ -457,11 +711,18 @@
     });
   });
 
-  if (cmdSearch) cmdSearch.addEventListener("input", renderCommands);
+  if (cmdSearch) {
+    cmdSearch.addEventListener("input", renderCommands);
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key === "/" && document.activeElement !== cmdSearch) {
+        ev.preventDefault();
+        cmdSearch.focus();
+      }
+    });
+  }
   renderCommands();
 
-  // 7. FAQ Accordion & Theme Toggle
-
+  // 10. FAQ Accordion & Theme Toggle
   $$(".faq-q").forEach((btn) => {
     btn.addEventListener("click", () => {
       const item = btn.closest(".faq-item");
@@ -482,7 +743,80 @@
     });
   }
 
-  // 8. Smooth Scroll Reveal Observer
+  // 11. Launch Film Cinema Player & Scene Chapters
+  const showcaseVideo = $("#showcaseVideo");
+  const videoPlayOverlay = $("#videoPlayOverlay");
+  const videoFullscreenBtn = $("#videoFullscreenBtn");
+  const videoStatusPill = $("#videoStatusPill");
+  const chapterBtns = $$(".chapter-btn");
+
+  if (showcaseVideo) {
+    let pendingSeek = null;
+
+    const startPlayback = () => {
+      videoPlayOverlay?.classList.add("hidden");
+      showcaseVideo.play().catch(() => {});
+    };
+
+    showcaseVideo.addEventListener("loadedmetadata", () => {
+      if (pendingSeek !== null) {
+        showcaseVideo.currentTime = pendingSeek;
+        pendingSeek = null;
+      }
+    });
+
+    videoPlayOverlay?.addEventListener("click", startPlayback);
+
+    showcaseVideo.addEventListener("play", () => {
+      videoPlayOverlay?.classList.add("hidden");
+      if (videoStatusPill) videoStatusPill.textContent = "Playing • 60 FPS";
+    });
+
+    showcaseVideo.addEventListener("pause", () => {
+      if (videoStatusPill && !showcaseVideo.ended) {
+        videoStatusPill.textContent = "Paused • 60 FPS";
+      }
+    });
+
+    showcaseVideo.addEventListener("ended", () => {
+      videoPlayOverlay?.classList.remove("hidden");
+      if (videoStatusPill) videoStatusPill.textContent = "Replay • 0:30";
+    });
+
+    showcaseVideo.addEventListener("timeupdate", () => {
+      const t = showcaseVideo.currentTime || 0;
+      let activeBtn = chapterBtns[0];
+      chapterBtns.forEach((btn) => {
+        const mark = Number(btn.dataset.time || 0);
+        if (t >= mark - 0.15) activeBtn = btn;
+      });
+      chapterBtns.forEach((btn) => btn.classList.toggle("active", btn === activeBtn));
+    });
+
+    chapterBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetTime = Number(btn.dataset.time || 0);
+        if (showcaseVideo.readyState >= 1) {
+          showcaseVideo.currentTime = targetTime;
+        } else {
+          pendingSeek = targetTime;
+        }
+        chapterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        startPlayback();
+      });
+    });
+
+    videoFullscreenBtn?.addEventListener("click", () => {
+      const vp = $("#cinemaViewport") || showcaseVideo;
+      if (vp.requestFullscreen) {
+        vp.requestFullscreen().catch(() => {});
+      } else if (showcaseVideo.webkitEnterFullscreen) {
+        showcaseVideo.webkitEnterFullscreen();
+      }
+    });
+  }
+
+  // 12. Smooth Scroll Reveal Observer
   const io = new IntersectionObserver(
     (entries) => {
       entries.forEach((entry) => {
@@ -492,7 +826,7 @@
         }
       });
     },
-    { threshold: 0.08 }
+    { threshold: 0.06 }
   );
   $$(".reveal").forEach((el) => io.observe(el));
 })();

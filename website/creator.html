@@ -4,19 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Arnav Khari — Creator &amp; Developer of HeyNova</title>
-  <meta name="description" content="Meet Arnav Khari, the creator and lead developer of HeyNova — the free, local-first, multilingual Windows AI notch assistant." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23050609'/%3E%3Crect x='20' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3Crect x='36' y='21' width='8' height='22' rx='4' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+  <meta name="description" content="Meet Arnav Khari, the creator and lead developer of HeyNova — the free, local-first, multilingual 3D-inspired AI notch assistant for Windows, macOS, and Linux." />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-page="creator">
+  <canvas id="bg3dCanvas" class="bg-canvas-3d" aria-hidden="true"></canvas>
   <div class="bg-aurora" aria-hidden="true"><div class="aurora-orb orb-1"></div><div class="aurora-orb orb-2"></div></div>
   <div class="bg-grid" aria-hidden="true"></div>
 
   <div class="top-notch-dock">
-    <div id="liveNotch" class="live-notch" data-state="idle">
+    <div id="liveNotch" class="live-notch" data-state="idle" title="Click to cycle states or scrub cursor to pet Nova">
       <div class="notch-content">
         <div class="nova-face" id="topFace">
           <div class="nova-aura"></div>
@@ -33,9 +34,21 @@
 
   <header class="site-header">
     <nav class="nav-shell">
-      <a href="./index.html" class="brand-link"><span class="brand-pill-icon"><span></span><span></span></span><span class="brand-name">HeyNova</span><span class="brand-ver">v1.2.3</span></a>
+      <a href="./index.html" class="brand-link">
+        <span class="brand-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 42 20" fill="none">
+            <path d="M5 13C5 9 9 9 9 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="21" y1="4" x2="21" y2="16" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="27" y1="7" x2="27" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M33 13C33 9 37 9 37 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-name">HeyNova</span>
+        <span class="brand-ver">v2.0.0</span>
+      </a>
       <div class="nav-links">
-        <a href="./index.html">Home</a>
+        <a href="./index.html">3D Showcase</a>
         <a href="./features.html">Features</a>
         <a href="./commands.html">Commands</a>
         <a href="./creator.html" class="active">Creator</a>
@@ -47,11 +60,11 @@
           <svg class="moon-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
         <button id="mobileMenuBtn" class="icon-btn mobile-menu-btn" type="button" aria-label="Open menu">&#9776;</button>
-        <a href="./download.html" class="btn btn-primary btn-sm">Download Setup</a>
+        <a href="./download.html" class="btn btn-cyan btn-sm">Download v2.0.0</a>
       </div>
     </nav>
     <div id="mobileDrawer" class="mobile-drawer">
-      <a href="./index.html">Home</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html" class="active">Creator (Arnav Khari)</a><a href="./download.html">Download Installer</a>
+      <a href="./index.html">3D Showcase</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html" class="active">Creator (Arnav Khari)</a><a href="./download.html">Download Installer</a>
     </div>
   </header>
 
@@ -59,17 +72,17 @@
     <section class="page-hero container reveal">
       <span class="section-tag">MEET THE DEVELOPER</span>
       <h1>Built by <span class="text-gradient">Arnav Khari.</span></h1>
-      <p>Software builder, AI systems tinkerer, and designer behind HeyNova for Windows.</p>
+      <p>Software builder, AI systems architect, and designer behind HeyNova for Windows, macOS &amp; Linux.</p>
     </section>
 
     <section class="section container" style="padding-top: 8px;">
-      <div class="creator-card reveal">
+      <div class="creator-card tilt-3d reveal">
         <div class="creator-portrait-wrap">
           <div class="creator-portrait-inner" id="creatorPortraitBox">
             <img class="creator-photo" src="./assets/developer-photo.png" alt="Arnav Khari — Creator of HeyNova" data-fallback-target="creatorPortraitBox" />
             <div class="creator-monogram">
               <span class="monogram-letters">AK</span>
-              <span class="monogram-note">Drop portrait photo at<br /><code>website/assets/developer-photo.png</code></span>
+              <span class="monogram-note">Arnav Khari</span>
             </div>
           </div>
         </div>
@@ -77,14 +90,34 @@
           <span class="creator-role">CREATOR, ARCHITECT &amp; LEAD DEVELOPER</span>
           <h2>Arnav Khari</h2>
           <p class="creator-quote">
-            &ldquo;Windows deserves a flagship voice and AI interface that feels alive in your notch, respects your privacy by keeping every memory and task locally on your drive, speaks multiple languages naturally, and actually gets real desktop work done &mdash; from PowerPoint decks and Excel spreadsheets to live Word typing and full code scaffolding.&rdquo;
+            &ldquo;Desktop computers deserve a flagship voice and AI interface that feels genuinely alive in your notch, respects your privacy by keeping every memory and task locally on your drive, speaks 16+ languages naturally, and automates real desktop work &mdash; from PowerPoint decks and Excel spreadsheets to live Word typing, Browser CDP, Meeting Copilot, and full code scaffolding.&rdquo;
           </p>
           <div class="pill-tags">
             <span>Python &amp; PySide6</span>
-            <span>Win32 &amp; Office COM</span>
-            <span>Piper &amp; Neural TTS</span>
-            <span>Multilingual Voice AI</span>
-            <span>SQLite Local Memory</span>
+            <span>Cozmo 60 FPS OLED</span>
+            <span>Win32, COM &amp; UIA</span>
+            <span>Hybrid Ollama + Gemini</span>
+            <span>Piper &amp; ONNX ASR</span>
+            <span>SQLite WAL + RAG</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3D Engineering Constellation -->
+    <section class="section container" style="padding-top: 12px;">
+      <div class="sub-3d-card reveal">
+        <div class="arch-3d-grid">
+          <div class="arch-3d-canvas-wrap">
+            <canvas id="creator3dCanvas" class="mini-3d-canvas" aria-label="3D Engineering Stack Constellation"></canvas>
+          </div>
+          <div class="arch-layer-list">
+            <span class="section-tag" style="margin-bottom: 4px;">CORE ENGINEERING STACK</span>
+            <h3 style="margin: 0 0 8px; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 1.4rem;">One cohesive AI engine, six core pillars.</h3>
+            <p style="margin: 0 0 12px; color: #94a3b8; font-size: 0.94rem;">Every module in HeyNova &mdash; from the 60 FPS QPainter Cozmo OLED face and Silero VAD audio capture to the 152-tool agent loop, Semantic RAG Brain, and Atomic Undo Vault &mdash; was engineered to run fast and reliably without cloud lock-in.</p>
+            <div class="pill-tags" style="margin-top: 0;">
+              <span>60 FPS QPainter UI</span><span>152 Agent Tools</span><span>58 OLED Expressions</span><span>Cross-Platform CI</span>
+            </div>
           </div>
         </div>
       </div>
@@ -94,24 +127,29 @@
       <div class="section-head reveal">
         <span class="section-tag">BUILDING HEYNOVA</span>
         <h2>Engineering Milestones</h2>
-        <p>How HeyNova evolved into a full OS-level desktop assistant.</p>
+        <p>How HeyNova evolved into a cross-platform OS-level AI companion.</p>
       </div>
 
       <div class="timeline-grid">
-        <div class="timeline-item reveal">
+        <div class="timeline-item tilt-3d reveal">
           <span class="timeline-step">PHASE 01 &bull; NOTCH &amp; VOICE</span>
-          <h4>Dynamic Island UI &amp; Crystal Voice</h4>
-          <p>Built a 60 FPS concave-ear top notch with cursor-tracking eyes, expressive thinking orbs, animated speaking mouth, and zero-glitch float32 sounddevice TTS playback.</p>
+          <h4>Cozmo OLED &amp; Crystal Voice</h4>
+          <p>Built a 60 FPS concave-ear top notch with cursor-tracking glowing OLED eyes, 58 expressive emotions, petting gesture, and zero-glitch sounddevice TTS playback.</p>
         </div>
-        <div class="timeline-item reveal">
+        <div class="timeline-item tilt-3d reveal">
           <span class="timeline-step">PHASE 02 &bull; OFFICE &amp; CODE</span>
           <h4>PowerPoint, Excel, Word &amp; Dev</h4>
-          <p>Engineered native 16:9 PowerPoint decks, formula-driven Excel workbooks, multi-file project scaffolding with test verification, and live voice-synced Microsoft Word writing.</p>
+          <p>Engineered native 16:9 PowerPoint decks, formula-driven Excel workbooks, multi-file project scaffolding with test verification, and live voice-synced Microsoft Word typing.</p>
         </div>
-        <div class="timeline-item reveal">
-          <span class="timeline-step">PHASE 03 &bull; HYBRID AI &amp; ONBOARDING</span>
-          <h4>16+ Languages, Local Ollama &amp; 5-Stage Setup</h4>
-          <p>Added Hybrid Zero-Limit AI (local Ollama + multi-key Gemini + ONNX ASR), 120+ Apex/Office/Dev tools, Searchable HeyNova Hub, and a 60 FPS interactive onboarding wizard with live Notch Look &amp; mic testing.</p>
+        <div class="timeline-item tilt-3d reveal">
+          <span class="timeline-step">PHASE 03 &bull; HYBRID AI &amp; SETUP</span>
+          <h4>16+ Languages &amp; 5-Stage Setup</h4>
+          <p>Added Hybrid Zero-Limit AI (local Ollama + multi-key Gemini + ONNX ASR), searchable HeyNova Hub, and a 60 FPS onboarding wizard with live Notch Look &amp; 22-bar mic meter.</p>
+        </div>
+        <div class="timeline-item tilt-3d reveal">
+          <span class="timeline-step">PHASE 04 &bull; AUTONOMY &amp; 9 BUILDS</span>
+          <h4>Computer Use, RAG &amp; Pocket Remote</h4>
+          <p>Shipped Ghost Cursor + Browser CDP, Meeting Copilot, Second-Brain Semantic RAG, Atomic Undo Vault, Phone QR Pocket Remote, MCP connectors, and Windows/macOS/Linux builds.</p>
         </div>
       </div>
     </section>
@@ -119,11 +157,22 @@
 
   <footer class="site-footer container">
     <div class="footer-row">
-      <div class="footer-brand"><span class="brand-pill-icon"><span></span><span></span></span><span><strong>HeyNova</strong> &bull; Created by <strong>Arnav Khari</strong></span></div>
-      <div class="footer-links"><a href="./index.html">Home</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator</a><a href="./download.html">Download</a></div>
+      <div class="footer-brand">
+        <span class="brand-pill-icon" aria-hidden="true">
+          <svg viewBox="0 0 42 20" fill="none">
+            <path d="M5 13C5 9 9 9 9 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="21" y1="4" x2="21" y2="16" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="27" y1="7" x2="27" y2="13" stroke="#22E8FF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M33 13C33 9 37 9 37 13" stroke="#22E8FF" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span><strong>HeyNova</strong> &bull; Built by <strong>Arnav Khari</strong></span>
+      </div>
+      <div class="footer-links"><a href="./index.html">3D Showcase</a><a href="./features.html">Features</a><a href="./commands.html">Commands</a><a href="./creator.html">Creator</a><a href="./download.html">Download</a></div>
     </div>
   </footer>
   <div id="toast" class="toast" role="status" aria-live="polite">Copied!</div>
-  <script src="./app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

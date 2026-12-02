@@ -114,7 +114,7 @@ def run_mcp_stdio() -> int:
             result = {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "heynova", "version": "1.2.3"},
+                "serverInfo": {"name": "heynova", "version": "2.0.0"},
             }
         elif method == "tools/list":
             result = {"tools": TOOLS}
