@@ -7,12 +7,13 @@
 **The expressive, multilingual 3D-inspired AI desktop assistant that lives in your notch.**
 
 [![Version](https://img.shields.io/badge/version-v2.0.0-22e8ff?style=for-the-badge)](https://github.com/Tanjiro-77/heynova)
+[![Website](https://img.shields.io/badge/website-heynova--website.vercel.app-000000?style=for-the-badge&logo=vercel)](https://heynova-website.vercel.app/)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%E2%80%A2%20macOS%20%E2%80%A2%20Linux-0ea5e9?style=for-the-badge)](#installation--all-9-editions)
 [![Tools](https://img.shields.io/badge/tools-152%2B%20OS%20%26%20Office%20Tools-818cf8?style=for-the-badge)](#what-makes-v200-special)
 [![Languages](https://img.shields.io/badge/languages-16%2B%20Supported-a855f7?style=for-the-badge)](#multilingual-voice--live-word-sync)
 [![Privacy](https://img.shields.io/badge/privacy-100%25%20Local%20Storage-10b981?style=for-the-badge)](#local-first-privacy)
 
-Built by **[Arnav Khari](#creator)**
+**[Live 3D Website](https://heynova-website.vercel.app/)** &bull; Built by **[Arnav Khari](#creator)**
 
 </div>
 
@@ -121,6 +122,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -Native
 ---
 
 ## 3D Showcase Website (`website/`)
+
+Live at **[https://heynova-website.vercel.app/](https://heynova-website.vercel.app/)**
 
 The [`website/`](./website) directory is a 5-page **Three.js WebGL 3D** product showcase (`index.html`, `features.html`, `commands.html`, `creator.html`, `download.html`):
 * **Interactive 3D Notch & Dynamic Island Stage:** Drag to orbit 360&deg;, customize 9 chassis finishes, 8 eye glow colors, 6 3D outfits, 9 live states, and cursor-tracking Cozmo OLED eyes.
