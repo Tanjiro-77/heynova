@@ -557,11 +557,11 @@ import {
         "✓ Press Win → HeyNova or Ctrl+Alt+Space anytime",
       ],
       actionsHtml: `
-        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.0/HeyNova-Setup-2.0.0.exe" download>
+        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.1/HeyNova-Setup-2.0.0.exe" download>
           <span>Download HeyNova-Setup-2.0.0.exe</span>
         </a>
-        <a class="btn btn-ghost btn-sm" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.0/HeyNova-User-Setup-2.0.0.exe" download>User Setup (No Admin)</a>
-        <a class="btn btn-ghost btn-sm" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.0/HeyNova-Lite-Setup-2.0.0.exe" download>Lite Setup</a>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.1/HeyNova-User-Setup-2.0.0.exe" download>User Setup (No Admin)</a>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/Tanjiro-77/heynova/releases/download/heynova_v2.0.1/HeyNova-Lite-Setup-2.0.0.exe" download>Lite Setup</a>
       `,
     },
     macos: {
@@ -575,7 +575,7 @@ import {
         "✓ Drag to Applications and launch from Spotlight",
       ],
       actionsHtml: `
-        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/tag/heynova_v2.0.0" target="_blank" rel="noopener noreferrer">
+        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/tag/heynova_v2.0.1" target="_blank" rel="noopener noreferrer">
           <span>View Release Builds on GitHub &nearr;</span>
         </a>
       `,
@@ -591,7 +591,7 @@ import {
         "✓ Pocket Remote QR pairing & MCP stdio/HTTP connectors",
       ],
       actionsHtml: `
-        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/tag/heynova_v2.0.0" target="_blank" rel="noopener noreferrer">
+        <a class="btn btn-cyan btn-lg" href="https://github.com/Tanjiro-77/heynova/releases/tag/heynova_v2.0.1" target="_blank" rel="noopener noreferrer">
           <span>View Release Builds on GitHub &nearr;</span>
         </a>
       `,
