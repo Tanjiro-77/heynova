@@ -257,8 +257,13 @@ def empty_recycle_bin(confirm_cb=None) -> dict[str, object]:
     ):
         return {"ok": False, "error": "Cancelled by user."}
     try:
+        from ctypes import wintypes
+
+        s32 = ctypes.WinDLL("shell32", use_last_error=True)
+        s32.SHEmptyRecycleBinW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.DWORD]
+        s32.SHEmptyRecycleBinW.restype = ctypes.c_long
         # Flags: SHERB_NOCONFIRMATION (1) | SHERB_NOPROGRESSUI (2) | SHERB_NOSOUND (4)
-        rc = ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x07)
+        rc = s32.SHEmptyRecycleBinW(None, None, 0x07)
         rc_u32 = rc & 0xFFFFFFFF
         if rc_u32 not in (0, 0x8000FFFF):
             return {"ok": False, "error": f"SHEmptyRecycleBinW failed (0x{rc_u32:08X})."}

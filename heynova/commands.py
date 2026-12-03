@@ -12,7 +12,7 @@ import urllib.parse
 import webbrowser
 from dataclasses import dataclass
 
-from heynova import apex_tools, beast_tools, browser_cdp, coding_tools, deep_research, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools, word_live
+from heynova import apex_tools, beast_tools, browser_cdp, canvas_studio, coding_tools, deep_research, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools, updater, word_live
 from heynova.agent import NovaAgent
 from heynova.llm import LocalLLM
 from heynova.rag_brain import get_semantic_brain
@@ -191,11 +191,17 @@ class CommandRouter:
         cdp_port: int = 9222,
         rag_folders: list[str] | None = None,
         cfg=None,
+        xray_cb=None,
+        teach_cb=None,
+        jarvis_cb=None,
     ) -> None:
         self.store = store
         self.voice = voice
         self.llm = llm
         self.cfg = cfg
+        self.xray_cb = xray_cb
+        self.teach_cb = teach_cb
+        self.jarvis_cb = jarvis_cb
         self.teleprompter_cb = teleprompter_cb
         self.media_monitor = media_monitor
         self.music_player = music_player
@@ -232,6 +238,9 @@ class CommandRouter:
             cdp_port=cdp_port,
             rag_folders=self.rag_folders,
             cfg=cfg,
+            xray_cb=xray_cb,
+            teach_cb=teach_cb,
+            jarvis_cb=jarvis_cb,
         )
         self._active_routines: set[str] = set()
         self._chat_history: list[dict[str, str]] = self._load_persistent_history()
@@ -1900,6 +1909,50 @@ class CommandRouter:
                 msg = f"Completed cited Deep Research on '{topic}' ({len(res_dr.get('sources') or [])} sources). Saved to {res_dr.get('file_path')}."
                 self._speak_with_emote(msg, "idea", min_ms=4200)
                 return CommandResult(True, msg)
+
+        # 7c. Speak It Into Existence (Instant HTML5 Desktop App + Shortcut + Standalone Window)
+        m_app_speak = re.match(
+            r"^(?:build|create|make|speak(?:\s+into\s+existence)?)\s+(?:me\s+)?(?:an?\s+)?(?:interactive\s+|neon\s+)?(?:desktop\s+)?(?:app|tool|widget|tracker|timer|calculator|dashboard)(?:\s+(?:for|on|to|called|named)\s+(.+)|(.+))?$",
+            low,
+        )
+        if m_app_speak and ("desktop" in low or "widget" in low or "tracker" in low or "timer" in low or "calculator" in low or "app" in low or "speak into existence" in low) and "install" not in low[:10]:
+            pid = getattr(self.cfg, "active_project_id", None) if self.cfg is not None else None
+            res_app = canvas_studio.speak_app_into_existence(
+                self.llm, raw, store=self.store, project_id=pid, launch_now=True
+            )
+            if res_app.get("ok"):
+                msg = f"Built and launched standalone app '{res_app['title']}' on your desktop!"
+                self._speak_with_emote(msg, "celebrate", min_ms=4200)
+                return CommandResult(True, msg)
+
+        # 7d. X-Ray Vision HUD / Teach-Me Spotlight / Jarvis Live Call
+        if re.search(r"\b(?:x-?ray|scan)\s+(?:my\s+)?screen\b", low):
+            if self.xray_cb is not None:
+                self.xray_cb(raw)
+                return CommandResult(True, "Scanning screen with X-Ray Vision HUD...")
+        m_teach = re.match(r"^(?:teach\s+me(?:\s+how\s+to)?|show\s+me\s+step\s+by\s+step(?:\s+how\s+to)?)\s+(.+)$", low)
+        if m_teach and self.teach_cb is not None:
+            goal = m_teach.group(1).strip()
+            self.teach_cb(goal)
+            return CommandResult(True, f"Launching Teach-Me Spotlight for: {goal}")
+        if any(p in low for p in ("start jarvis", "jarvis live", "jarvis mode", "live call with nova", "end jarvis", "stop jarvis")):
+            if self.jarvis_cb is not None:
+                stop_req = ("end" in low or "stop" in low)
+                self.jarvis_cb(not stop_req)
+                return CommandResult(True, "Stopped Jarvis Live Call." if stop_req else "Connecting Jarvis Live Call...")
+
+        if any(p in low for p in ("check for updates", "check updates", "update heynova", "any update available")):
+            res_u = updater.check_for_updates()
+            if not res_u.ok:
+                msg = f"Could not check for updates right now: {res_u.error}"
+                self.voice.speak_text(msg)
+                return CommandResult(False, msg)
+            if res_u.has_update:
+                msg = f"HeyNova version {res_u.latest_version} is available! Open System Check or Tray to install."
+            else:
+                msg = f"You are already on the latest HeyNova version {res_u.current_version}."
+            self.voice.speak_text(msg)
+            return CommandResult(True, msg)
 
         # 8. Agentic PC + File Control & Conversational AI (Gemini + Local Unlimited fallback)
         memories = [m.fact for m in self.store.list_memories(limit=150)]

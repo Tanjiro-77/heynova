@@ -73,6 +73,8 @@ class HotkeyConfig:
     write: str = "Ctrl+Alt+W"
     type_bar: str = "Ctrl+Alt+K"
     magic_paste: str = "Ctrl+Alt+V"
+    xray_hud: str = "Ctrl+Alt+X"
+    jarvis_call: str = "Ctrl+Alt+J"
 
 
 @dataclass
@@ -135,6 +137,7 @@ class HeyNovaConfig:
     gemini_fallback_keys: list[str] = field(default_factory=list)
     gemini_model: str = "gemini-3.5-flash-lite"
     streaming_replies: bool = True
+    show_text_replies: bool = False
     live_visual_actions: bool = True
     browser_cdp_port: int = 9222
     rag_folders: list[str] = field(default_factory=list)
@@ -142,6 +145,8 @@ class HeyNovaConfig:
     pocket_remote_enabled: bool = False
     pocket_remote_port: int = 8766
     pocket_remote_pin: str = ""
+    auto_check_updates: bool = True
+    auto_update_last_checked_ts: float = 0.0
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
 
     @classmethod

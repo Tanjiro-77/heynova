@@ -1567,6 +1567,32 @@ TOOL_DECLARATIONS = [
             },
         },
     },
+    {
+        "name": "speak_app_into_existence",
+        "description": "Synthesize a full working interactive desktop HTML5/CSS/JS app from natural language, save to Canvas, install a Windows Desktop shortcut, and launch it in its own standalone window.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"description": {"type": "STRING"}},
+            "required": ["description"],
+        },
+    },
+    {
+        "name": "open_xray_screen_hud",
+        "description": "Activate HeyNova X-Ray Vision HUD to scan the user's screen and float translucent glass callout annotations (bugs, Excel formulas, translations, action buttons) right over the active window.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"focus_goal": {"type": "STRING"}},
+        },
+    },
+    {
+        "name": "teach_me_step_by_step",
+        "description": "Launch Cinematic Teach-Me Spotlight Coach showing interactive dimmed circular step-by-step highlights guiding the user through any Windows app.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"goal": {"type": "STRING"}},
+            "required": ["goal"],
+        },
+    },
 ]
 
 
@@ -1590,10 +1616,16 @@ class NovaAgent:
         cdp_port: int = 9222,
         rag_folders: list[str] | None = None,
         cfg=None,
+        xray_cb=None,
+        teach_cb=None,
+        jarvis_cb=None,
     ) -> None:
         self.llm = llm
         self.store = store
         self.cfg = cfg
+        self.xray_cb = xray_cb
+        self.teach_cb = teach_cb
+        self.jarvis_cb = jarvis_cb
         self.confirm_cb = confirm_cb
         self.music_player = music_player
         self.focus_cb = focus_cb
@@ -2448,6 +2480,26 @@ class NovaAgent:
                     changed["reasoning_effort"] = re_val
             self.cfg.save()
             return {"ok": True, "updated": changed}
+        if name == "speak_app_into_existence":
+            pid = getattr(self.cfg, "active_project_id", None) if self.cfg is not None else None
+            return canvas_studio.speak_app_into_existence(
+                self.llm,
+                str(args.get("description", "")),
+                store=self.store,
+                project_id=pid,
+                launch_now=True,
+            )
+        if name == "open_xray_screen_hud":
+            if self.xray_cb is not None:
+                self.xray_cb(str(args.get("focus_goal", "")))
+                return {"ok": True, "message": "Launched X-Ray Vision HUD on screen."}
+            return {"ok": False, "error": "X-Ray HUD callback unavailable."}
+        if name == "teach_me_step_by_step":
+            goal = str(args.get("goal", "")).strip()
+            if self.teach_cb is not None and goal:
+                self.teach_cb(goal)
+                return {"ok": True, "message": f"Started Teach-Me spotlight walkthrough for: {goal}"}
+            return {"ok": False, "error": "Teach-Me callback unavailable or goal empty."}
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     def run(

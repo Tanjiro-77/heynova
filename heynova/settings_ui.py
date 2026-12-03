@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -44,6 +44,8 @@ from heynova.theme import (
     get_theme_tokens,
     make_card,
 )
+from heynova.tray import _load_tray_icon  # noqa: F401
+from heynova.updater import UpdateDialog, check_for_updates
 from heynova.vad import download_silero_vad, find_silero_vad_path
 from heynova.voice import VoicePlayer
 
@@ -544,12 +546,16 @@ class SettingsDialog(QDialog):
         self.idle_tuck_tog = IOSToggle(cfg.idle_tuck_line)
         self.fullscreen_hide_tog = IOSToggle(cfg.hide_in_fullscreen)
         self.streaming_tog = IOSToggle(cfg.streaming_replies)
+        self.show_text_replies_tog = IOSToggle(getattr(cfg, "show_text_replies", False))
         self.visual_actions_tog = IOSToggle(cfg.live_visual_actions)
+        self.auto_updates_tog = IOSToggle(getattr(cfg, "auto_check_updates", True))
         for label_txt, tog in (
             ("Auto-tuck into slim top line:", self.idle_tuck_tog),
             ("Step aside in fullscreen apps:", self.fullscreen_hide_tog),
+            ("Show answer text card in Notch:", self.show_text_replies_tog),
             ("Stream replies live in Notch:", self.streaming_tog),
             ("Live Ghost Cursor & typing preview:", self.visual_actions_tog),
+            ("Check for updates automatically:", self.auto_updates_tog),
         ):
             r = QHBoxLayout()
             r.addStretch()
@@ -980,7 +986,9 @@ class SettingsDialog(QDialog):
         self.cfg.idle_tuck_line = self.idle_tuck_tog.isChecked()
         self.cfg.hide_in_fullscreen = self.fullscreen_hide_tog.isChecked()
         self.cfg.streaming_replies = self.streaming_tog.isChecked()
+        self.cfg.show_text_replies = self.show_text_replies_tog.isChecked()
         self.cfg.live_visual_actions = self.visual_actions_tog.isChecked()
+        self.cfg.auto_check_updates = self.auto_updates_tog.isChecked()
         try:
             self.cfg.browser_cdp_port = int(self.cdp_port_edit.text().strip() or "9222")
         except ValueError:
@@ -1019,6 +1027,8 @@ class SettingsDialog(QDialog):
 
 class SystemCheckDialog(QDialog):
     """Theme-aware diagnostics dialog with live status badges and Silero VAD downloader."""
+
+    _upd_sig = Signal(object)
 
     def __init__(
         self,
@@ -1065,6 +1075,12 @@ class SystemCheckDialog(QDialog):
         self.dl_vad_btn.setObjectName("SoftBtn")
         self.dl_vad_btn.clicked.connect(self._download_vad)
         self.btn_row.addWidget(self.dl_vad_btn)
+
+        self.upd_btn = QPushButton("Check for Updates")
+        self.upd_btn.setObjectName("SoftBtn")
+        self.upd_btn.clicked.connect(self._check_updates)
+        self.btn_row.addWidget(self.upd_btn)
+        self._upd_sig.connect(self._on_update_checked)
 
         recheck_btn = QPushButton("Re-check")
         recheck_btn.clicked.connect(self._populate_checks)
@@ -1144,3 +1160,21 @@ class SystemCheckDialog(QDialog):
             self.dl_vad_btn.setEnabled(True)
             self.dl_vad_btn.setText("Retry VAD Download")
             QMessageBox.warning(self, "VAD Download Failed", f"Could not download Silero VAD:\n{exc}")
+
+    def _check_updates(self) -> None:
+        import threading
+
+        self.upd_btn.setEnabled(False)
+        self.upd_btn.setText("Checking...")
+        threading.Thread(target=lambda: self._upd_sig.emit(check_for_updates()), daemon=True).start()
+
+    def _on_update_checked(self, res) -> None:
+        self.upd_btn.setEnabled(True)
+        self.upd_btn.setText("Check for Updates")
+        if not res.ok:
+            QMessageBox.warning(self, "Update Check Failed", f"Could not check GitHub Releases:\n{res.error}")
+            return
+        if res.has_update:
+            UpdateDialog(res, parent=self).exec()
+        else:
+            QMessageBox.information(self, "HeyNova is Up to Date", f"You are running the latest version (v{APP_VERSION}).")

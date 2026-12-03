@@ -78,12 +78,18 @@ def _ps_quote(text: str) -> str:
 
 def _foreground_hwnd_excluding_self() -> int:
     try:
-        user32 = ctypes.windll.user32
-        hwnd = int(user32.GetForegroundWindow())
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        hwnd = int(user32.GetForegroundWindow() or 0)
         if hwnd <= 0:
             return 0
         buf = ctypes.create_unicode_buffer(256)
-        user32.GetWindowTextW(hwnd, buf, 256)
+        user32.GetWindowTextW(wintypes.HWND(hwnd), buf, 256)
         title = buf.value.strip().lower()
         if title in {"heynova", "heynova hub", "heynova preferences"}:
             return 0
@@ -97,7 +103,12 @@ def find_ui_elements(hwnd: int = 0, limit: int = 120) -> tuple[bool, list[UIElem
     target_hwnd = hwnd or _foreground_hwnd_excluding_self()
     if target_hwnd <= 0:
         try:
-            target_hwnd = int(ctypes.windll.user32.GetForegroundWindow())
+            from ctypes import wintypes
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetForegroundWindow.argtypes = []
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            target_hwnd = int(user32.GetForegroundWindow() or 0)
         except Exception:
             target_hwnd = 0
     if target_hwnd <= 0:

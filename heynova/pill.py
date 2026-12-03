@@ -8,6 +8,7 @@ import html
 import math
 import random
 import re
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -2227,9 +2228,9 @@ class _MenuGridTile(QAbstractButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = float(self.width()), float(self.height())
         if self._hovered:
-            p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
-            p.setBrush(QColor(255, 255, 255, 22))
-            p.drawRoundedRect(QRectF(2, 1, w - 4, h - 2), 10, 10)
+            p.setPen(QPen(QColor(56, 189, 248, 105) if not self.danger else QColor(248, 113, 113, 120), 1.15))
+            p.setBrush(QColor(255, 255, 255, 26))
+            p.drawRoundedRect(QRectF(2, 1, w - 4, h - 2), 11, 11)
 
         fg = QColor("#F87171") if self.danger else QColor("#F4F4F5")
         cx, cy = w / 2.0, 18.0
@@ -2327,6 +2328,18 @@ class _MenuGridTile(QAbstractButton):
             p.drawLine(QPointF(cx, cy - 4.6), QPointF(cx, cy + 4.6))
             p.drawLine(QPointF(cx - 4.0, cy - 1.5), QPointF(cx - 1.5, cy - 1.5))
             p.drawLine(QPointF(cx + 1.5, cy + 1.2), QPointF(cx + 4.2, cy + 1.2))
+        elif aid == "xray":
+            p.drawRoundedRect(QRectF(cx - 6.0, cy - 4.8, 12.0, 9.6), 2.0, 2.0)
+            p.drawEllipse(QPointF(cx - 1.0, cy), 2.8, 2.8)
+            p.drawLine(QPointF(cx + 1.2, cy + 1.8), QPointF(cx + 4.4, cy + 4.4))
+        elif aid == "jarvis":
+            p.setBrush(QColor("#22D3EE"))
+            p.drawEllipse(QPointF(cx, cy), 4.2, 4.2)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), 6.2, 6.2)
+        elif aid == "teach":
+            p.drawEllipse(QPointF(cx, cy - 1.0), 4.6, 4.6)
+            p.drawLine(QPointF(cx - 2.0, cy + 4.8), QPointF(cx + 2.0, cy + 4.8))
         elif aid == "meeting":
             p.drawRoundedRect(QRectF(cx - 6.0, cy - 4.5, 12.0, 8.6), 2.2, 2.2)
             p.setBrush(QColor("#34D399"))
@@ -2412,6 +2425,9 @@ class NotchLookMenuPanel(QFrame):
         grid_items = [
             ("dashboard", "Hub", False),
             ("canvas", "Canvas Studio", False),
+            ("xray", "X-Ray HUD", False),
+            ("jarvis", "Jarvis Live", False),
+            ("teach", "Teach Me", False),
             ("history", "History", False),
             ("new_chat", "New chat", False),
             ("clipboard", "Magic Paste", False),
@@ -2419,6 +2435,7 @@ class NotchLookMenuPanel(QFrame):
             ("teleprompter", "Teleprompter", False),
             ("capabilities", "What Nova can do", False),
             ("sites", "Your sites", False),
+            ("apps", "App names", False),
             ("guide", "Guide", False),
             ("check", "System check", False),
             ("privacy", "Privacy", False),
@@ -2701,6 +2718,9 @@ class FloatingPill(QWidget):
     exit_requested = Signal()
     teleprompter_requested = Signal()
     canvas_requested = Signal()
+    xray_requested = Signal()
+    jarvis_call_requested = Signal()
+    teach_me_requested = Signal()
     clipboard_requested = Signal()
     meeting_requested = Signal()
     pocket_requested = Signal()
@@ -2720,8 +2740,10 @@ class FloatingPill(QWidget):
         pos: tuple[int, int] | None = None,
         idle_tuck: bool = True,
         look: dict[str, str] | None = None,
+        show_text_replies: bool = False,
     ) -> None:
         super().__init__()
+        self._show_text_replies = bool(show_text_replies)
         self._drag_offset: QPoint | None = None
         self._active_mode = "idle"
         self._badge_state = "idle"
@@ -2881,8 +2903,8 @@ class FloatingPill(QWidget):
 
         self._status_pill = QFrame()
         self._status_pill.setStyleSheet(
-            "QFrame { background-color: rgba(255, 255, 255, 10); "
-            "border: 1px solid rgba(255, 255, 255, 20); border-radius: 10px; }"
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(255,255,255,14), stop:1 rgba(56,189,248,14)); "
+            "border: 1px solid rgba(255, 255, 255, 28); border-radius: 11px; }"
         )
         sp_l = QHBoxLayout(self._status_pill)
         sp_l.setContentsMargins(9, 3, 9, 3)
@@ -2911,11 +2933,11 @@ class FloatingPill(QWidget):
         qa_row.setSpacing(5)
         qa_row.addStretch(1)
         qa_css = (
-            "QPushButton { background: rgba(255, 255, 255, 11); color: #E4E4E7; "
-            "border: 1px solid rgba(255, 255, 255, 22); border-radius: 10px; "
-            "padding: 4px 10px; font-size: 10.5px; font-weight: 600; } "
-            "QPushButton:hover { background: rgba(255, 255, 255, 26); color: #FFFFFF; "
-            "border-color: rgba(56, 189, 248, 140); }"
+            "QPushButton { background: rgba(255, 255, 255, 14); color: #F1F5F9; "
+            "border: 1px solid rgba(255, 255, 255, 28); border-radius: 11px; "
+            "padding: 4px 11px; font-size: 10.5px; font-weight: 600; } "
+            "QPushButton:hover { background: rgba(56, 189, 248, 42); color: #FFFFFF; "
+            "border-color: rgba(56, 189, 248, 175); }"
         )
         self._qa_btns: list[QPushButton] = []
         self._qa_actions: list[Callable[[], None]] = []
@@ -2932,8 +2954,8 @@ class FloatingPill(QWidget):
         self.set_foreground_context("general", "")
 
         inner_card_css = (
-            "QFrame#NotchCard { background-color: rgba(255, 255, 255, 10); "
-            "border: 1px solid rgba(255, 255, 255, 22); border-radius: 15px; }"
+            "QFrame#NotchCard { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,15), stop:1 rgba(255,255,255,8)); "
+            "border: 1px solid rgba(255, 255, 255, 28); border-radius: 16px; }"
         )
 
         # --- Inline Spotlight Type Bar ---
@@ -2963,9 +2985,9 @@ class FloatingPill(QWidget):
         tb_send.setCursor(Qt.CursorShape.PointingHandCursor)
         tb_send.clicked.connect(self._submit_text_bar)
         tb_send.setStyleSheet(
-            "QPushButton { background: #FFFFFF; color: #09090B; border: none; "
-            "border-radius: 10px; padding: 5px 13px; font-size: 11px; font-weight: 700; } "
-            "QPushButton:hover { background: #E4E4E7; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #38BDF8, stop:1 #6366F1); color: #FFFFFF; border: none; "
+            "border-radius: 10px; padding: 5px 14px; font-size: 11px; font-weight: 700; } "
+            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7DD3FC, stop:1 #818CF8); }"
         )
         tb_l.addWidget(cmd_glyph)
         tb_l.addWidget(self.text_input, stretch=1)
@@ -3525,6 +3547,12 @@ class FloatingPill(QWidget):
             self.teleprompter_requested.emit()
         elif action_id == "canvas":
             self.canvas_requested.emit()
+        elif action_id == "xray":
+            self.xray_requested.emit()
+        elif action_id == "jarvis":
+            self.jarvis_call_requested.emit()
+        elif action_id == "teach":
+            self.teach_me_requested.emit()
         elif action_id == "history":
             self.history_requested.emit()
         elif action_id == "capabilities":
@@ -3574,6 +3602,12 @@ class FloatingPill(QWidget):
         self._pill_opacity = max(0.30, min(1.0, float(opacity)))
         self.update()
 
+    def set_show_text_replies(self, enabled: bool) -> None:
+        self._show_text_replies = bool(enabled)
+        if not self._show_text_replies and self.drawer.isVisible():
+            self.drawer.setVisible(False)
+            self._sync_notch_layout(animate=False)
+
     def _now_str(self) -> str:
         return dt.datetime.now().strftime("%a %d %b %H:%M")
 
@@ -3596,9 +3630,16 @@ class FloatingPill(QWidget):
         )
 
     def _ensure_topmost(self) -> None:
+        if sys.platform != "win32":
+            return
         try:
+            from ctypes import wintypes
+
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            u32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+            u32.SetWindowPos.restype = wintypes.BOOL
             # HWND_TOPMOST = -1, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-            ctypes.windll.user32.SetWindowPos(int(self.winId()), -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010)
+            u32.SetWindowPos(wintypes.HWND(int(self.winId())), wintypes.HWND(-1), 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010)
         except Exception:
             pass
 
@@ -3826,23 +3867,31 @@ class FloatingPill(QWidget):
         base_col = QColor(self._notch_color)
         base_col.setAlpha(alpha_i)
         top_col = QColor(
-            min(255, base_col.red() + 14),
-            min(255, base_col.green() + 14),
-            min(255, base_col.blue() + 18),
+            min(255, base_col.red() + 20),
+            min(255, base_col.green() + 22),
+            min(255, base_col.blue() + 28),
+            alpha_i,
+        )
+        mid_col = QColor(
+            min(255, base_col.red() + 6),
+            min(255, base_col.green() + 8),
+            min(255, base_col.blue() + 12),
             alpha_i,
         )
         surf_grad = QLinearGradient(0, 0, 0, nh)
         surf_grad.setColorAt(0.0, top_col)
-        surf_grad.setColorAt(0.45, base_col)
+        surf_grad.setColorAt(0.28, mid_col)
         surf_grad.setColorAt(1.0, base_col)
         p.setBrush(surf_grad)
         rim_pen = {
-            "listening": QPen(QColor(249, 115, 22, 185), 1.45),
-            "thinking": QPen(QColor(167, 139, 250, 185), 1.45),
-            "speaking": QPen(QColor(56, 189, 248, 175), 1.45),
-        }.get(self._badge_state, QPen(QColor(255, 255, 255, 36 if self._hovered or self._pinned_open or self.menu_panel.isVisible() else 0), 1.1))
+            "listening": QPen(QColor(249, 115, 22, 200), 1.65),
+            "thinking": QPen(QColor(167, 139, 250, 200), 1.65),
+            "speaking": QPen(QColor(56, 189, 248, 195), 1.65),
+        }.get(self._badge_state, QPen(QColor(255, 255, 255, 48 if self._hovered or self._pinned_open or self.menu_panel.isVisible() else 0), 1.15))
         active_emo = self.tucked_eyes._active_emotion()
-        if active_emo:
+        if self._drag_hover:
+            rim_pen = QPen(QColor(34, 211, 238, 235), 2.1)
+        elif active_emo:
             if active_emo == "dancing":
                 hue = int((self.tucked_eyes._phase * 52.0) % 360)
                 ec_rim = QColor.fromHsv(hue, 220, 255, 210)
@@ -4053,6 +4102,8 @@ class FloatingPill(QWidget):
         self.reply_scroll.setFixedHeight(max(26, min(210, content_h + 8)))
 
     def stream_reply_start(self) -> None:
+        if not self._show_text_replies:
+            return
         self._streaming_buf = ""
         self._hide_card_timer.stop()
         self._apply_reply_text("...")
@@ -4061,6 +4112,8 @@ class FloatingPill(QWidget):
         self._sync_notch_layout()
 
     def stream_reply_chunk(self, delta: str) -> None:
+        if not self._show_text_replies:
+            return
         self._streaming_buf += delta
         self._apply_reply_text(self._streaming_buf)
         sb = self.reply_scroll.verticalScrollBar()
@@ -4070,6 +4123,8 @@ class FloatingPill(QWidget):
             self._sync_notch_layout()
 
     def stream_reply_finish(self, duration_ms: int = 9000) -> None:
+        if not self._show_text_replies:
+            return
         if duration_ms > 0:
             if self._hovered or self._pinned_open:
                 self._reply_hide_pending = True
@@ -4078,6 +4133,12 @@ class FloatingPill(QWidget):
         self._sync_notch_layout()
 
     def show_reply(self, text: str, duration_ms: int = 8000) -> None:
+        self._raw_reply_text = text
+        if not self._show_text_replies:
+            if self.drawer.isVisible():
+                self.drawer.setVisible(False)
+                self._sync_notch_layout(animate=False)
+            return
         self._apply_reply_text(text)
         self.copy_reply_btn.setText("Copy")
         if not self.drawer.isVisible():
@@ -4115,23 +4176,59 @@ class FloatingPill(QWidget):
             "QPushButton:hover { background: rgba(56,189,248,90); }"
         )
         actions: list[tuple[str, str]] = []
+        multi_count = len(self._dropped_paths)
         if is_file:
-            ext = Path(item_val).suffix.lower()
-            actions.append(("Summarize / Explain", "summarize"))
-            if ext in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
-                actions.append(("OCR Text", "ocr"))
-                actions.append(("Palette", "palette"))
-            elif ext in {".pdf", ".csv", ".json", ".xlsx"}:
-                actions.append(("To Excel", "to_excel"))
-            elif ext in {".py", ".js", ".ts", ".html", ".css"}:
-                actions.append(("Review Code", "review_code"))
-            elif ext in {".wav", ".mp3", ".m4a"}:
-                actions.append(("Transcribe", "transcribe"))
-            actions.append(("Open", "open"))
+            p_obj = Path(item_val)
+            ext = p_obj.suffix.lower()
+            img_exts = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+            if multi_count > 1 and all(Path(x).suffix.lower() in img_exts for x in self._dropped_paths):
+                actions = [
+                    ("Images → PDF", "images_pdf"),
+                    ("Build Deck (PPTX)", "make_pptx"),
+                    ("OCR All", "ocr"),
+                    ("Summarize Batch", "summarize"),
+                ]
+            elif multi_count > 1:
+                actions = [
+                    ("Summarize Batch", "summarize"),
+                    ("Build Deck (PPTX)", "make_pptx"),
+                    ("Index 2nd Brain", "index_brain"),
+                    ("Open First", "open"),
+                ]
+            elif p_obj.is_dir():
+                actions = [
+                    ("Organize Folder", "organize_folder"),
+                    ("Find Duplicates", "find_duplicates"),
+                    ("Index 2nd Brain", "index_brain"),
+                    ("Images → PDF", "images_pdf"),
+                    ("Open", "open"),
+                ]
+            else:
+                actions.append(("Summarize / Explain", "summarize"))
+                if ext in img_exts:
+                    actions.append(("X-Ray / OCR", "ocr"))
+                    actions.append(("Palette", "palette"))
+                    actions.append(("Make PPTX", "make_pptx"))
+                elif ext in {".pdf", ".csv", ".json", ".xlsx"}:
+                    actions.append(("To Excel", "to_excel"))
+                    actions.append(("Build PPTX", "make_pptx"))
+                    actions.append(("Canvas Studio", "canvas"))
+                elif ext in {".py", ".js", ".ts", ".html", ".css", ".md"}:
+                    actions.append(("Fix Bugs", "review_code"))
+                    actions.append(("Canvas Studio", "canvas"))
+                elif ext in {".wav", ".mp3", ".m4a"}:
+                    actions.append(("Transcribe", "transcribe"))
+                actions.append(("Open", "open"))
         else:
-            actions = [("Summarize URL/Text", "summarize"), ("Save Note", "save_note"), ("Translate", "translate")]
+            actions = [
+                ("Deep Research", "deep_research"),
+                ("Canvas Studio", "canvas"),
+                ("Summarize URL/Text", "summarize"),
+                ("Save Note", "save_note"),
+                ("Translate", "translate"),
+            ]
 
-        for lbl, act_k in actions[:4]:
+        for lbl, act_k in actions[:5]:
             b = QPushButton(lbl)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setStyleSheet(btn_css)
@@ -4423,9 +4520,16 @@ class FloatingPill(QWidget):
             self._sync_notch_layout(animate=True)
 
     def _set_capture_excluded(self, exclude: bool) -> None:
+        if sys.platform != "win32":
+            return
         try:
+            from ctypes import wintypes
+
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            u32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+            u32.SetWindowDisplayAffinity.restype = wintypes.BOOL
             affinity = 0x00000011 if exclude else 0x00000000
-            ctypes.windll.user32.SetWindowDisplayAffinity(int(self.winId()), affinity)
+            u32.SetWindowDisplayAffinity(wintypes.HWND(int(self.winId())), affinity)
         except Exception:
             pass
 

@@ -489,27 +489,33 @@ class AnimatedHeroCanvas(QWidget):
 
     def _draw_bloom_sky(self, p: QPainter, w: float, h: float) -> None:
         lid_h = 22.0
+        dark = is_dark_theme()
         sky = QLinearGradient(0, lid_h, 0, h)
-        sky.setColorAt(0.0, QColor("#9EC0DE"))
-        sky.setColorAt(0.55, QColor("#CBE0F3"))
-        sky.setColorAt(1.0, QColor("#FFFFFF"))
+        if dark:
+            sky.setColorAt(0.0, QColor("#060B17"))
+            sky.setColorAt(0.58, QColor("#0A1324"))
+            sky.setColorAt(1.0, QColor("#07090F"))
+        else:
+            sky.setColorAt(0.0, QColor("#9EC0DE"))
+            sky.setColorAt(0.55, QColor("#CBE0F3"))
+            sky.setColorAt(1.0, QColor("#F2F6FC"))
         p.fillRect(QRectF(0, 0, w, h), sky)
 
         # Ambient floating Aurora glow behind the notch
         orb_x = w * 0.5 + math.sin(self._t * 0.65) * 42.0
-        orb = QRadialGradient(orb_x, lid_h + 74.0, 175.0)
-        orb.setColorAt(0.0, QColor(56, 189, 248, 70))
-        orb.setColorAt(0.5, QColor(99, 102, 241, 28))
-        orb.setColorAt(1.0, QColor(255, 255, 255, 0))
+        orb = QRadialGradient(orb_x, lid_h + 74.0, 185.0)
+        orb.setColorAt(0.0, QColor(56, 189, 248, 92 if dark else 74))
+        orb.setColorAt(0.5, QColor(99, 102, 241, 46 if dark else 30))
+        orb.setColorAt(1.0, QColor(7, 9, 15, 0) if dark else QColor(255, 255, 255, 0))
         p.fillRect(QRectF(0, lid_h, w, h - lid_h), orb)
 
         # Layered translucent Windows 11 Bloom petals
         sh1 = math.sin(self._t * 0.75) * 11.0
         sh2 = math.cos(self._t * 0.60) * 9.0
         layers = (
-            (0.47, "#0660C2", "#3598F4", 215, sh1),
-            (0.56, "#1680EA", "#62B8FF", 195, sh2),
-            (0.66, "#38A2FF", "#A3DCFF", 170, -sh1 * 0.65),
+            (0.47, "#0660C2", "#38BDF8", 160 if dark else 215, sh1),
+            (0.56, "#1E40AF", "#6366F1", 145 if dark else 195, sh2),
+            (0.66, "#0284C7", "#7DD3FC", 120 if dark else 170, -sh1 * 0.65),
         )
         for y_frac, c_deep, c_edge, alpha, sh in layers:
             by = h * y_frac + sh * 0.35
@@ -529,16 +535,26 @@ class AnimatedHeroCanvas(QWidget):
             p.fillPath(path, wg)
 
         fade = QLinearGradient(0, h * 0.56, 0, h * 0.97)
-        fade.setColorAt(0.0, QColor(255, 255, 255, 0))
-        fade.setColorAt(0.58, QColor(255, 255, 255, 212))
-        fade.setColorAt(1.0, QColor(255, 255, 255, 255))
+        if dark:
+            fade.setColorAt(0.0, QColor(7, 9, 15, 0))
+            fade.setColorAt(0.58, QColor(7, 9, 15, 220))
+            fade.setColorAt(1.0, QColor(7, 9, 15, 255))
+        else:
+            fade.setColorAt(0.0, QColor(242, 246, 252, 0))
+            fade.setColorAt(0.58, QColor(242, 246, 252, 212))
+            fade.setColorAt(1.0, QColor(242, 246, 252, 255))
         p.fillRect(QRectF(0, h * 0.54, w, h * 0.46), fade)
 
-        # Brushed-aluminum laptop lid rim
+        # Brushed-aluminum / titanium laptop lid rim
         lid = QLinearGradient(0, 0, 0, lid_h)
-        lid.setColorAt(0.0, QColor("#F8FAFC"))
-        lid.setColorAt(0.55, QColor("#E4E8EE"))
-        lid.setColorAt(1.0, QColor("#C1C7D0"))
+        if dark:
+            lid.setColorAt(0.0, QColor("#1E293B"))
+            lid.setColorAt(0.55, QColor("#0F172A"))
+            lid.setColorAt(1.0, QColor("#090D16"))
+        else:
+            lid.setColorAt(0.0, QColor("#F8FAFC"))
+            lid.setColorAt(0.55, QColor("#E4E8EE"))
+            lid.setColorAt(1.0, QColor("#C1C7D0"))
         p.fillRect(QRectF(0, 0, w, lid_h), lid)
 
     def _draw_bezel_notch(
@@ -1115,7 +1131,7 @@ class _SegmentedPill(QWidget):
         for k, btn in self._buttons.items():
             if k == val:
                 btn.setStyleSheet(
-                    f"QPushButton {{ background-color: {tk['primary_bg']}; color: {tk['primary_fg']}; border: none; "
+                    f"QPushButton {{ background: {tk['primary_grad']}; color: {tk['primary_fg']}; border: none; "
                     "border-radius: 14px; font-size: 12px; font-weight: 700; padding: 0 10px; }"
                 )
             else:
@@ -1399,7 +1415,7 @@ class SetupWizardDialog(QDialog):
         border-radius: 3px;
     }}
     QPushButton#ContinueBtn {{
-        background-color: {t['primary_bg']};
+        background: {t['primary_grad']};
         color: {t['primary_fg']};
         border: none;
         border-radius: 20px;
@@ -1409,7 +1425,7 @@ class SetupWizardDialog(QDialog):
         font-size: 13.5px;
         font-weight: 700;
     }}
-    QPushButton#ContinueBtn:hover {{ background-color: {t['primary_hover']}; }}
+    QPushButton#ContinueBtn:hover {{ background: {t['primary_hover_grad']}; }}
     QPushButton#ContinueBtn:disabled {{ background-color: {t['border']}; color: {t['text_dim']}; }}
     QPushButton#GhostBtn {{
         background: transparent;
@@ -1866,6 +1882,8 @@ class SetupWizardDialog(QDialog):
             card.set_selected(card.mode_id == self._selected_ai_mode)
         self.stepper_bar.update()
         self.mic_meter.update()
+        if hasattr(self, "hero"):
+            self.hero.update()
         if hasattr(self, "_stage4_hk_labels"):
             self._refresh_stage4_theme_styles()
 

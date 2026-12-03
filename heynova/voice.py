@@ -281,6 +281,10 @@ class VoicePlayer:
         self._queue: queue.Queue[tuple[int, str, object]] = queue.Queue()
         self._piper_voice = None
         self._piper_lock = threading.Lock()
+        self._tts_dedup_lock = threading.Lock()
+        self._last_tts_clean = ""
+        self._last_tts_ts = 0.0
+        self._speaking_active = False
         self._load_manifest()
 
         self._worker = threading.Thread(target=self._playback_loop, daemon=True)
@@ -327,6 +331,10 @@ class VoicePlayer:
     @property
     def clip_count(self) -> int:
         return len(self._clips)
+
+    @property
+    def is_speaking(self) -> bool:
+        return self._speaking_active or (not self._queue.empty())
 
     def _resolve_path(self, clip_id: str) -> Path | None:
         meta = self._clips.get(clip_id)
@@ -387,11 +395,33 @@ class VoicePlayer:
         clean = _clean_for_speech(text)
         if not clean:
             return False
+        # Deduplicate back-to-back repeated statements inside the same reply (e.g., "Hi. Hi.")
+        parts = re.split(r"(?<=[.!?।。！？])\s+", clean)
+        dedup_parts: list[str] = []
+        for p_seg in parts:
+            norm_s = p_seg.strip()
+            if not norm_s:
+                continue
+            if not dedup_parts or norm_s.lower() != dedup_parts[-1].lower():
+                dedup_parts.append(norm_s)
+        clean = " ".join(dedup_parts).strip()
+        if not clean:
+            return False
+
         if not self.enabled:
             if on_audio_start is not None:
                 est_s = max(1.2, len(clean.split()) / 2.7)
                 on_audio_start(clean, est_s)
             return False
+
+        now = time.monotonic()
+        with self._tts_dedup_lock:
+            norm_all = clean.lower()
+            if norm_all == self._last_tts_clean and (now - self._last_tts_ts) < 4.5:
+                return False
+            self._last_tts_clean = norm_all
+            self._last_tts_ts = now
+
         self._enqueue("tts", (clean, on_audio_start))
         return True
 
@@ -471,6 +501,7 @@ class VoicePlayer:
                     on_audio_start(spoken_text, dur_s)
                 except Exception:
                     pass
+            played_any = False
             try:
                 block = 1024
                 with sd.OutputStream(samplerate=sr, channels=1, dtype="float32", blocksize=block) as stream:
@@ -485,6 +516,7 @@ class VoicePlayer:
                         else:
                             to_write = chunk
                         stream.write(to_write.reshape(-1, 1))
+                        played_any = True
                         if self.on_speaking_level is not None:
                             rms = float(np.sqrt(np.mean(chunk * chunk)))
                             self.on_speaking_level(min(1.0, rms * 4.8))
@@ -492,6 +524,8 @@ class VoicePlayer:
                     self.on_speaking_level(0.0)
                 return
             except Exception as exc:
+                if played_any:
+                    return
                 print(f"[HeyNova] sounddevice playback fallback ({exc})", flush=True)
 
         # Reliable OS fallback when sounddevice cannot play directly
@@ -711,9 +745,11 @@ class VoicePlayer:
                         text_str, cb = str(payload), None
                     if self.on_speaking_changed is not None:
                         self.on_speaking_changed(True)
+                    self._speaking_active = True
                     try:
                         self._speak_piper(str(text_str), on_audio_start=cb)
                     finally:
+                        self._speaking_active = False
                         if self.on_speaking_changed is not None:
                             self.on_speaking_changed(False)
                 elif kind == "melody":

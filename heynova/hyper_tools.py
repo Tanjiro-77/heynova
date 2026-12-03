@@ -355,7 +355,12 @@ def set_desktop_wallpaper(image_path: str) -> dict[str, object]:
     target = resolve_user_path(image_path)
     if not target.exists() or not target.is_file():
         return {"ok": False, "error": f"Image file not found: {target}"}
-    ok = bool(ctypes.windll.user32.SystemParametersInfoW(20, 0, str(target), 3))
+    from ctypes import wintypes
+
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    u32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, wintypes.LPCWSTR, wintypes.UINT]
+    u32.SystemParametersInfoW.restype = wintypes.BOOL
+    ok = bool(u32.SystemParametersInfoW(20, 0, str(target), 3))
     if not ok:
         return {"ok": False, "error": "Windows could not apply that image as wallpaper."}
     return {"ok": True, "wallpaper": str(target)}

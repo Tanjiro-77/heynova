@@ -286,8 +286,6 @@ def _send_unicode_char(ch: str) -> None:
     code = ord(ch)
     if code > 0xFFFF:
         # Handle surrogate pairs cleanly
-        for u16 in ch.encode("utf-16-le")[::2]:
-            _ = u16
         raw_bytes = ch.encode("utf-16-le")
         for off in range(0, len(raw_bytes), 2):
             unit = int.from_bytes(raw_bytes[off : off + 2], "little")

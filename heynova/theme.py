@@ -50,72 +50,76 @@ def get_theme_tokens(mode: str | None = None) -> dict[str, str]:
     if is_dark_theme(mode):
         return {
             "mode": "dark",
-            "bg": "#0B0E14",
-            "bg_alt": "#101520",
-            "card": "#131926",
-            "card_soft": "#192132",
-            "hover": "#1E283D",
-            "border": "#263147",
-            "border_strong": "#364665",
+            "bg": "#07090F",
+            "bg_alt": "#0D111A",
+            "card": "#0F1422",
+            "card_soft": "#161E31",
+            "hover": "#1D2842",
+            "border": "#23304A",
+            "border_strong": "#334669",
             "text": "#F8FAFC",
             "text_body": "#CBD5E1",
             "text_muted": "#94A3B8",
             "text_dim": "#64748B",
             "primary_bg": "#38BDF8",
-            "primary_fg": "#071018",
+            "primary_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #38BDF8, stop:1 #6366F1)",
+            "primary_fg": "#040812",
             "primary_hover": "#7DD3FC",
+            "primary_hover_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7DD3FC, stop:1 #818CF8)",
             "primary_pressed": "#0EA5E9",
-            "soft_bg": "#1A2438",
+            "soft_bg": "#152238",
             "soft_fg": "#E0F2FE",
-            "soft_border": "#2A3B5B",
-            "soft_hover": "#23314D",
-            "danger_bg": "#2A1219",
+            "soft_border": "#263B5E",
+            "soft_hover": "#1E304F",
+            "danger_bg": "#2B1119",
             "danger_fg": "#FCA5A5",
-            "danger_border": "#5C2230",
-            "danger_hover": "#3D1823",
+            "danger_border": "#612132",
+            "danger_hover": "#401824",
             "accent": "#38BDF8",
-            "accent_soft": "#0F2942",
+            "accent_soft": "#0E2942",
             "success_fg": "#34D399",
-            "success_bg": "#0D2B24",
-            "success_border": "#1B4D3E",
+            "success_bg": "#0B2922",
+            "success_border": "#175242",
             "warn_fg": "#FBBF24",
-            "warn_bg": "#2B200B",
-            "warn_border": "#573E14",
-            "keycap_bg": "#1B2335",
-            "keycap_border": "#334155",
-            "sel_bg": "#1D4ED8",
+            "warn_bg": "#2A1E0A",
+            "warn_border": "#593F12",
+            "keycap_bg": "#192236",
+            "keycap_border": "#334463",
+            "sel_bg": "#2563EB",
             "sel_fg": "#FFFFFF",
             "scroll_handle": "#334155",
             "scroll_hover": "#475569",
-            "preview_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0F1D32, stop:0.55 #131B2E, stop:1 #161824)",
-            "preview_border": "#263B59",
+            "preview_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0C1A30, stop:0.55 #121B2E, stop:1 #161828)",
+            "preview_border": "#2B4366",
         }
     return {
         "mode": "light",
-        "bg": "#F4F7FB",
-        "bg_alt": "#EEF2F8",
+        "bg": "#F2F6FC",
+        "bg_alt": "#EBF0F8",
         "card": "#FFFFFF",
-        "card_soft": "#F8FAFC",
-        "hover": "#EEF2F7",
-        "border": "#E2E8F0",
-        "border_strong": "#CBD5E1",
-        "text": "#0F172A",
+        "card_soft": "#F7F9FD",
+        "hover": "#EAEFF8",
+        "border": "#DFE6F2",
+        "border_strong": "#C7D2E3",
+        "text": "#0B1220",
         "text_body": "#334155",
         "text_muted": "#64748B",
         "text_dim": "#94A3B8",
-        "primary_bg": "#18181B",
+        "primary_bg": "#0F172A",
+        "primary_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0F172A, stop:1 #1E293B)",
         "primary_fg": "#FFFFFF",
-        "primary_hover": "#27272A",
-        "primary_pressed": "#09090B",
-        "soft_bg": "#EEF2FF",
+        "primary_hover": "#1E293B",
+        "primary_hover_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1E293B, stop:1 #334155)",
+        "primary_pressed": "#020617",
+        "soft_bg": "#EEF3FF",
         "soft_fg": "#1E293B",
-        "soft_border": "#DDE4FB",
-        "soft_hover": "#E0E7FF",
+        "soft_border": "#D8E2FA",
+        "soft_hover": "#E1E9FE",
         "danger_bg": "#FEF2F2",
         "danger_fg": "#DC2626",
         "danger_border": "#FECACA",
         "danger_hover": "#FEE2E2",
-        "accent": "#0EA5E9",
+        "accent": "#0284C7",
         "accent_soft": "#EFF6FF",
         "success_fg": "#059669",
         "success_bg": "#ECFDF5",
@@ -125,12 +129,12 @@ def get_theme_tokens(mode: str | None = None) -> dict[str, str]:
         "warn_border": "#FDE68A",
         "keycap_bg": "#F1F5F9",
         "keycap_border": "#CBD5E1",
-        "sel_bg": "#18181B",
+        "sel_bg": "#0F172A",
         "sel_fg": "#FFFFFF",
         "scroll_handle": "#CBD5E1",
         "scroll_hover": "#94A3B8",
-        "preview_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #DCEBFB, stop:0.55 #EDF5FD, stop:1 #F8FAFC)",
-        "preview_border": "#DBEAFE",
+        "preview_grad": "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #D6E9FC, stop:0.55 #EDF5FD, stop:1 #FFFFFF)",
+        "preview_border": "#D1E2FA",
     }
 
 
@@ -226,25 +230,31 @@ QLabel#EmptyState {{
 QFrame#CardPanel {{
     background-color: {t['card']};
     border: 1px solid {t['border']};
-    border-radius: 16px;
+    border-radius: 18px;
 }}
 
 QFrame#SubCard {{
     background-color: {t['card_soft']};
     border: 1px solid {t['border']};
-    border-radius: 12px;
+    border-radius: 13px;
 }}
 
 QFrame#SidebarRail {{
     background-color: {t['card']};
     border: 1px solid {t['border']};
-    border-radius: 16px;
+    border-radius: 18px;
 }}
 
 QFrame#PreviewPanel {{
     background: {t['preview_grad']};
     border: 1px solid {t['preview_border']};
-    border-radius: 16px;
+    border-radius: 18px;
+}}
+
+QSplitter::handle {{
+    background-color: {t['border']};
+    width: 2px;
+    border-radius: 1px;
 }}
 
 QLineEdit, QComboBox, QListWidget, QTextEdit, QPlainTextEdit {{
@@ -322,7 +332,7 @@ QPushButton:disabled {{
 }}
 
 QPushButton#PrimaryBtn {{
-    background-color: {t['primary_bg']};
+    background: {t['primary_grad']};
     color: {t['primary_fg']};
     border: none;
     border-radius: 17px;
@@ -331,7 +341,7 @@ QPushButton#PrimaryBtn {{
 }}
 
 QPushButton#PrimaryBtn:hover {{
-    background-color: {t['primary_hover']};
+    background: {t['primary_hover_grad']};
 }}
 
 QPushButton#PrimaryBtn:pressed {{
@@ -395,7 +405,7 @@ QPushButton#NavBtn:hover {{
 }}
 
 QPushButton#NavBtn[active="true"] {{
-    background-color: {t['primary_bg']};
+    background: {t['primary_grad']};
     color: {t['primary_fg']};
     font-weight: 700;
 }}
@@ -466,7 +476,7 @@ QTabBar::tab {{
 }}
 
 QTabBar::tab:selected {{
-    background-color: {t['primary_bg']};
+    background: {t['primary_grad']};
     color: {t['primary_fg']};
     border-color: {t['primary_bg']};
     font-weight: 700;
@@ -486,14 +496,14 @@ QListWidget {{
 }}
 
 QListWidget::item {{
-    padding: 9px 11px;
-    border-radius: 9px;
+    padding: 10px 12px;
+    border-radius: 10px;
     margin: 2px 0;
     color: {t['text']};
 }}
 
 QListWidget::item:selected {{
-    background-color: {t['primary_bg']};
+    background: {t['primary_grad']};
     color: {t['primary_fg']};
 }}
 
@@ -560,18 +570,37 @@ APPLE_LIGHT_QSS = get_qss("light")
 APPLE_DARK_QSS = get_qss("dark")
 
 
+if sys.platform == "win32":
+    from ctypes import wintypes
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    _dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+
+    _dwmapi.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    _dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+    _gdi32.CreateRoundRectRgn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    _gdi32.CreateRoundRectRgn.restype = wintypes.HRGN
+    _user32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
+    _user32.SetWindowRgn.restype = ctypes.c_int
+else:
+    _user32 = None  # type: ignore[assignment]
+    _gdi32 = None  # type: ignore[assignment]
+    _dwmapi = None  # type: ignore[assignment]
+
+
 def enable_dark_titlebar(widget: QWidget, dark: bool | None = None) -> None:
     """Sync native Windows DWM titlebar with the active Light or Dark theme."""
-    if sys.platform != "win32":
+    if sys.platform != "win32" or _dwmapi is None:
+        return
+    if widget.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
         return
     try:
         use_dark = is_dark_theme() if dark is None else bool(dark)
-        hwnd = int(widget.winId())
+        hwnd = wintypes.HWND(int(widget.winId()))
         val = ctypes.c_int(1 if use_dark else 0)
         for attr in (20, 19):
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                hwnd, attr, ctypes.byref(val), ctypes.sizeof(val)
-            )
+            _dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
     except Exception:
         pass
 
@@ -655,24 +684,22 @@ def apply_rounded_window(widget: QWidget, radius_px: int = 20) -> None:
     """
     w = max(1, widget.width())
     h = max(1, widget.height())
-    if sys.platform == "win32":
+    if sys.platform == "win32" and _dwmapi is not None and _user32 is not None and _gdi32 is not None:
         try:
-            hwnd = int(widget.winId())
+            hwnd = wintypes.HWND(int(widget.winId()))
             # Try Windows 11 DWMWA_WINDOW_CORNER_PREFERENCE (33) -> DWMWCP_ROUND (2)
             pref = ctypes.c_int(2)
-            hr = ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref)
-            )
+            hr = _dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
             if hr == 0:
-                ctypes.windll.user32.SetWindowRgn(hwnd, 0, True)
+                _user32.SetWindowRgn(hwnd, wintypes.HRGN(0), True)
                 return
             dpr = max(1.0, float(widget.devicePixelRatioF() or 1.0))
             pw = int(round(w * dpr)) + 1
             ph = int(round(h * dpr)) + 1
             dia = max(4, int(round(radius_px * 2.0 * dpr)))
-            rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, pw, ph, dia, dia)
+            rgn = _gdi32.CreateRoundRectRgn(0, 0, pw, ph, dia, dia)
             if rgn:
-                ctypes.windll.user32.SetWindowRgn(hwnd, rgn, True)
+                _user32.SetWindowRgn(hwnd, rgn, True)
             return
         except Exception:
             pass

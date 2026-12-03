@@ -21,6 +21,8 @@ from heynova.audio import SpeechRecorder, WakeWordListener
 from heynova.automations import AutomationEngine
 from heynova.canvas_studio import CanvasStudioDialog
 from heynova.commands import CommandRouter
+from heynova.jarvis_call import JarvisLiveCallSession
+from heynova.xray_coach import TeachMeOverlay, XRayHudOverlay, analyze_screen_for_xray, plan_teach_me_steps
 from heynova.config import ASSETS_DIR, HeyNovaConfig
 from heynova.dashboard_ui import DashboardDialog
 from heynova.dictation import format_dictation
@@ -55,6 +57,7 @@ from heynova.storage import LocalStore
 from heynova.stt import LocalSTT
 from heynova.theme import apply_app_theme
 from heynova.tray import _load_tray_icon, create_tray
+from heynova.updater import UpdateDialog, check_for_updates
 from heynova.uia_tools import HighlightRingOverlay
 from heynova.voice import VoicePlayer
 from heynova.win_target import (
@@ -97,6 +100,9 @@ class AppController(QObject):
     stream_chunk_signal = Signal(str)
     stream_end_signal = Signal(int)
     visual_event_signal = Signal(object)
+    xray_ready_signal = Signal(object)
+    teach_ready_signal = Signal(object)
+    update_ready_signal = Signal(object, bool)
 
     def __init__(self, app: QApplication, *, first_launch: bool = False) -> None:
         super().__init__()
@@ -182,6 +188,9 @@ class AppController(QObject):
             cdp_port=self.cfg.browser_cdp_port,
             rag_folders=self.cfg.rag_folders or ["documents", "desktop"],
             cfg=self.cfg,
+            xray_cb=self.open_xray_hud,
+            teach_cb=self.open_teach_me,
+            jarvis_cb=self._toggle_jarvis_call,
         )
         self.router.user_title = self.cfg.user_title
         self.router.language = self.cfg.language
@@ -200,6 +209,7 @@ class AppController(QObject):
             opacity=self.cfg.pill_opacity,
             pos=pos,
             idle_tuck=self.cfg.idle_tuck_line,
+            show_text_replies=self.cfg.show_text_replies,
             look={
                 "notch_shape": self.cfg.notch_shape,
                 "notch_color": self.cfg.notch_color,
@@ -229,6 +239,23 @@ class AppController(QObject):
         self._highlight_ring = HighlightRingOverlay()
         self._visual_overlay = VisualActionOverlay()
         self._word_preview = LiveWordTypewriterWindow()
+        self._xray_overlay = XRayHudOverlay()
+        self._xray_overlay.action_requested.connect(self._on_text_command)
+        self._teach_overlay = TeachMeOverlay()
+        self.xray_ready_signal.connect(lambda items: self._xray_overlay.show_xray(items))
+        self.teach_ready_signal.connect(lambda steps: self._teach_overlay.start_walkthrough(steps))
+        self.update_ready_signal.connect(self._on_update_result)
+        self._jarvis_call = JarvisLiveCallSession(
+            cfg=self.cfg,
+            llm=self.llm,
+            voice=self.voice,
+            transcribe_fn=self._transcribe_audio,
+            router=self.router,
+            on_status=lambda m, t, s: self.status_signal.emit(m, t, s),
+            on_level=lambda lv: self.level_signal.emit(lv),
+            on_reply=lambda r: self.reply_signal.emit(r),
+            on_ended=lambda: self._wake_listener.pause(False) if self.cfg.wake_word_enabled else None,
+        )
         self._visual_sub = lambda evt: self.visual_event_signal.emit(evt)
         subscribe_visual_events(self._visual_sub)
         self.visual_event_signal.connect(self._on_visual_event)
@@ -264,6 +291,9 @@ class AppController(QObject):
         self.pill.exit_requested.connect(lambda: self.enter_standby(say_goodbye=True))
         self.pill.teleprompter_requested.connect(lambda: self._handle_teleprompter(True))
         self.pill.canvas_requested.connect(self.open_canvas)
+        self.pill.xray_requested.connect(lambda: self.open_xray_hud(""))
+        self.pill.jarvis_call_requested.connect(lambda: self._toggle_jarvis_call(None))
+        self.pill.teach_me_requested.connect(self._prompt_teach_me)
         self.pill.clipboard_requested.connect(self._open_clipboard_studio)
         self.pill.meeting_requested.connect(self._toggle_meeting_copilot)
         self.pill.pocket_requested.connect(self._toggle_pocket_remote)
@@ -285,6 +315,7 @@ class AppController(QObject):
             on_dashboard=self.open_dashboard,
             on_settings=self.open_settings,
             on_system_check=self.open_system_check,
+            on_check_updates=lambda: self.open_update_check(silent=False),
             on_exit=self.shutdown,
         )
 
@@ -295,6 +326,8 @@ class AppController(QObject):
                 "write": self.cfg.hotkeys.write,
                 "type_bar": self.cfg.hotkeys.type_bar,
                 "magic_paste": self.cfg.hotkeys.magic_paste,
+                "xray_hud": self.cfg.hotkeys.xray_hud,
+                "jarvis_call": self.cfg.hotkeys.jarvis_call,
             }
         )
         self.hotkeys.triggered.connect(self._on_hotkey)
@@ -327,6 +360,8 @@ class AppController(QObject):
 
         self.pill.show()
         threading.Thread(target=self._warmup_models, daemon=True).start()
+        if self.cfg.auto_check_updates and (time.time() - float(self.cfg.auto_update_last_checked_ts or 0.0)) >= 86400:
+            QTimer.singleShot(5000, lambda: self.open_update_check(silent=True))
         if self._first_launch:
             QTimer.singleShot(520, self._show_first_launch_welcome)
 
@@ -353,6 +388,10 @@ class AppController(QObject):
             self.pill.toggle_text_bar()
         elif action == "magic_paste":
             self._open_clipboard_studio()
+        elif action == "xray_hud":
+            self.open_xray_hud("")
+        elif action == "jarvis_call":
+            self._toggle_jarvis_call(None)
         else:
             self.toggle_mode(action)
 
@@ -392,6 +431,7 @@ class AppController(QObject):
         if (
             not self._busy
             and not self._speaking
+            and not self.voice.is_speaking
             and self.voice._queue.empty()
             and (self.cfg.wake_word_enabled or self._standby)
         ):
@@ -653,6 +693,7 @@ class AppController(QObject):
     def _handle_drop_action(self, action: str, item_val: str) -> None:
         p = Path(item_val)
         is_file = p.exists()
+        all_paths = list(self.pill._dropped_paths or ([item_val] if is_file else []))
         if action == "open" and is_file:
             os.startfile(str(p))  # noqa: S606
             return
@@ -660,8 +701,53 @@ class AppController(QObject):
             self.store.add_note(item_val)
             self.pill.show_reply("Saved dropped item to Notes!", duration_ms=4000)
             return
+        if action == "canvas":
+            txt = ""
+            if is_file and p.is_file():
+                try:
+                    txt = p.read_text(encoding="utf-8", errors="ignore")[:24000]
+                except Exception:
+                    txt = ""
+            else:
+                txt = item_val
+            dlg = CanvasStudioDialog(
+                self.store,
+                llm=self.llm,
+                initial_title=p.name if is_file else "Dropped Canvas",
+                initial_content=txt,
+                project_id=self.cfg.active_project_id,
+                parent=self.pill,
+            )
+            dlg.exec()
+            return
+        if action == "images_pdf":
+            from heynova import apex_tools
+
+            imgs = [x for x in all_paths if Path(x).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}]
+            if p.is_dir():
+                imgs = [str(f) for f in sorted(p.iterdir()) if f.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}]
+            if imgs:
+                res_pdf = apex_tools.images_to_pdf(image_paths=imgs, open_after=True)
+                self.pill.show_reply(f"Created PDF from {len(imgs)} image(s): {res_pdf.get('path', '')}")
+                return
+        if action == "organize_folder" and p.is_dir():
+            self._on_text_command(f"organize folder '{item_val}'")
+            return
+        if action == "find_duplicates" and p.is_dir():
+            self._on_text_command(f"find duplicate files in '{item_val}'")
+            return
+        if action == "index_brain":
+            self._on_text_command(f"index '{p.parent if p.is_file() else item_val}' into my second brain")
+            return
+        if action == "make_pptx":
+            list_str = ", ".join(all_paths[:8]) if len(all_paths) > 1 else item_val
+            self._on_text_command(f"make a polished PowerPoint presentation summarizing {list_str}")
+            return
+        if action == "deep_research":
+            self._on_text_command(f"deep research on {item_val}")
+            return
         cmd_map = {
-            "summarize": f"summarize and explain '{item_val}'" if is_file else f"summarize this: {item_val}",
+            "summarize": f"summarize and explain '{', '.join(all_paths[:6])}'" if is_file else f"summarize this: {item_val}",
             "ocr": f"extract text and explain image '{item_val}'",
             "palette": f"extract color palette from image '{item_val}'",
             "to_excel": f"convert '{item_val}' to xlsx",
@@ -930,7 +1016,7 @@ class AppController(QObject):
             or "http://" in result.reply
             or "https://" in result.reply
         )
-        if (not result.ok) or (not self.voice.enabled) or has_rich_content:
+        if self.cfg.show_text_replies and ((not result.ok) or (not self.voice.enabled) or has_rich_content):
             if self.cfg.streaming_replies and len(result.reply) > 40 and result.ok:
                 self.stream_start_signal.emit()
                 words = result.reply.split(" ")
@@ -1027,6 +1113,43 @@ class AppController(QObject):
         )
         dlg.exec()
 
+    def open_xray_hud(self, focus_goal: str = "") -> None:
+        self.reply_signal.emit("🔍 Scanning screen with X-Ray Vision...")
+
+        def _worker() -> None:
+            items = analyze_screen_for_xray(self.llm, focus_goal=focus_goal)
+            self.xray_ready_signal.emit(items)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _prompt_teach_me(self) -> None:
+        goal, ok = QInputDialog.getText(
+            self.pill,
+            "Teach Me Spotlight Coach",
+            "What do you want Nova to guide you through on screen?\n(e.g. 'Export as PDF', 'Create a pivot table', 'Open Developer Settings')",
+        )
+        if ok and goal.strip():
+            self.open_teach_me(goal.strip())
+
+    def open_teach_me(self, goal: str) -> None:
+        self.reply_signal.emit(f"🎯 Preparing interactive guide for: {goal}...")
+
+        def _worker() -> None:
+            steps = plan_teach_me_steps(self.llm, goal)
+            self.teach_ready_signal.emit(steps)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _toggle_jarvis_call(self, enable: bool | None = None) -> None:
+        want = (not self._jarvis_call.is_running) if enable is None else bool(enable)
+        if want:
+            if self._wake_listener is not None:
+                self._wake_listener.pause(True)
+            self._jarvis_call.start()
+        else:
+            self._jarvis_call.stop()
+            self.reply_signal.emit("Jarvis Live Call ended.")
+
     def start_new_chat(self) -> None:
         self.router.clear_chat_context()
         self.pill.hide_reply()
@@ -1096,6 +1219,7 @@ class AppController(QObject):
         self.stt.language = self.cfg.language
         self.pill.set_language_badge(self.cfg.language)
         self.pill.set_pill_opacity(self.cfg.pill_opacity)
+        self.pill.set_show_text_replies(self.cfg.show_text_replies)
         self.pill.set_idle_tuck(self.cfg.idle_tuck_line)
         self.pill.apply_look(
             {
@@ -1164,11 +1288,36 @@ class AppController(QObject):
         dlg = SystemCheckDialog(self.voice, self.stt, self.llm, self.hotkeys, parent=self.pill)
         dlg.exec()
 
+    def open_update_check(self, silent: bool = False) -> None:
+        def _worker() -> None:
+            res = check_for_updates()
+            if res.ok:
+                self.cfg.auto_update_last_checked_ts = time.time()
+                self.cfg.save()
+            self.update_ready_signal.emit(res, not silent)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_update_result(self, res, show_when_latest: bool) -> None:
+        if not res.ok:
+            if show_when_latest:
+                QMessageBox.warning(self.pill, "Update Check Failed", f"Could not check GitHub Releases:\n{res.error}")
+            return
+        if res.has_update:
+            UpdateDialog(res, parent=self.pill).exec()
+        elif show_when_latest:
+            QMessageBox.information(self.pill, "HeyNova is Up to Date", f"You are running the latest version (v{res.current_version}).")
+
     def shutdown(self) -> None:
         self._media_running = False
         unsubscribe_visual_events(self._visual_sub)
         self._visual_overlay.stop()
         self._visual_overlay.close()
+        self._xray_overlay.stop()
+        self._xray_overlay.close()
+        self._teach_overlay.stop()
+        self._teach_overlay.close()
+        self._jarvis_call.stop()
         self._word_preview.hide()
         self._word_preview.close()
         self._highlight_ring.stop()

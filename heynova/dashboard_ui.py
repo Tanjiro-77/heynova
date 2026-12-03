@@ -67,15 +67,15 @@ class DashboardDialog(QDialog):
         scr = QApplication.primaryScreen()
         if scr is not None:
             avail = scr.availableGeometry()
-            w = min(900, max(680, avail.width() - 48))
-            h = min(650, int(avail.height() * 0.85))
+            w = min(1040, max(720, avail.width() - 40))
+            h = min(710, int(avail.height() * 0.88))
             self.resize(w, h)
             self.move(
                 avail.x() + (avail.width() - w) // 2,
                 avail.y() + max(12, (avail.height() - h) // 2),
             )
         else:
-            self.resize(880, 640)
+            self.resize(980, 680)
         apply_dialog_theme(self)
 
         root = QVBoxLayout(self)
@@ -841,9 +841,11 @@ class DashboardDialog(QDialog):
         for btn, (label, icon_ch), cnt in zip(self._nav_btns, self._NAV_ITEMS, counts):
             btn.setText(f"{icon_ch}  {label} ({cnt})" if cnt else f"{icon_ch}  {label}")
 
+        gem_name = getattr(self.cfg, "active_gem_id", "general") or "general"
+        work_m = getattr(self.cfg, "active_work_mode", "assistant") or "assistant"
         self.stats_bar.setText(
             f"{open_tasks} open task(s)  •  {len(notes)} note(s)  •  "
-            f"{len(habits)} habit(s)  •  {len(mems)} memories  •  {t['mode'].title()} Theme"
+            f"{len(habits)} habit(s)  •  {len(mems)} memories  •  Gem: {gem_name.title()} ({work_m.title()})  •  {t['mode'].title()}"
         )
         self._apply_filter(self.search_edit.text())
 
