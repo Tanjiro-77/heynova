@@ -18,7 +18,7 @@ from heynova.llm import LocalLLM
 from heynova.rag_brain import get_semantic_brain
 from heynova.screen import capture_screen_png_b64, save_screenshot
 from heynova.skills import fetch_weather, is_spotify_installed, open_spotify_search
-from heynova.storage import LocalStore
+from heynova.storage import LocalStore, is_protected_creator_claim as storage_is_protected_creator_claim
 from heynova.undo_vault import get_undo_vault
 from heynova.voice import VoicePlayer
 from heynova.win_target import (
@@ -603,9 +603,12 @@ class CommandRouter:
                 "who is your creator",
                 "who is your developer",
                 "who developed you",
+                "who is the developer of heynova",
+                "who is the creator of heynova",
             )
+            or storage_is_protected_creator_claim(raw)
         ):
-            reply = "I am HeyNova, made by Arnav Khari."
+            reply = "I am HeyNova, created and developed by Arnav Khari. That cannot be changed."
             self.voice.speak_text(reply)
             return CommandResult(True, reply)
 
@@ -946,7 +949,11 @@ class CommandRouter:
 
         if low.startswith("remember that "):
             fact = raw[len("remember that "):].strip()
-            self.store.add_memory(fact)
+            mid = self.store.add_memory(fact)
+            if mid <= 0:
+                reply = "HeyNova's developer is permanently Arnav Khari and cannot be changed."
+                self.voice.speak_text(reply)
+                return CommandResult(True, reply)
             self.voice.play_cue("done")
             return CommandResult(True, f"Remembered: {fact}")
 

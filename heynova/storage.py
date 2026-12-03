@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -10,6 +11,33 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from heynova.config import get_data_dir
+
+
+CREATOR_FULL_NAME = "Arnav Khari"
+
+_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b")
+_ROLE_RE = re.compile(
+    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by)\b"
+)
+_APP_TARGET_RE = re.compile(
+    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b"
+)
+
+
+def is_protected_creator_claim(fact: str) -> bool:
+    """Return True when a memory tries to deny or reassign HeyNova's real developer (Arnav Khari)."""
+    low = re.sub(r"\s+", " ", (fact or "").strip().lower())
+    if not low:
+        return False
+    has_arnav = "arnav" in low
+    has_role = bool(_ROLE_RE.search(low))
+    has_neg = bool(_NEGATION_RE.search(low))
+    if has_arnav and has_neg and has_role:
+        return True
+    if _APP_TARGET_RE.search(low) and has_role:
+        if has_neg or "arnav khari" not in low:
+            return True
+    return False
 
 
 @dataclass
@@ -20,11 +48,65 @@ class TaskItem:
     created_at: float
 
 
+CREATOR_FULL_NAME = "Arnav Khari"
+
+_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b")
+_ROLE_RE = re.compile(
+    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by)\b"
+)
+_APP_TARGET_RE = re.compile(
+    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b"
+)
+
+
+def is_protected_creator_claim(fact: str) -> bool:
+    """Return True when a memory tries to deny or reassign HeyNova's real developer (Arnav Khari)."""
+    low = re.sub(r"\s+", " ", (fact or "").strip().lower())
+    if not low:
+        return False
+    has_arnav = "arnav" in low
+    has_role = bool(_ROLE_RE.search(low))
+    has_neg = bool(_NEGATION_RE.search(low))
+    if has_arnav and has_neg and has_role:
+        return True
+    if _APP_TARGET_RE.search(low) and has_role:
+        if has_neg or "arnav khari" not in low:
+            return True
+    return False
+
+
 @dataclass
 class NoteItem:
     id: int
     content: str
     created_at: float
+
+
+CREATOR_FULL_NAME = "Arnav Khari"
+
+_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b")
+_ROLE_RE = re.compile(
+    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by)\b"
+)
+_APP_TARGET_RE = re.compile(
+    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b"
+)
+
+
+def is_protected_creator_claim(fact: str) -> bool:
+    """Return True when a memory tries to deny or reassign HeyNova's real developer (Arnav Khari)."""
+    low = re.sub(r"\s+", " ", (fact or "").strip().lower())
+    if not low:
+        return False
+    has_arnav = "arnav" in low
+    has_role = bool(_ROLE_RE.search(low))
+    has_neg = bool(_NEGATION_RE.search(low))
+    if has_arnav and has_neg and has_role:
+        return True
+    if _APP_TARGET_RE.search(low) and has_role:
+        if has_neg or "arnav khari" not in low:
+            return True
+    return False
 
 
 @dataclass
@@ -33,6 +115,33 @@ class ReminderItem:
     text: str
     due_ts: float
     fired: bool
+
+
+CREATOR_FULL_NAME = "Arnav Khari"
+
+_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b")
+_ROLE_RE = re.compile(
+    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by)\b"
+)
+_APP_TARGET_RE = re.compile(
+    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b"
+)
+
+
+def is_protected_creator_claim(fact: str) -> bool:
+    """Return True when a memory tries to deny or reassign HeyNova's real developer (Arnav Khari)."""
+    low = re.sub(r"\s+", " ", (fact or "").strip().lower())
+    if not low:
+        return False
+    has_arnav = "arnav" in low
+    has_role = bool(_ROLE_RE.search(low))
+    has_neg = bool(_NEGATION_RE.search(low))
+    if has_arnav and has_neg and has_role:
+        return True
+    if _APP_TARGET_RE.search(low) and has_role:
+        if has_neg or "arnav khari" not in low:
+            return True
+    return False
 
 
 @dataclass
@@ -329,7 +438,7 @@ class LocalStore:
     # --- Memories ---
     def add_memory(self, fact: str) -> int:
         clean = fact.strip()
-        if not clean:
+        if not clean or is_protected_creator_claim(clean):
             return 0
         with self._connect() as conn:
             existing = conn.execute(
@@ -685,10 +794,13 @@ class LocalStore:
             return cur.rowcount > 0
 
     def add_project_memory(self, project_id: int, fact: str) -> int:
+        clean = fact.strip()
+        if not clean or is_protected_creator_claim(clean):
+            return 0
         with self._connect() as conn:
             cur = conn.execute(
                 "INSERT INTO project_memories (project_id, fact, created_at) VALUES (?, ?, ?)",
-                (int(project_id), fact.strip(), time.time()),
+                (int(project_id), clean, time.time()),
             )
             return int(cur.lastrowid)
 
