@@ -14,6 +14,7 @@ from typing import Callable
 
 import httpx
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -249,6 +250,25 @@ class UpdateDialog(QDialog):
         cl.addWidget(QLabel("<b>Release Notes</b>"))
         self.notes_box = QTextEdit()
         self.notes_box.setReadOnly(True)
+        pal = self.notes_box.palette()
+        pal.setColor(QPalette.ColorRole.Base, QColor("#0F172A"))
+        pal.setColor(QPalette.ColorRole.Window, QColor("#0F172A"))
+        pal.setColor(QPalette.ColorRole.Text, QColor("#F1F5F9"))
+        pal.setColor(QPalette.ColorRole.WindowText, QColor("#F1F5F9"))
+        pal.setColor(QPalette.ColorRole.Link, QColor("#22E8FF"))
+        self.notes_box.setPalette(pal)
+        self.notes_box.viewport().setPalette(pal)
+        self.notes_box.setStyleSheet(
+            "QTextEdit { background: #0F172A; color: #F1F5F9; "
+            "border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; "
+            "padding: 10px; font-size: 13px; selection-background-color: #0284C7; }"
+        )
+        self.notes_box.document().setDefaultStyleSheet(
+            "body, p, li, ul, ol, h1, h2, h3, h4, strong, em { color: #F1F5F9; } "
+            "h1, h2, h3 { color: #38BDF8; margin-top: 8px; margin-bottom: 4px; } "
+            "code, pre { background-color: #1E293B; color: #38BDF8; padding: 1px 4px; } "
+            "a { color: #22E8FF; text-decoration: none; }"
+        )
         self.notes_box.setMarkdown(result.release_notes or "No release notes.")
         cl.addWidget(self.notes_box, stretch=1)
         root.addWidget(card, stretch=1)
