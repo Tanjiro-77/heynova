@@ -5,7 +5,8 @@ from __future__ import annotations
 import ctypes
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QPainterPath, QRegion
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
 _ACTIVE_THEME_MODE: str = "system"
@@ -643,3 +644,38 @@ class InlineToast(QLabel):
         self.setText(text)
         self.setVisible(True)
         self._timer.start(duration_ms)
+
+
+def apply_rounded_window(widget: QWidget, radius_px: int = 20) -> None:
+    """Apply crisp DPI-aware rounded corners to frameless dialogs on Windows 10/11 & Linux/macOS.
+
+    On Windows 11+, native DWM hardware rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE=33)
+    avoid GDI region aliasing and GPU-driver translucent-window flicker. On Windows 10,
+    falls back to physical-pixel CreateRoundRectRgn scaled by widget.devicePixelRatioF().
+    """
+    w = max(1, widget.width())
+    h = max(1, widget.height())
+    if sys.platform == "win32":
+        try:
+            hwnd = int(widget.winId())
+            # Try Windows 11 DWMWA_WINDOW_CORNER_PREFERENCE (33) -> DWMWCP_ROUND (2)
+            pref = ctypes.c_int(2)
+            hr = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref)
+            )
+            if hr == 0:
+                ctypes.windll.user32.SetWindowRgn(hwnd, 0, True)
+                return
+            dpr = max(1.0, float(widget.devicePixelRatioF() or 1.0))
+            pw = int(round(w * dpr)) + 1
+            ph = int(round(h * dpr)) + 1
+            dia = max(4, int(round(radius_px * 2.0 * dpr)))
+            rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, pw, ph, dia, dia)
+            if rgn:
+                ctypes.windll.user32.SetWindowRgn(hwnd, rgn, True)
+            return
+        except Exception:
+            pass
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, w, h), float(radius_px), float(radius_px))
+    widget.setMask(QRegion(path.toFillPolygon().toPolygon()))

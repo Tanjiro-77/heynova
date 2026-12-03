@@ -1,10 +1,16 @@
-HeyNova Privacy Notice
+HeyNova Privacy Notice — Version v2.0.0
+Architecture: 100% Local-First (Zero HeyNova Backend Server)
 
-1. Local Storage Only
-All tasks, notes, reminders, habits, routines, snippets, clipboard history, memories, and conversation logs are stored locally on your PC in %LOCALAPPDATA%\HeyNova\heynova.db and config.json.
+1. LOCAL STORAGE ONLY (%LOCALAPPDATA%\HeyNova)
+All memories, tasks, notes, reminders, habits, snippets, clipboard logs, chat history, Undo Vault snapshots, and configuration live strictly inside your local user folder.
 
-2. Voice & Audio
-Microphone audio is processed in memory. Offline speech recognition (ONNX ASR) runs locally on your PC. When using Gemini Audio speech recognition, only short voice clips triggered by your speech are sent directly to your configured Google Gemini API key — nothing is stored on any HeyNova server (HeyNova has no backend server).
+2. VOICE, SCREEN & AI REQUESTS
+- Microphone audio stays transient in RAM. Local Whisper STT works offline.
+- When Gemini / external cloud AI is enabled with your own API key, only your active request/clip goes directly from your PC to your chosen API endpoint.
+- Screen captures are taken only when you trigger vision or Computer Use tasks.
 
-3. You Are in Control
-You can export or delete your local data anytime, disable wake-word listening in Settings, switch to 100% local AI/STT, and revoke API keys whenever you wish.
+3. ZERO TELEMETRY
+HeyNova sends zero analytics, ads, background logs, or tracking beacons anywhere.
+
+4. YOUR CONTROL
+Export your full JSON backup, wipe chat/clipboard history, pause wake word, or delete %LOCALAPPDATA%\HeyNova at any time.

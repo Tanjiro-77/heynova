@@ -56,8 +56,8 @@ SetupLogging=yes
 ChangesEnvironment=yes
 
 [Messages]
-WelcomeLabel1=Meet HeyNova
-WelcomeLabel2=Your ambient AI desktop companion — voice control, dictation, live music lyrics, Office & code automation, all in a sleek Dynamic Notch.%n%nClick Next to install HeyNova on your PC.
+WelcomeLabel1=Meet HeyNova v2.0.0
+WelcomeLabel2=Your ambient AI desktop companion — voice control, dictation, live music lyrics, Computer Use, Office & code automation, all in a sleek Dynamic Notch.%n%nClick Next to install HeyNova v2.0.0 on your PC.
 FinishedHeadingLabel=HeyNova is ready
 FinishedLabel=HeyNova has been installed on your computer.%n%nClick Finish to launch the interactive first-run setup and personalize your Dynamic Notch.
 ClickFinish=Click Finish to start HeyNova.

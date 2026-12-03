@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from heynova.canvas_studio import CanvasStudioDialog
+from heynova.deep_research import ResearchSessionControl, run_deep_research
 from heynova.rag_brain import get_semantic_brain
 from heynova.setup_wizard import NovaMascotPill
 from heynova.storage import LocalStore
@@ -45,6 +47,8 @@ class DashboardDialog(QDialog):
         ("Clipboard", "⧉"),
         ("Automations", "⚡"),
         ("Second Brain", "✦"),
+        ("Projects & Gems", "❖"),
+        ("Research & Audit", "🔭"),
     )
 
     def __init__(
@@ -155,6 +159,8 @@ class DashboardDialog(QDialog):
         self._build_clipboard_page()
         self._build_automations_page()
         self._build_second_brain_page()
+        self._build_projects_gems_page()
+        self._build_research_audit_page()
 
         # Footer
         bottom = QHBoxLayout()
@@ -554,6 +560,127 @@ class DashboardDialog(QDialog):
         lay.addWidget(self.rag_results, stretch=1)
         self.stack.addWidget(page)
 
+    def _build_projects_gems_page(self) -> None:
+        page, lay = make_card(
+            "Projects, Scoped Memory & Persona Gems",
+            "Create isolated workspaces with folder links & custom instructions, plus switch AI Gems (Personas) and Workspace Mode.",
+        )
+        top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+        top_row.addWidget(QLabel("<b>Active Gem:</b>"))
+        self.gem_combo = QComboBox()
+        self.gem_combo.currentIndexChanged.connect(self._on_gem_changed)
+        top_row.addWidget(self.gem_combo, stretch=1)
+
+        top_row.addWidget(QLabel("<b>Work Mode:</b>"))
+        self.hub_mode_combo = QComboBox()
+        for lbl, mid in (("Assistant", "assistant"), ("Work", "work"), ("Code", "code"), ("Autopilot", "autopilot")):
+            self.hub_mode_combo.addItem(lbl, mid)
+        if self.cfg is not None:
+            idx_m = self.hub_mode_combo.findData(getattr(self.cfg, "active_work_mode", "assistant"))
+            if idx_m >= 0:
+                self.hub_mode_combo.setCurrentIndex(idx_m)
+        self.hub_mode_combo.currentIndexChanged.connect(self._on_work_mode_changed)
+        top_row.addWidget(self.hub_mode_combo)
+        lay.addLayout(top_row)
+
+        add_p = QHBoxLayout()
+        add_p.setSpacing(6)
+        self.proj_name_in = QLineEdit()
+        self.proj_name_in.setPlaceholderText("Project name (e.g. HeyNova Launch)...")
+        self.proj_instr_in = QLineEdit()
+        self.proj_instr_in.setPlaceholderText("Project system instructions / repo folder...")
+        new_p_btn = QPushButton("+ Create Project")
+        new_p_btn.setObjectName("PrimaryBtn")
+        new_p_btn.clicked.connect(self._add_project_inline)
+        add_p.addWidget(self.proj_name_in, stretch=2)
+        add_p.addWidget(self.proj_instr_in, stretch=3)
+        add_p.addWidget(new_p_btn)
+        lay.addLayout(add_p)
+
+        split = QHBoxLayout()
+        split.setSpacing(10)
+        self.projects_list = QListWidget()
+        self.projects_list.currentItemChanged.connect(self._on_project_selected)
+        split.addWidget(self.projects_list, stretch=1)
+
+        pm_col = QVBoxLayout()
+        pm_col.addWidget(QLabel("<b>Scoped Project Memory</b>"))
+        pm_row = QHBoxLayout()
+        self.proj_mem_in = QLineEdit()
+        self.proj_mem_in.setPlaceholderText("Save a memory scoped only to selected project...")
+        self.proj_mem_in.returnPressed.connect(self._add_project_mem_inline)
+        pm_add = QPushButton("+ Save")
+        pm_add.setObjectName("SoftBtn")
+        pm_add.clicked.connect(self._add_project_mem_inline)
+        pm_row.addWidget(self.proj_mem_in, stretch=1)
+        pm_row.addWidget(pm_add)
+        pm_col.addLayout(pm_row)
+
+        self.proj_mem_list = QListWidget()
+        pm_col.addWidget(self.proj_mem_list, stretch=1)
+        split.addLayout(pm_col, stretch=1)
+        lay.addLayout(split, stretch=1)
+
+        btns = QHBoxLayout()
+        act_p = QPushButton("✓ Set Active Project")
+        act_p.setObjectName("SoftBtn")
+        act_p.clicked.connect(self._activate_selected_project)
+        clr_p = QPushButton("Clear Active Project")
+        clr_p.setObjectName("SoftBtn")
+        clr_p.clicked.connect(self._clear_active_project)
+        del_p = QPushButton("Delete Project")
+        del_p.setObjectName("DangerBtn")
+        del_p.clicked.connect(self._delete_selected_project)
+        btns.addWidget(act_p)
+        btns.addWidget(clr_p)
+        btns.addWidget(del_p)
+        btns.addStretch(1)
+        lay.addLayout(btns)
+        self.stack.addWidget(page)
+
+    def _build_research_audit_page(self) -> None:
+        page, lay = make_card(
+            "Deep Research, Canvas & Enterprise Audit Log",
+            "Run autonomous multi-step cited Deep Research with mid-run steering, open Canvas & Artifacts Studio, or inspect recent AI action audit logs.",
+        )
+        dr_row = QHBoxLayout()
+        dr_row.setSpacing(6)
+        self.dr_query_in = QLineEdit()
+        self.dr_query_in.setPlaceholderText("Topic for Deep Research (e.g. 'Edge AI hardware benchmarks 2026')...")
+        self.dr_steer_in = QLineEdit()
+        self.dr_steer_in.setPlaceholderText("Optional live steering focus...")
+        steer_btn = QPushButton("Steer")
+        steer_btn.setObjectName("SoftBtn")
+        steer_btn.clicked.connect(self._steer_research)
+        run_dr_btn = QPushButton("🔭 Run Deep Research")
+        run_dr_btn.setObjectName("PrimaryBtn")
+        run_dr_btn.clicked.connect(self._start_deep_research)
+        canvas_btn = QPushButton("🎨 Canvas Studio")
+        canvas_btn.setObjectName("SoftBtn")
+        canvas_btn.clicked.connect(self._open_canvas_studio)
+        dr_row.addWidget(self.dr_query_in, stretch=3)
+        dr_row.addWidget(self.dr_steer_in, stretch=2)
+        dr_row.addWidget(steer_btn)
+        dr_row.addWidget(run_dr_btn)
+        dr_row.addWidget(canvas_btn)
+        lay.addLayout(dr_row)
+
+        self.dr_status_lbl = QLabel("Idle")
+        self.dr_status_lbl.setObjectName("MutedLabel")
+        lay.addWidget(self.dr_status_lbl)
+
+        self.dr_report_box = QTextEdit()
+        self.dr_report_box.setReadOnly(True)
+        self.dr_report_box.setPlaceholderText("Deep Research reports and source citations appear here...")
+        lay.addWidget(self.dr_report_box, stretch=3)
+
+        lay.addWidget(QLabel("<b>Action & Safety Audit Log</b>"))
+        self.audit_list = QListWidget()
+        lay.addWidget(self.audit_list, stretch=2)
+        self._research_ctrl: ResearchSessionControl | None = None
+        self.stack.addWidget(page)
+
     # ── Navigation & Filtering ─────────────────────────────────────────────────
 
     def _switch_page(self, idx: int) -> None:
@@ -667,6 +794,37 @@ class DashboardDialog(QDialog):
         rag_st = get_semantic_brain().stats()
         self.rag_stats_lbl.setText(f"{rag_st['chunks']} chunks • {rag_st['sources']} sources")
 
+        # Gems, Projects & Audit Log
+        self.gem_combo.blockSignals(True)
+        self.gem_combo.clear()
+        gems = self.store.list_gems()
+        for g in gems:
+            self.gem_combo.addItem(f"{g['icon']} {g['name']}", g["id"])
+        if self.cfg is not None:
+            g_idx = self.gem_combo.findData(getattr(self.cfg, "active_gem_id", "general"))
+            if g_idx >= 0:
+                self.gem_combo.setCurrentIndex(g_idx)
+        self.gem_combo.blockSignals(False)
+
+        self.projects_list.clear()
+        projects = self.store.list_projects()
+        active_pid = getattr(self.cfg, "active_project_id", None) if self.cfg is not None else None
+        for p in projects:
+            mark = "● ACTIVE  " if active_pid == p["id"] else ""
+            it = QListWidgetItem(f"{mark}❖ {p['name']} — {str(p.get('instructions') or '')[:48]}")
+            it.setData(Qt.ItemDataRole.UserRole, p["id"])
+            self.projects_list.addItem(it)
+        if projects:
+            self.projects_list.setCurrentRow(0)
+        else:
+            self.proj_mem_list.clear()
+
+        self.audit_list.clear()
+        audits = self.store.list_audit_logs(40)
+        for au in audits:
+            rev = " ↺" if au.get("reversible") else ""
+            self.audit_list.addItem(f"[{au['category']}] {au['action']}{rev} — {au['detail']}")
+
         # Update sidebar counts
         counts = [
             f"{open_tasks}" if open_tasks else "",
@@ -677,6 +835,8 @@ class DashboardDialog(QDialog):
             f"{len(clips)}" if clips else "",
             f"{len(autos)}" if autos else "",
             f"{rag_st['sources']}" if rag_st["sources"] else "",
+            f"{len(projects)}" if projects else "",
+            f"{len(audits)}" if audits else "",
         ]
         for btn, (label, icon_ch), cnt in zip(self._nav_btns, self._NAV_ITEMS, counts):
             btn.setText(f"{icon_ch}  {label} ({cnt})" if cnt else f"{icon_ch}  {label}")
@@ -974,6 +1134,139 @@ class DashboardDialog(QDialog):
     def done(self, result: int) -> None:
         self._mascot.stop_anim()
         super().done(result)
+
+    def _on_gem_changed(self) -> None:
+        if self.cfg is None:
+            return
+        gid = str(self.gem_combo.currentData() or "general")
+        self.cfg.active_gem_id = gid
+        self.cfg.save()
+        self.toast.show_message(f"Active Gem switched: {self.gem_combo.currentText()}", kind="info")
+
+    def _on_work_mode_changed(self) -> None:
+        if self.cfg is None:
+            return
+        wm = str(self.hub_mode_combo.currentData() or "assistant")
+        self.cfg.active_work_mode = wm
+        self.cfg.save()
+        self.toast.show_message(f"Workspace mode: {wm.title()}", kind="info")
+
+    def _add_project_inline(self) -> None:
+        name = self.proj_name_in.text().strip()
+        instr = self.proj_instr_in.text().strip()
+        if not name:
+            return
+        pid = self.store.upsert_project(name, instructions=instr)
+        if self.cfg is not None:
+            self.cfg.active_project_id = pid
+            self.cfg.save()
+        self.proj_name_in.clear()
+        self.proj_instr_in.clear()
+        self.refresh()
+        self.toast.show_message(f"✓ Project '{name}' created & activated")
+
+    def _on_project_selected(self, item: QListWidgetItem | None, _prev=None) -> None:
+        self.proj_mem_list.clear()
+        if item is None:
+            return
+        pid = item.data(Qt.ItemDataRole.UserRole)
+        if pid is None:
+            return
+        for m in self.store.list_project_memories(int(pid)):
+            self.proj_mem_list.addItem(f"◈ {m['fact']}")
+
+    def _add_project_mem_inline(self) -> None:
+        fact = self.proj_mem_in.text().strip()
+        item = self.projects_list.currentItem()
+        if not fact or item is None:
+            return
+        pid = item.data(Qt.ItemDataRole.UserRole)
+        if pid is not None:
+            self.store.add_project_memory(int(pid), fact)
+            self.proj_mem_in.clear()
+            self._on_project_selected(item)
+            self.toast.show_message("✓ Saved scoped project memory")
+
+    def _activate_selected_project(self) -> None:
+        item = self.projects_list.currentItem()
+        if item is not None and self.cfg is not None:
+            self.cfg.active_project_id = int(item.data(Qt.ItemDataRole.UserRole))
+            self.cfg.save()
+            self.refresh()
+            self.toast.show_message("✓ Project activated")
+
+    def _clear_active_project(self) -> None:
+        if self.cfg is not None:
+            self.cfg.active_project_id = None
+            self.cfg.save()
+            self.refresh()
+            self.toast.show_message("Cleared active project", kind="info")
+
+    def _delete_selected_project(self) -> None:
+        item = self.projects_list.currentItem()
+        if item is not None:
+            pid = int(item.data(Qt.ItemDataRole.UserRole))
+            self.store.delete_project(pid)
+            if self.cfg is not None and self.cfg.active_project_id == pid:
+                self.cfg.active_project_id = None
+                self.cfg.save()
+            self.refresh()
+            self.toast.show_message("Project deleted", kind="info")
+
+    def _steer_research(self) -> None:
+        note = self.dr_steer_in.text().strip()
+        if note and self._research_ctrl is not None:
+            self._research_ctrl.steer(note)
+            self.dr_steer_in.clear()
+            self.toast.show_message("Steering queued for live research!", kind="info")
+
+    def _start_deep_research(self) -> None:
+        import threading
+        from PySide6.QtCore import QTimer
+
+        topic = self.dr_query_in.text().strip()
+        if not topic:
+            self.toast.show_message("Enter a research topic first.", kind="warn")
+            return
+        self._research_ctrl = ResearchSessionControl()
+        ctrl = self._research_ctrl
+        self.dr_status_lbl.setText(f"Researching '{topic}'...")
+        result_box: dict[str, object] = {}
+
+        def _worker() -> None:
+            res = run_deep_research(self.llm, topic, depth="deep", store=self.store, control=ctrl)
+            result_box.update(res)
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+
+        def _poll() -> None:
+            if t.is_alive():
+                QTimer.singleShot(250, self, _poll)
+                return
+            if result_box.get("ok"):
+                self.dr_status_lbl.setText(f"Completed — saved to {result_box.get('file_path')}")
+                self.dr_report_box.setMarkdown(str(result_box.get("report_md", "")))
+                self.refresh()
+                self.toast.show_message("✓ Deep Research complete")
+            else:
+                self.dr_status_lbl.setText(str(result_box.get("error") or "Research failed"))
+                self.toast.show_message("Research error", kind="warn")
+
+        QTimer.singleShot(250, self, _poll)
+
+    def _open_canvas_studio(self) -> None:
+        pid = getattr(self.cfg, "active_project_id", None) if self.cfg is not None else None
+        dlg = CanvasStudioDialog(
+            self.store,
+            llm=self.llm,
+            initial_title=self.dr_query_in.text().strip() or "New Canvas",
+            initial_content=self.dr_report_box.toPlainText() or "",
+            project_id=pid,
+            parent=self,
+        )
+        dlg.exec()
+        self.refresh()
 
     def _export_json(self) -> None:
         path, _ = QFileDialog.getSaveFileName(

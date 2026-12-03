@@ -1,14 +1,31 @@
 HeyNova End-User License Agreement (EULA)
-Version 2.0.0 — Created by Arnav Khari
+Software: HeyNova Desktop AI Companion — Version v2.0.0
+Author / Publisher: Arnav Khari
 
-1. Grant of License
-HeyNova is provided to you free of charge for personal desktop use on Windows.
+Please read this End-User License Agreement carefully before installing or using HeyNova v2.0.0. By accepting in the Setup Wizard or installing HeyNova, you agree to these terms.
 
-2. Your Responsibility
-HeyNova can read/write files, execute PowerShell commands, and control applications on your PC at your request. Always review confirmation prompts before approving file deletions, system power actions, or modifying PowerShell commands.
+1. GRANT OF LICENSE
+HeyNova v2.0.0 is licensed free of charge for personal, educational, and productivity desktop use on devices you own or are authorized to operate. You may not redistribute HeyNova as your own proprietary product or strip attribution notices.
 
-3. AI Engines & Third-Party Services
-AI features run locally on your PC using Ollama / OpenAI-compatible local models, or use optional Google Gemini API keys you provide (subject to Google's API terms).
+2. LOCAL-FIRST EXECUTION & AI PROVIDERS
+- Zero HeyNova Cloud Servers: HeyNova runs locally on your PC with zero telemetry, analytics, or account tracking.
+- Local AI: When configured for Ollama / llama.cpp / Whisper, inference runs locally on your PC.
+- Bring-Your-Own API Keys: When using Google Gemini or OpenAI-compatible keys you enter, prompts/clips are sent directly to your selected provider under that provider's terms.
 
-4. No Warranty
-HeyNova is provided "AS IS" without warranty of any kind. The author is not liable for data loss or damages arising from misuse or automated actions.
+3. DESKTOP AUTOMATION, COMPUTER USE & USER RESPONSIBILITY
+HeyNova can manipulate files, generate Office documents, run terminal/PowerShell commands, control browsers (CDP), and move your cursor or type via Computer Use when requested.
+- Always inspect confirmation prompts before approving destructive actions (deletions, system changes, external sends).
+- You are solely responsible for commands you authorize and for verifying AI-generated outputs.
+
+4. MICROPHONE, SCREEN VISION & POCKET REMOTE
+- Microphone audio is processed transiently in memory; wake-word detection stays local until speech is captured for transcription.
+- Pocket Remote (optional local Wi-Fi controller) uses a local PIN; enable it only on trusted private networks.
+
+5. DISCLAIMER OF WARRANTIES
+HeyNova v2.0.0 is provided "AS IS" without warranty of any kind, express or implied. AI models may make mistakes; always verify critical commands, code, and files.
+
+6. LIMITATION OF LIABILITY
+To the maximum extent permitted by law, Arnav Khari is not liable for any data loss, damages, API charges, or interruptions arising from use of HeyNova.
+
+7. REMOVAL
+You may uninstall HeyNova and delete %LOCALAPPDATA%\HeyNova at any time to permanently remove all local databases and settings.

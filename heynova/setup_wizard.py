@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import math
 import sys
 import threading
@@ -19,7 +18,6 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QRadialGradient,
-    QRegion,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -49,7 +47,7 @@ from heynova.llm import (
     recommend_ai_setup,
 )
 from heynova.startup import is_startup_enabled, register_start_menu_shortcut, set_startup_enabled
-from heynova.theme import apply_app_theme, get_theme_tokens, is_dark_theme
+from heynova.theme import apply_app_theme, apply_rounded_window, get_theme_tokens, is_dark_theme
 
 _NOTCH_COLORS = (
     "#000000",
@@ -214,11 +212,15 @@ def _load_agreement_text() -> str:
             parts.append(p.read_text(encoding="utf-8"))
     if not parts:
         return (
-            "HeyNova End-User License & Privacy Notice\n\n"
-            "• Created by Arnav Khari.\n"
-            "• All memories, tasks, notes, and history stay locally on your PC.\n"
-            "• AI features use your Google Gemini API key (or a local model server).\n"
-            "• Always review confirmation prompts before risky system actions."
+            f"HeyNova v{APP_VERSION} End-User License Agreement & Privacy Notice\n\n"
+            "• Created by Arnav Khari — Free personal & productivity desktop license.\n"
+            "• 100% Local-First Architecture: All memories, tasks, notes, Semantic Second-Brain data, "
+            "Atomic Undo Vault snapshots, and chat history stay strictly in %LOCALAPPDATA%\\HeyNova.\n"
+            "• Zero HeyNova Telemetry: No hosted tracking, analytics, or backend servers.\n"
+            "• Bring-Your-Own AI Keys & Local AI: Requests go only to your configured local engine "
+            "(Ollama/llama.cpp) or your Google Gemini / OpenAI-compatible key.\n"
+            "• Desktop Automation & Computer Use: Always inspect confirmation prompts before "
+            "destructive file, shell, browser, or cursor actions."
         )
     return "\n\n---\n\n".join(parts)
 
@@ -1379,6 +1381,14 @@ class SetupWizardDialog(QDialog):
         outline: none;
     }}
     QLineEdit:focus, QComboBox:focus {{ border: 1.5px solid {t['accent']}; background-color: {t['card']}; }}
+    QTextEdit#AgreementPreview {{
+        background-color: {t['card_soft']};
+        color: {t['text']};
+        border: 1px solid {t['border']};
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 11.5px;
+    }}
     QProgressBar {{
         background-color: {t['border']};
         border: none;
@@ -1473,26 +1483,16 @@ class SetupWizardDialog(QDialog):
         self._tour_elapsed = 0.0
 
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        target_w, target_h = 860, 628
+        target_w, target_h = 920, 672
         scr = QApplication.primaryScreen()
         if scr is not None:
             avail = scr.availableGeometry()
-            target_w = min(860, max(720, avail.width() - 32))
-            target_h = min(628, max(540, avail.height() - 32))
+            target_w = min(920, max(740, avail.width() - 32))
+            target_h = min(672, max(560, avail.height() - 32))
         self.setFixedSize(target_w, target_h)
         apply_app_theme(QApplication.instance() if isinstance(QApplication.instance(), QApplication) else None, self._selected_theme)
         self.setStyleSheet(self._build_wizard_css(self._selected_theme))
         self._center_on_screen()
-        if sys.platform == "win32":
-            try:
-                rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, target_w + 1, target_h + 1, 44, 44)
-                ctypes.windll.user32.SetWindowRgn(int(self.winId()), rgn, True)
-            except Exception:
-                pass
-        else:
-            p_mask = QPainterPath()
-            p_mask.addRoundedRect(QRectF(0, 0, target_w, target_h), 22, 22)
-            self.setMask(QRegion(p_mask.toFillPolygon().toPolygon()))
 
         shell_l = QVBoxLayout(self)
         shell_l.setContentsMargins(0, 0, 0, 16)
@@ -1634,6 +1634,24 @@ class SetupWizardDialog(QDialog):
         self.tour_sub.setContentsMargins(72, 0, 72, 0)
         l.addWidget(self.tour_title)
         l.addWidget(self.tour_sub)
+
+        v2_row = QHBoxLayout()
+        v2_row.setSpacing(6)
+        v2_row.addStretch()
+        for feat_txt in (
+            f"✨ v{APP_VERSION}",
+            "🖱️ Computer Use",
+            "🌐 Browser CDP",
+            "🎙️ Meeting Copilot",
+            "🛡️ Atomic Undo Vault",
+            "💫 58 OLED Emotions",
+        ):
+            fc = QLabel(feat_txt)
+            fc.setObjectName("SpecChip")
+            v2_row.addWidget(fc)
+        v2_row.addStretch()
+        l.addSpacing(2)
+        l.addLayout(v2_row)
         l.addStretch()
         self.stack.addWidget(page)
 
@@ -1964,32 +1982,29 @@ class SetupWizardDialog(QDialog):
             mc_l.addLayout(r)
         mc_l.addStretch()
 
-        # Right: License & Privacy Agreement
+        # Right: Comprehensive License & Privacy Agreement (embedded live reader + full view modal)
         priv_card = QFrame()
         priv_card.setObjectName("WhitePanel")
         pc_l = QVBoxLayout(priv_card)
-        pc_l.setContentsMargins(18, 12, 18, 12)
-        pc_l.setSpacing(10)
-        pc_l.addWidget(QLabel("<b>License & Privacy Notice</b>"))
+        pc_l.setContentsMargins(16, 12, 16, 12)
+        pc_l.setSpacing(8)
 
-        for pt in (
-            "• Notes, memories, reminders & clipboard stay in %LOCALAPPDATA%\\HeyNova.",
-            "• Cloud AI requests go only to your configured Gemini key.",
-            "• Local AI & local speech run 100% offline on your hardware.",
-            "• Destructive actions always ask for your confirmation first.",
-        ):
-            pl = QLabel(pt)
-            pl.setWordWrap(True)
-            pl.setObjectName("Sub")
-            pl.setStyleSheet("font-size: 11.5px;")
-            pc_l.addWidget(pl)
-
-        ag_btn = QPushButton("Read Full Terms && Privacy Notice")
+        ag_hdr = QHBoxLayout()
+        ag_hdr.addWidget(QLabel(f"<b>HeyNova v{APP_VERSION} License & Privacy Agreement</b>"))
+        ag_hdr.addStretch()
+        ag_btn = QPushButton("Expand Full View ↗")
         ag_btn.setObjectName("SoftBtn")
         ag_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         ag_btn.clicked.connect(self._show_terms_modal)
-        pc_l.addWidget(ag_btn)
-        pc_l.addStretch()
+        ag_hdr.addWidget(ag_btn)
+        pc_l.addLayout(ag_hdr)
+
+        self.agree_preview_box = QTextEdit()
+        self.agree_preview_box.setObjectName("AgreementPreview")
+        self.agree_preview_box.setReadOnly(True)
+        self.agree_preview_box.setMinimumHeight(175)
+        self.agree_preview_box.setMarkdown(_load_agreement_text())
+        pc_l.addWidget(self.agree_preview_box, stretch=1)
 
         ag_box = QFrame()
         ag_box.setObjectName("AgreeBox")
@@ -1997,7 +2012,7 @@ class SetupWizardDialog(QDialog):
         ab_l.setContentsMargins(12, 8, 12, 8)
         ab_col = QVBoxLayout()
         ab_col.setSpacing(1)
-        ab_t = QLabel("<b>I accept the License & Privacy Notice</b>")
+        ab_t = QLabel("<b>I accept the EULA & Privacy Agreement</b>")
         ab_t.setStyleSheet("font-size: 12px;")
         self.agree_status_lbl = QLabel("Agreed ✓" if self.cfg.accepted_eula else "Required to continue")
         ab_col.addWidget(ab_t)
@@ -2008,10 +2023,9 @@ class SetupWizardDialog(QDialog):
         ab_l.addWidget(self.agree_toggle)
         pc_l.addWidget(ag_box)
 
-        cols.addWidget(mic_card, stretch=1)
-        cols.addWidget(priv_card, stretch=1)
-        l.addLayout(cols)
-        l.addStretch()
+        cols.addWidget(mic_card, stretch=10)
+        cols.addWidget(priv_card, stretch=12)
+        l.addLayout(cols, stretch=1)
         self.stack.addWidget(page)
 
     def _on_mic_signal_detected(self, _ok: bool) -> None:
@@ -2240,11 +2254,11 @@ class SetupWizardDialog(QDialog):
         chips.setSpacing(8)
         for text, r, c in (
             ('☀️  "Daily briefing"', 0, 0),
-            ('📊  "Make a PowerPoint on AI trends"', 0, 1),
-            ('📈  "Create an Excel monthly budget"', 1, 0),
-            ('💾  "Check disk space && Wi-Fi password"', 1, 1),
-            ('🎵  "Play rain sounds"', 2, 0),
-            ('📄  "Screenshots to PDF"', 2, 1),
+            ('🖱️  "Move cursor to top-right and click"', 0, 1),
+            ('📊  "Make a PowerPoint on AI trends"', 1, 0),
+            ('🌐  "Summarize my active Chrome tab"', 1, 1),
+            ('📈  "Create an Excel monthly budget"', 2, 0),
+            ('🎵  "Play rain sounds"', 2, 1),
         ):
             btn_chip = QPushButton(text)
             btn_chip.setObjectName("PromptChip")
@@ -2355,21 +2369,31 @@ class SetupWizardDialog(QDialog):
     def _show_terms_modal(self) -> None:
         tk = get_theme_tokens(self._selected_theme)
         dlg = QDialog(self)
-        dlg.setWindowTitle("HeyNova License & Privacy Notice")
-        dlg.resize(560, 440)
+        dlg.setWindowTitle(f"HeyNova v{APP_VERSION} — End-User License Agreement & Privacy Notice")
+        dlg.resize(760, 580)
         dlg.setStyleSheet(
             f"QDialog {{ background: {tk['bg']}; }} "
-            f"QTextEdit {{ color: {tk['text']}; background: {tk['card']}; border: 1px solid {tk['border']}; border-radius: 10px; padding: 10px; }}"
+            f"QTextEdit {{ color: {tk['text']}; background: {tk['card']}; border: 1px solid {tk['border']}; border-radius: 12px; padding: 14px; font-size: 12.5px; }}"
         )
         l = QVBoxLayout(dlg)
+        l.setContentsMargins(18, 16, 18, 16)
+        l.setSpacing(10)
         te = QTextEdit()
         te.setReadOnly(True)
-        te.setPlainText(_load_agreement_text())
+        te.setMarkdown(_load_agreement_text())
         l.addWidget(te)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        if not self.agree_toggle.isChecked():
+            acc = QPushButton("Accept Agreement ✓")
+            acc.setObjectName("ContinueBtn")
+            acc.clicked.connect(lambda: (self.agree_toggle.setChecked(True), dlg.accept()))
+            btn_row.addWidget(acc)
         ok = QPushButton("Close")
         ok.setObjectName("SoftBtn")
         ok.clicked.connect(dlg.accept)
-        l.addWidget(ok, alignment=Qt.AlignmentFlag.AlignRight)
+        btn_row.addWidget(ok)
+        l.addLayout(btn_row)
         dlg.exec()
 
     def _on_specs_ready(self, rec: dict) -> None:
@@ -2666,6 +2690,14 @@ class SetupWizardDialog(QDialog):
     def reject(self) -> None:
         self._stop_all_anims()
         super().reject()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        apply_rounded_window(self, 22)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        apply_rounded_window(self, 22)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 56:

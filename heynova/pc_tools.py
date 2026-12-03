@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -321,6 +322,9 @@ def paste_text_into_active(text: str, live_typing: bool | None = None) -> dict[s
 
 
 def press_shortcut_key(key_name: str) -> dict[str, object]:
+    """Press a single key or modifier combo like 'enter', 'alt+tab', 'ctrl+shift+t', 'win+d', or 'f5'."""
+    from heynova.win_target import KEYEVENTF_KEYUP, user32
+
     vk_table = {
         "enter": 0x0D,
         "return": 0x0D,
@@ -329,19 +333,74 @@ def press_shortcut_key(key_name: str) -> dict[str, object]:
         "esc": 0x1B,
         "space": 0x20,
         "backspace": 0x08,
+        "delete": 0x2E,
+        "del": 0x2E,
+        "insert": 0x2D,
+        "home": 0x24,
+        "end": 0x23,
+        "pageup": 0x21,
+        "pgup": 0x21,
+        "pagedown": 0x22,
+        "pgdn": 0x22,
         "up": 0x26,
         "down": 0x28,
         "left": 0x25,
         "right": 0x27,
+        "printscreen": 0x2C,
+        "prtsc": 0x2C,
     }
-    low = key_name.strip().lower()
-    if low in vk_table:
-        send_virtual_key(vk_table[low])
-        return {"ok": True, "pressed": low}
-    if low.startswith("ctrl+") and len(low) == 6 and low[-1].isalpha():
-        _send_ctrl_key(ord(low[-1].upper()))
-        return {"ok": True, "pressed": low}
-    return {"ok": False, "error": f"Unsupported key: {key_name}"}
+    for fn in range(1, 13):
+        vk_table[f"f{fn}"] = 0x6F + fn
+
+    mod_map = {
+        "ctrl": 0x11,
+        "control": 0x11,
+        "alt": 0x12,
+        "shift": 0x10,
+        "win": 0x5B,
+        "super": 0x5B,
+    }
+
+    raw = (key_name or "").strip().lower()
+    if not raw:
+        return {"ok": False, "error": "Empty key expression."}
+
+    parts = [p.strip() for p in raw.split("+") if p.strip()]
+    mods: list[int] = []
+    main_vk: int | None = None
+    for part in parts:
+        if part in mod_map and len(parts) > 1:
+            mods.append(mod_map[part])
+        elif part in vk_table:
+            main_vk = vk_table[part]
+        elif len(part) == 1 and part.isalnum():
+            main_vk = ord(part.upper())
+        elif part in mod_map:
+            main_vk = mod_map[part]
+        else:
+            return {"ok": False, "error": f"Unsupported key: {key_name}"}
+
+    if main_vk is None:
+        return {"ok": False, "error": f"No primary key specified in: {key_name}"}
+
+    if not mods:
+        send_virtual_key(main_vk)
+        return {"ok": True, "pressed": raw}
+
+    if user32 is None:
+        return {"ok": False, "error": "Modifier key combos require Windows user32."}
+
+    for mk in mods:
+        user32.keybd_event(mk, 0, 0, 0)
+    user32.keybd_event(main_vk, 0, 0, 0)
+    time.sleep(0.025)
+    user32.keybd_event(main_vk, 0, KEYEVENTF_KEYUP, 0)
+    for mk in reversed(mods):
+        user32.keybd_event(mk, 0, KEYEVENTF_KEYUP, 0)
+    return {"ok": True, "pressed": raw}
+
+
+press_key_combo = press_shortcut_key
 
 
 def click_ui_control(control_name: str) -> dict[str, object]:
@@ -399,15 +458,119 @@ def web_search(query: str) -> dict[str, object]:
     return {"ok": True, "url": url}
 
 
+def _primary_screen_size() -> tuple[int, int]:
+    user32 = ctypes.windll.user32
+    return max(1, int(user32.GetSystemMetrics(0))), max(1, int(user32.GetSystemMetrics(1)))
+
+
+def _virtual_screen_bounds() -> tuple[int, int, int, int]:
+    user32 = ctypes.windll.user32
+    vw = int(user32.GetSystemMetrics(78))
+    vh = int(user32.GetSystemMetrics(79))
+    if vw > 0 and vh > 0:
+        vx = int(user32.GetSystemMetrics(76))
+        vy = int(user32.GetSystemMetrics(77))
+        return vx, vy, vw, vh
+    sw, sh = _primary_screen_size()
+    return 0, 0, sw, sh
+
+
+def move_cursor_to_pixel(target_x: int, target_y: int, label: str = "") -> dict[str, object]:
+    """Glide the mouse cursor smoothly to physical pixel (target_x, target_y) without clicking."""
+    from heynova.live_visuals import _move_os_cursor, clear_visual_state, get_cursor_pos, smooth_move_cursor
+
+    vx, vy, vw, vh = _virtual_screen_bounds()
+    tx = max(vx, min(vx + vw - 1, int(target_x)))
+    ty = max(vy, min(vy + vh - 1, int(target_y)))
+    smooth_move_cursor(
+        tx,
+        ty,
+        label=label or f"Moving cursor to ({tx}, {ty})",
+        not_doing="Not clicking or pressing keys",
+    )
+    moved_ok = _move_os_cursor(tx, ty)
+    clear_visual_state(
+        f"Cursor moved to ({tx}, {ty})" if moved_ok else "Cursor move blocked by OS",
+        "Not clicking anything",
+        status="idle" if moved_ok else "blocked",
+    )
+    ax, ay = get_cursor_pos()
+    if not moved_ok:
+        return {"ok": False, "error": "OS denied cursor movement (an elevated window may be focused).", "x": ax, "y": ay}
+    return {"ok": True, "x": ax, "y": ay, "target_x": tx, "target_y": ty}
+
+
+def move_cursor_normalized(x_norm: float, y_norm: float, label: str = "") -> dict[str, object]:
+    """Move cursor visibly using normalized 0..1000 screen coordinates without clicking."""
+    sw, sh = _primary_screen_size()
+    px = max(0, min(sw - 1, int(round((float(x_norm) / 1000.0) * sw))))
+    py = max(0, min(sh - 1, int(round((float(y_norm) / 1000.0) * sh))))
+    return move_cursor_to_pixel(px, py, label=label or f"Moving cursor to ({px}, {py})")
+
+
+def move_cursor_direction(direction: str = "", pixels: int = 240) -> dict[str, object]:
+    """Move cursor visibly by direction/region (left, right, up, down, center, corners) or default step."""
+    from heynova.live_visuals import get_cursor_pos
+
+    sw, sh = _primary_screen_size()
+    sx, sy = get_cursor_pos()
+    d = re.sub(r"[\s\-]+", "_", (direction or "").strip().lower())
+    step = max(20, min(max(sw, sh), int(pixels or 240)))
+
+    if d in {"center", "middle", "centre"}:
+        tx, ty = sw // 2, sh // 2
+        if abs(tx - sx) < 18 and abs(ty - sy) < 18:
+            tx = min(sw - 60, sx + 180)
+        return move_cursor_to_pixel(tx, ty, label="Moving cursor to center")
+
+    presets: dict[str, tuple[int, int]] = {
+        "top_left": (80, 80),
+        "upper_left": (80, 80),
+        "top_right": (sw - 80, 80),
+        "upper_right": (sw - 80, 80),
+        "bottom_left": (80, sh - 80),
+        "lower_left": (80, sh - 80),
+        "bottom_right": (sw - 80, sh - 80),
+        "lower_right": (sw - 80, sh - 80),
+        "top": (sx, 70),
+        "top_edge": (sw // 2, 70),
+        "bottom": (sx, sh - 70),
+        "bottom_edge": (sw // 2, sh - 70),
+        "left_edge": (70, sy),
+        "right_edge": (sw - 70, sy),
+    }
+    if d in presets:
+        tx, ty = presets[d]
+        return move_cursor_to_pixel(tx, ty, label=f"Moving cursor to {d.replace('_', ' ')}")
+
+    dx, dy = 0, 0
+    if "left" in d:
+        dx -= step
+    if "right" in d:
+        dx += step
+    if "up" in d:
+        dy -= step
+    if "down" in d:
+        dy += step
+
+    if dx == 0 and dy == 0:
+        # Generic "move the cursor" -> always perform a clear visible glide
+        dx = step if sx < sw - step - 40 else -step
+        dy = -min(90, step // 2) if sy > 120 else min(90, step // 2)
+        lbl = "Moving cursor"
+    else:
+        lbl = f"Moving cursor {d.replace('_', ' ')}"
+
+    return move_cursor_to_pixel(sx + dx, sy + dy, label=lbl)
+
+
 def mouse_click_normalized(
     x_norm: float, y_norm: float, button: str = "left", double: bool = False
 ) -> dict[str, object]:
     """Move cursor visibly and click using normalized 0..1000 screen coordinates."""
-    from heynova.live_visuals import smooth_click_at
+    from heynova.live_visuals import clear_visual_state, smooth_click_at
 
-    user32 = ctypes.windll.user32
-    sw = int(user32.GetSystemMetrics(0))
-    sh = int(user32.GetSystemMetrics(1))
+    sw, sh = _primary_screen_size()
     px = max(0, min(sw - 1, int(round((float(x_norm) / 1000.0) * sw))))
     py = max(0, min(sh - 1, int(round((float(y_norm) / 1000.0) * sh))))
 
@@ -419,6 +582,7 @@ def mouse_click_normalized(
         label=f"{'Double-click' if double else f'{button.capitalize()}-click'} ({px}, {py})",
         not_doing="Not pressing keyboard shortcuts",
     )
+    clear_visual_state(f"Clicked ({px}, {py})", "Not holding mouse buttons")
 
     return {"ok": True, "x": px, "y": py, "button": button, "double": double}
 

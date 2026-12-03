@@ -12,12 +12,14 @@ os.environ.setdefault("FFREPORT", "level=quiet")
 
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Qt, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from heynova import mega_tools, pc_tools
 from heynova.audio import SpeechRecorder, WakeWordListener
 from heynova.automations import AutomationEngine
+from heynova.canvas_studio import CanvasStudioDialog
 from heynova.commands import CommandRouter
 from heynova.config import ASSETS_DIR, HeyNovaConfig
 from heynova.dashboard_ui import DashboardDialog
@@ -127,6 +129,18 @@ class AppController(QObject):
             gemini_fallback_keys=self.cfg.gemini_fallback_keys,
             local_auto_fallback=self.cfg.local_auto_fallback,
             openai_api_key=self.cfg.openai_api_key,
+            openai_model=self.cfg.openai_model,
+            anthropic_api_key=self.cfg.anthropic_api_key,
+            claude_model=self.cfg.claude_model,
+            deepseek_api_key=self.cfg.deepseek_api_key,
+            deepseek_model=self.cfg.deepseek_model,
+            grok_api_key=self.cfg.grok_api_key,
+            grok_model=self.cfg.grok_model,
+            mistral_api_key=self.cfg.mistral_api_key,
+            mistral_model=self.cfg.mistral_model,
+            perplexity_api_key=self.cfg.perplexity_api_key,
+            perplexity_model=self.cfg.perplexity_model,
+            reasoning_effort=self.cfg.reasoning_effort,
         )
         self.mcp_mgr = McpClientManager(self.cfg.mcp_servers)
         self.meeting_copilot = MeetingCopilot(
@@ -167,6 +181,7 @@ class AppController(QObject):
             abort_event=self._abort_cu_ev,
             cdp_port=self.cfg.browser_cdp_port,
             rag_folders=self.cfg.rag_folders or ["documents", "desktop"],
+            cfg=self.cfg,
         )
         self.router.user_title = self.cfg.user_title
         self.router.language = self.cfg.language
@@ -248,6 +263,7 @@ class AppController(QObject):
         self.pill.system_check_requested.connect(self.open_system_check)
         self.pill.exit_requested.connect(lambda: self.enter_standby(say_goodbye=True))
         self.pill.teleprompter_requested.connect(lambda: self._handle_teleprompter(True))
+        self.pill.canvas_requested.connect(self.open_canvas)
         self.pill.clipboard_requested.connect(self._open_clipboard_studio)
         self.pill.meeting_requested.connect(self._toggle_meeting_copilot)
         self.pill.pocket_requested.connect(self._toggle_pocket_remote)
@@ -717,9 +733,9 @@ class AppController(QObject):
         elif action == "mute":
             send_virtual_key(VK_VOLUME_MUTE)
         elif action == "slide_next":
-            pc_tools.press_key_combo("right")
+            pc_tools.press_shortcut_key("right")
         elif action == "slide_prev":
-            pc_tools.press_key_combo("left")
+            pc_tools.press_shortcut_key("left")
 
     def _transcribe_audio(self, audio, allow_lazy_load: bool = True) -> tuple[str, str | None]:
         """Transcribe speech with Gemini Audio and automatic fallback to Local ONNX STT."""
@@ -1002,6 +1018,15 @@ class AppController(QObject):
         )
         dlg.exec()
 
+    def open_canvas(self) -> None:
+        dlg = CanvasStudioDialog(
+            self.store,
+            llm=self.llm,
+            project_id=self.cfg.active_project_id,
+            parent=self.pill,
+        )
+        dlg.exec()
+
     def start_new_chat(self) -> None:
         self.router.clear_chat_context()
         self.pill.hide_reply()
@@ -1070,7 +1095,7 @@ class AppController(QObject):
         self.voice.language = self.cfg.language
         self.stt.language = self.cfg.language
         self.pill.set_language_badge(self.cfg.language)
-        self.pill.setWindowOpacity(self.cfg.pill_opacity)
+        self.pill.set_pill_opacity(self.cfg.pill_opacity)
         self.pill.set_idle_tuck(self.cfg.idle_tuck_line)
         self.pill.apply_look(
             {
@@ -1094,6 +1119,18 @@ class AppController(QObject):
         self.llm.gemini_model = self.cfg.gemini_model
         self.llm.local_auto_fallback = self.cfg.local_auto_fallback
         self.llm.openai_api_key = self.cfg.openai_api_key
+        self.llm.openai_model = self.cfg.openai_model
+        self.llm.anthropic_api_key = self.cfg.anthropic_api_key
+        self.llm.claude_model = self.cfg.claude_model
+        self.llm.deepseek_api_key = self.cfg.deepseek_api_key
+        self.llm.deepseek_model = self.cfg.deepseek_model
+        self.llm.grok_api_key = self.cfg.grok_api_key
+        self.llm.grok_model = self.cfg.grok_model
+        self.llm.mistral_api_key = self.cfg.mistral_api_key
+        self.llm.mistral_model = self.cfg.mistral_model
+        self.llm.perplexity_api_key = self.cfg.perplexity_api_key
+        self.llm.perplexity_model = self.cfg.perplexity_model
+        self.llm.reasoning_effort = self.cfg.reasoning_effort
         self.llm._key_cooldown_until.clear()
         self.router.user_title = self.cfg.user_title
         self.router.language = self.cfg.language
@@ -1151,6 +1188,14 @@ class AppController(QObject):
 def main() -> int:
     if "--mcp" in sys.argv:
         return run_mcp_stdio()
+
+    # Use exact fractional DPI scaling across 125% / 150% / 175% Windows laptops
+    try:
+        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+            Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+        )
+    except Exception:
+        pass
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)

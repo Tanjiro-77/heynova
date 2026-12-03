@@ -12,7 +12,7 @@ import urllib.parse
 import webbrowser
 from dataclasses import dataclass
 
-from heynova import apex_tools, beast_tools, browser_cdp, coding_tools, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools, word_live
+from heynova import apex_tools, beast_tools, browser_cdp, coding_tools, deep_research, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools, word_live
 from heynova.agent import NovaAgent
 from heynova.llm import LocalLLM
 from heynova.rag_brain import get_semantic_brain
@@ -190,10 +190,12 @@ class CommandRouter:
         abort_event=None,
         cdp_port: int = 9222,
         rag_folders: list[str] | None = None,
+        cfg=None,
     ) -> None:
         self.store = store
         self.voice = voice
         self.llm = llm
+        self.cfg = cfg
         self.teleprompter_cb = teleprompter_cb
         self.media_monitor = media_monitor
         self.music_player = music_player
@@ -229,6 +231,7 @@ class CommandRouter:
             abort_event=abort_event,
             cdp_port=cdp_port,
             rag_folders=self.rag_folders,
+            cfg=cfg,
         )
         self._active_routines: set[str] = set()
         self._chat_history: list[dict[str, str]] = self._load_persistent_history()
@@ -1826,6 +1829,77 @@ class CommandRouter:
             msg = "Live Ghost Cursor and typing transparency HUD enabled."
             self.voice.speak_text(msg)
             return CommandResult(True, msg)
+
+        # 7c. Direct & Natural Cursor / Mouse Movement (no accidental clicking)
+        m_cursor = re.match(
+            r"^(?:hey\s+nova[\s,]+)?(?:please\s+|can\s+you\s+|could\s+you\s+)?"
+            r"(?:move|shift|nudge|slide|put|place|point|hover)\s+"
+            r"(?:the\s+|my\s+)?(?:mouse\s+(?:cursor|curser)|cursor|curser|mouse|pointer)"
+            r"(?:\s+(.*))?$",
+            low,
+        )
+        if m_cursor:
+            def _finish_cursor(res_mc: dict[str, object], ok_msg: str) -> CommandResult:
+                ok_mv = bool(res_mc.get("ok"))
+                out_msg = ok_msg if ok_mv else str(res_mc.get("error") or "Could not move the cursor.")
+                self.voice.speak_text(out_msg)
+                return CommandResult(ok_mv, out_msg)
+
+            rest = (m_cursor.group(1) or "").strip()
+            # Explicit pixel coordinates: "move cursor to 600 400" or "(600, 400)"
+            m_xy = re.search(r"(\d{1,4})\s*[,x\s]\s*(\d{1,4})", rest)
+            if m_xy and not re.search(r"\b(?:px|pixel|pixels)\b", rest):
+                res_mc = pc_tools.move_cursor_to_pixel(int(m_xy.group(1)), int(m_xy.group(2)))
+                return _finish_cursor(res_mc, f"Moved cursor to ({res_mc.get('x')}, {res_mc.get('y')}).")
+
+            # Parse relative pixel step if specified (e.g. "left 300 pixels", "a little up")
+            m_px = re.search(r"\b(\d{1,4})\s*(?:px|pixels?|points?)?\b", rest)
+            step_px = int(m_px.group(1)) if m_px else (
+                95 if any(w in rest for w in ("little", "bit", "slightly", "tiny"))
+                else (460 if any(w in rest for w in ("far", "lot", "way", "edge")) else 240)
+            )
+            cleaned = re.sub(
+                r"\b(?:to|toward|towards|at|on|over|by|for|the|a|an|slightly|little|bit|way|far|lot|\d+\s*(?:px|pixels?|points?)?)\b",
+                " ",
+                rest,
+            )
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+            dir_tokens = {
+                "left", "right", "up", "down", "center", "centre", "middle",
+                "top", "bottom", "top left", "top right", "bottom left", "bottom right",
+                "upper left", "upper right", "lower left", "lower right",
+                "up left", "up right", "down left", "down right",
+                "left edge", "right edge", "top edge", "bottom edge",
+            }
+            if not cleaned or cleaned in dir_tokens:
+                res_mc = pc_tools.move_cursor_direction(cleaned, pixels=step_px)
+                desc = cleaned if cleaned else "across the screen"
+                return _finish_cursor(res_mc, f"Moved the cursor {desc}.")
+
+            # Named UI control in active window (e.g. "move the cursor to File" / "hover over Search")
+            target_ui = re.sub(r"^(?:to|toward|towards|at|on|over)\s+(?:the\s+)?", "", rest).strip()
+            if target_ui:
+                ok_loc, el, _ = uia_tools.locate_ui_element(target_ui)
+                if ok_loc and el is not None:
+                    cx = el.x + max(1, el.w // 2)
+                    cy = el.y + max(1, el.h // 2)
+                    res_mc = pc_tools.move_cursor_to_pixel(cx, cy, label=f"Moving cursor to {el.name or target_ui}")
+                    return _finish_cursor(res_mc, f'Moved cursor to "{el.name or target_ui}".')
+                # Fall through to Vision AI agent (which has inspect_screen + move_cursor_normalized)
+
+        # 7b. Deterministic Deep Research Mode
+        m_dr = re.match(
+            r"^(?:deep\s+research(?:\s+(?:on|about))?|research\s+report\s+(?:on|about))\s+(.+)$",
+            low,
+        )
+        if m_dr:
+            topic = m_dr.group(1).strip()
+            res_dr = deep_research.run_deep_research(self.llm, topic, depth="deep", store=self.store)
+            if res_dr.get("ok"):
+                msg = f"Completed cited Deep Research on '{topic}' ({len(res_dr.get('sources') or [])} sources). Saved to {res_dr.get('file_path')}."
+                self._speak_with_emote(msg, "idea", min_ms=4200)
+                return CommandResult(True, msg)
 
         # 8. Agentic PC + File Control & Conversational AI (Gemini + Local Unlimited fallback)
         memories = [m.fact for m in self.store.list_memories(limit=150)]

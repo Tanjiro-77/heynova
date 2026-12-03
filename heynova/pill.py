@@ -37,7 +37,6 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
     QFrame,
-    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -49,6 +48,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+
+from heynova.theme import apply_rounded_window
 
 
 class NotchIconButton(QAbstractButton):
@@ -2320,6 +2322,11 @@ class _MenuGridTile(QAbstractButton):
             p.drawRoundedRect(QRectF(cx - 2.4, cy - 6.0, 4.8, 2.4), 0.9, 0.9)
             p.drawLine(QPointF(cx - 2.4, cy - 0.5), QPointF(cx + 2.4, cy - 0.5))
             p.drawLine(QPointF(cx - 2.4, cy + 2.2), QPointF(cx + 1.8, cy + 2.2))
+        elif aid == "canvas":
+            p.drawRoundedRect(QRectF(cx - 6.2, cy - 4.6, 12.4, 9.2), 1.8, 1.8)
+            p.drawLine(QPointF(cx, cy - 4.6), QPointF(cx, cy + 4.6))
+            p.drawLine(QPointF(cx - 4.0, cy - 1.5), QPointF(cx - 1.5, cy - 1.5))
+            p.drawLine(QPointF(cx + 1.5, cy + 1.2), QPointF(cx + 4.2, cy + 1.2))
         elif aid == "meeting":
             p.drawRoundedRect(QRectF(cx - 6.0, cy - 4.5, 12.0, 8.6), 2.2, 2.2)
             p.setBrush(QColor("#34D399"))
@@ -2404,6 +2411,7 @@ class NotchLookMenuPanel(QFrame):
         grid.setVerticalSpacing(6)
         grid_items = [
             ("dashboard", "Hub", False),
+            ("canvas", "Canvas Studio", False),
             ("history", "History", False),
             ("new_chat", "New chat", False),
             ("clipboard", "Magic Paste", False),
@@ -2411,7 +2419,6 @@ class NotchLookMenuPanel(QFrame):
             ("teleprompter", "Teleprompter", False),
             ("capabilities", "What Nova can do", False),
             ("sites", "Your sites", False),
-            ("apps", "App names", False),
             ("guide", "Guide", False),
             ("check", "System check", False),
             ("privacy", "Privacy", False),
@@ -2666,6 +2673,14 @@ class StickyCardWindow(QFrame):
     def mouseReleaseEvent(self, event) -> None:
         self._drag_off = None
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        apply_rounded_window(self, 16)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        apply_rounded_window(self, 16)
+
 
 class FloatingPill(QWidget):
     """True MacBook-style pure-black concave-ear notch matching the heynixi screenshots."""
@@ -2685,6 +2700,7 @@ class FloatingPill(QWidget):
     report_requested = Signal()
     exit_requested = Signal()
     teleprompter_requested = Signal()
+    canvas_requested = Signal()
     clipboard_requested = Signal()
     meeting_requested = Signal()
     pocket_requested = Signal()
@@ -2755,15 +2771,16 @@ class FloatingPill(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
-        self.setWindowOpacity(opacity)
+        # Keep OS layered window at 1.0 opacity; apply user pill opacity inside paintEvent colors
+        # to avoid Windows LWA_ALPHA + UpdateLayeredWindow rectangular glitches on laptop GPUs.
+        self._pill_opacity = max(0.30, min(1.0, float(opacity)))
 
         # Single internal content wrapper so OS window bounds never jerk during 60fps morphs
         self.content_wrap = QWidget(self)
-        self._content_fx = QGraphicsOpacityEffect(self.content_wrap)
-        self._content_fx.setOpacity(1.0)
-        self.content_wrap.setGraphicsEffect(self._content_fx)
+        self.content_wrap.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
 
         # Leave horizontal room for concave top ears when docked
         root = QVBoxLayout(self.content_wrap)
@@ -3506,6 +3523,8 @@ class FloatingPill(QWidget):
             self.new_chat_requested.emit()
         elif action_id == "teleprompter":
             self.teleprompter_requested.emit()
+        elif action_id == "canvas":
+            self.canvas_requested.emit()
         elif action_id == "history":
             self.history_requested.emit()
         elif action_id == "capabilities":
@@ -3550,6 +3569,10 @@ class FloatingPill(QWidget):
         self._idle_tuck = bool(enabled)
         self._startup_peek = False
         self._sync_notch_layout(animate=True)
+
+    def set_pill_opacity(self, opacity: float) -> None:
+        self._pill_opacity = max(0.30, min(1.0, float(opacity)))
+        self.update()
 
     def _now_str(self) -> str:
         return dt.datetime.now().strftime("%a %d %b %H:%M")
@@ -3733,7 +3756,7 @@ class FloatingPill(QWidget):
             self._cur_w, self._cur_h = float(tw), float(th)
             self._target_w, self._target_h = float(tw), float(th)
             self._anim_progress = 1.0
-            self._content_fx.setOpacity(1.0)
+            self.content_wrap.setVisible(not slim_line)
             self._apply_window_geometry(tw, th)
             self.content_wrap.setGeometry(0, 0, tw, th)
             self.update()
@@ -3753,7 +3776,7 @@ class FloatingPill(QWidget):
 
         cx_off = max(0, (self.width() - tw) // 2)
         self.content_wrap.setGeometry(cx_off, 0, tw, th)
-        self._content_fx.setOpacity(0.0 if self._fade_content else 1.0)
+        self.content_wrap.setVisible(not (self._fade_content or self._closing_to_slim))
 
         if not self._morph_timer.isActive():
             self._morph_timer.start(15)
@@ -3767,18 +3790,20 @@ class FloatingPill(QWidget):
         self._cur_w = self._start_w + (self._target_w - self._start_w) * e
         self._cur_h = self._start_h + (self._target_h - self._start_h) * e
 
-        if self._fade_content:
-            alpha = max(0.0, min(1.0, (self._anim_progress - 0.22) / 0.60))
-            self._content_fx.setOpacity(alpha)
+        if self._closing_to_slim:
+            self.content_wrap.setVisible(False)
+        elif self._fade_content:
+            self.content_wrap.setVisible(self._anim_progress >= 0.34)
         else:
-            self._content_fx.setOpacity(1.0)
+            self.content_wrap.setVisible(self._cur_h >= 20.0)
 
         if self._anim_progress >= 1.0:
             self._morph_timer.stop()
+            closing_done = self._closing_to_slim
             self._closing_to_slim = False
             tw, th = int(round(self._target_w)), int(round(self._target_h))
             self._cur_w, self._cur_h = float(tw), float(th)
-            self._content_fx.setOpacity(1.0)
+            self.content_wrap.setVisible(not closing_done and th >= 20)
             self._apply_window_geometry(tw, th)
             self.content_wrap.setGeometry(0, 0, tw, th)
         self.update()
@@ -3786,6 +3811,10 @@ class FloatingPill(QWidget):
     def paintEvent(self, event) -> None:
         """Paint pure-black concave-ear MacBook notch centered inside the animation canvas."""
         p = QPainter(self)
+        # Explicitly clear layered alpha surface before painting to prevent rectangular residue
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.fillRect(self.rect(), Qt.GlobalColor.transparent)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = float(self.width()), float(self.height())
         cx = w / 2.0
@@ -3793,16 +3822,17 @@ class FloatingPill(QWidget):
         nh = max(12.0, min(h, self._cur_h))
 
         p.setPen(Qt.PenStyle.NoPen)
+        alpha_i = max(76, min(255, int(round(255 * self._pill_opacity))))
         base_col = QColor(self._notch_color)
-        surf_grad = QLinearGradient(0, 0, 0, nh)
-        surf_grad.setColorAt(
-            0.0,
-            QColor(
-                min(255, base_col.red() + 14),
-                min(255, base_col.green() + 14),
-                min(255, base_col.blue() + 18),
-            ),
+        base_col.setAlpha(alpha_i)
+        top_col = QColor(
+            min(255, base_col.red() + 14),
+            min(255, base_col.green() + 14),
+            min(255, base_col.blue() + 18),
+            alpha_i,
         )
+        surf_grad = QLinearGradient(0, 0, 0, nh)
+        surf_grad.setColorAt(0.0, top_col)
         surf_grad.setColorAt(0.45, base_col)
         surf_grad.setColorAt(1.0, base_col)
         p.setBrush(surf_grad)

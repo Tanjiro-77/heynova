@@ -146,6 +146,38 @@ def get_cursor_pos() -> tuple[int, int]:
     return 0, 0
 
 
+_MOUSEEVENTF_MOVE = 0x0001
+_MOUSEEVENTF_ABSOLUTE = 0x8000
+_MOUSEEVENTF_VIRTUALDESK = 0x4000
+_INPUT_MOUSE = 0
+
+
+def _move_os_cursor(px: int, py: int) -> bool:
+    user32 = ctypes.windll.user32
+    if user32.SetCursorPos(int(px), int(py)):
+        return True
+    vx = int(user32.GetSystemMetrics(76))
+    vy = int(user32.GetSystemMetrics(77))
+    vw = max(1, int(user32.GetSystemMetrics(78)) or int(user32.GetSystemMetrics(0)) or 1)
+    vh = max(1, int(user32.GetSystemMetrics(79)) or int(user32.GetSystemMetrics(1)) or 1)
+    ax = int(round(((int(px) - vx) * 65535.0) / max(1, vw - 1)))
+    ay = int(round(((int(py) - vy) * 65535.0) / max(1, vh - 1)))
+    inp = _INPUT(
+        type=_INPUT_MOUSE,
+        union=_INPUT_UNION(
+            mi=_MOUSEINPUT(
+                dx=ax,
+                dy=ay,
+                mouseData=0,
+                dwFlags=_MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK,
+                time=0,
+                dwExtraInfo=0,
+            )
+        ),
+    )
+    return bool(user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
+
+
 def smooth_move_cursor(
     target_x: int,
     target_y: int,
@@ -158,9 +190,8 @@ def smooth_move_cursor(
 ) -> tuple[int, int]:
     """Glide the OS cursor visibly along a smooth eased path to (target_x, target_y)."""
     tx, ty = int(target_x), int(target_y)
-    user32 = ctypes.windll.user32
     if not _VISUAL_ENABLED:
-        user32.SetCursorPos(tx, ty)
+        _move_os_cursor(tx, ty)
         return tx, ty
 
     sx, sy = get_cursor_pos()
@@ -186,7 +217,7 @@ def smooth_move_cursor(
         eased = t * t * (3.0 - 2.0 * t)
         cx = int(round(sx + (tx - sx) * eased))
         cy = int(round(sy + (ty - sy) * eased))
-        user32.SetCursorPos(cx, cy)
+        _move_os_cursor(cx, cy)
         emit_visual_event(
             "cursor_move",
             x=cx,
@@ -361,6 +392,7 @@ class VisualActionOverlay(QWidget):
             | Qt.WindowType.WindowTransparentForInput
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
 
@@ -464,9 +496,12 @@ class VisualActionOverlay(QWidget):
         return QColor("#22D3EE"), QColor("#38BDF8")
 
     def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.fillRect(self.rect(), Qt.GlobalColor.transparent)
         if not self._active:
             return
-        p = QPainter(self)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         primary_c, accent_c = self._status_colors()
@@ -601,6 +636,7 @@ class LiveWordTypewriterWindow(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.resize(520, 440)
 
         self._blocks: list[tuple[str, str]] = []  # (kind: title|heading|body|bullet, text)

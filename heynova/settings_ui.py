@@ -347,12 +347,35 @@ class SettingsDialog(QDialog):
         ai_form.addRow("PC Specs:", self.hw_info_lbl)
 
         self.provider_combo = QComboBox()
-        self.provider_combo.addItem("Hybrid Zero-Limit (Gemini + Local Auto-Fallback)", "auto")
+        self.provider_combo.addItem("Hybrid Auto Router (Gemini + BYOK + Local Fallback)", "auto")
+        self.provider_combo.addItem("Google Gemini API", "gemini")
+        self.provider_combo.addItem("OpenAI ChatGPT API", "openai")
+        self.provider_combo.addItem("Anthropic Claude API (Extended Thinking)", "claude")
+        self.provider_combo.addItem("DeepSeek Thinking API (deepseek-reasoner)", "deepseek")
+        self.provider_combo.addItem("xAI Grok API", "grok")
+        self.provider_combo.addItem("Mistral Le Chat API", "mistral")
+        self.provider_combo.addItem("Perplexity Sonar (Live Cited Web)", "perplexity")
         self.provider_combo.addItem("Local Unlimited (Ollama / llama-server — No Key)", "local")
-        self.provider_combo.addItem("Google Gemini API Only", "gemini")
         pos_prov = self.provider_combo.findData(cfg.ai_provider)
         self.provider_combo.setCurrentIndex(pos_prov if pos_prov >= 0 else 0)
         ai_form.addRow("AI Mode:", self.provider_combo)
+
+        self.effort_combo = QComboBox()
+        self.effort_combo.addItem("Standard (Fast Balanced)", "standard")
+        self.effort_combo.addItem("High (Adaptive Reasoning)", "high")
+        self.effort_combo.addItem("Deep Think (Extended Chain-of-Thought)", "deep")
+        pos_eff = self.effort_combo.findData(getattr(cfg, "reasoning_effort", "standard"))
+        self.effort_combo.setCurrentIndex(pos_eff if pos_eff >= 0 else 0)
+        ai_form.addRow("Reasoning Effort:", self.effort_combo)
+
+        self.work_mode_combo = QComboBox()
+        self.work_mode_combo.addItem("Assistant (Everyday Copilot)", "assistant")
+        self.work_mode_combo.addItem("Work (Docs, Mail & Office Strategy)", "work")
+        self.work_mode_combo.addItem("Code (Cursor/Claude Code Architecture)", "code")
+        self.work_mode_combo.addItem("Autopilot (Proactive Multi-Step Agent)", "autopilot")
+        pos_wm = self.work_mode_combo.findData(getattr(cfg, "active_work_mode", "assistant"))
+        self.work_mode_combo.setCurrentIndex(pos_wm if pos_wm >= 0 else 0)
+        ai_form.addRow("Workspace Mode:", self.work_mode_combo)
 
         self.gemini_key_edit = QLineEdit(cfg.gemini_api_key)
         self.gemini_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
@@ -424,6 +447,41 @@ class SettingsDialog(QDialog):
         ai_form.addRow("Connection:", test_row)
 
         col.addWidget(ai_card)
+
+        byok_card, byok_form = _make_form_card(
+            "Multi-Model BYOK Keys (Optional)",
+            "Plug in your own keys for OpenAI ChatGPT, Anthropic Claude, DeepSeek, xAI Grok, Mistral, or Perplexity Sonar.",
+        )
+        self.openai_key_edit = QLineEdit(cfg.openai_api_key)
+        self.openai_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.openai_key_edit.setPlaceholderText("sk-... (OpenAI ChatGPT)")
+        byok_form.addRow("OpenAI Key:", _make_secret_row(self.openai_key_edit))
+
+        self.claude_key_edit = QLineEdit(getattr(cfg, "anthropic_api_key", ""))
+        self.claude_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.claude_key_edit.setPlaceholderText("sk-ant-... (Anthropic Claude)")
+        byok_form.addRow("Claude Key:", _make_secret_row(self.claude_key_edit))
+
+        self.deepseek_key_edit = QLineEdit(getattr(cfg, "deepseek_api_key", ""))
+        self.deepseek_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.deepseek_key_edit.setPlaceholderText("sk-... (DeepSeek R1 / V3)")
+        byok_form.addRow("DeepSeek Key:", _make_secret_row(self.deepseek_key_edit))
+
+        self.grok_key_edit = QLineEdit(getattr(cfg, "grok_api_key", ""))
+        self.grok_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.grok_key_edit.setPlaceholderText("xai-... (xAI Grok)")
+        byok_form.addRow("xAI Grok Key:", _make_secret_row(self.grok_key_edit))
+
+        self.mistral_key_edit = QLineEdit(getattr(cfg, "mistral_api_key", ""))
+        self.mistral_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.mistral_key_edit.setPlaceholderText("Mistral API key")
+        byok_form.addRow("Mistral Key:", _make_secret_row(self.mistral_key_edit))
+
+        self.perplexity_key_edit = QLineEdit(getattr(cfg, "perplexity_api_key", ""))
+        self.perplexity_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.perplexity_key_edit.setPlaceholderText("pplx-... (Perplexity Sonar)")
+        byok_form.addRow("Perplexity Key:", _make_secret_row(self.perplexity_key_edit))
+        col.addWidget(byok_card)
         col.addStretch(1)
         self.stack.addWidget(self._wrap_scroll(inner))
 
@@ -939,6 +997,14 @@ class SettingsDialog(QDialog):
         self.cfg.llm_base_url = self.llm_edit.text().strip() or "http://127.0.0.1:11434/v1"
         self.cfg.llm_model = self.local_model_combo.currentText().strip() or "qwen2.5:7b"
         self.cfg.ai_provider = str(self.provider_combo.currentData() or "auto")
+        self.cfg.reasoning_effort = str(self.effort_combo.currentData() or "standard")
+        self.cfg.active_work_mode = str(self.work_mode_combo.currentData() or "assistant")
+        self.cfg.openai_api_key = self.openai_key_edit.text().strip().strip('"').strip("'")
+        self.cfg.anthropic_api_key = self.claude_key_edit.text().strip().strip('"').strip("'")
+        self.cfg.deepseek_api_key = self.deepseek_key_edit.text().strip().strip('"').strip("'")
+        self.cfg.grok_api_key = self.grok_key_edit.text().strip().strip('"').strip("'")
+        self.cfg.mistral_api_key = self.mistral_key_edit.text().strip().strip('"').strip("'")
+        self.cfg.perplexity_api_key = self.perplexity_key_edit.text().strip().strip('"').strip("'")
         self.cfg.local_auto_fallback = self.local_fallback_tog.isChecked()
         self.cfg.stt_auto_fallback = self.stt_fallback_tog.isChecked()
         self.cfg.gemini_api_key = self.gemini_key_edit.text().strip().strip('"').strip("'")

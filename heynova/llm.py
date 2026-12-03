@@ -562,6 +562,18 @@ class LocalLLM:
         gemini_fallback_keys: list[str] | None = None,
         local_auto_fallback: bool = True,
         openai_api_key: str = "",
+        openai_model: str = "gpt-4o-mini",
+        anthropic_api_key: str = "",
+        claude_model: str = "claude-3-7-sonnet-latest",
+        deepseek_api_key: str = "",
+        deepseek_model: str = "deepseek-reasoner",
+        grok_api_key: str = "",
+        grok_model: str = "grok-3-mini",
+        mistral_api_key: str = "",
+        mistral_model: str = "mistral-small-latest",
+        perplexity_api_key: str = "",
+        perplexity_model: str = "sonar-pro",
+        reasoning_effort: str = "standard",
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -572,7 +584,20 @@ class LocalLLM:
         self.gemini_model = gemini_model
         self.local_auto_fallback = local_auto_fallback
         self.openai_api_key = openai_api_key
+        self.openai_model = openai_model
+        self.anthropic_api_key = anthropic_api_key
+        self.claude_model = claude_model
+        self.deepseek_api_key = deepseek_api_key
+        self.deepseek_model = deepseek_model
+        self.grok_api_key = grok_api_key
+        self.grok_model = grok_model
+        self.mistral_api_key = mistral_api_key
+        self.mistral_model = mistral_model
+        self.perplexity_api_key = perplexity_api_key
+        self.perplexity_model = perplexity_model
+        self.reasoning_effort = (reasoning_effort or "standard").strip().lower()
         self.last_error: str | None = None
+        self.last_thinking_trace: str = ""
         self.active_backend: str = ""
         self._proc: subprocess.Popen | None = None
         self._ollama_started = False
@@ -612,9 +637,126 @@ class LocalLLM:
         return result
 
     def _allow_local_fallback(self) -> bool:
-        return self.provider == "local" or (self.provider == "auto" and self.local_auto_fallback) or (
-            self.provider == "gemini" and self.local_auto_fallback
-        )
+        return self.provider == "local" or (self.local_auto_fallback and self.provider != "gemini")
+
+    def _effective_max_tokens(self, max_tokens: int) -> int:
+        eff = (self.reasoning_effort or "standard").lower()
+        if eff == "deep":
+            return max(max_tokens, 2200)
+        if eff == "high":
+            return max(max_tokens, 1100)
+        return max_tokens
+
+    def _cloud_provider_targets(self) -> list[tuple[str, str, str, str, str]]:
+        """Return ordered configured cloud endpoints: (id, kind, base_url, key, model)."""
+        targets: list[tuple[str, str, str, str, str]] = []
+        oai_k = (self.openai_api_key or os.environ.get("OPENAI_API_KEY", "")).strip()
+        if oai_k:
+            targets.append(("openai", "openai_compat", "https://api.openai.com/v1", oai_k, self.openai_model or "gpt-4o-mini"))
+        ant_k = (self.anthropic_api_key or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
+        if ant_k:
+            targets.append(("claude", "anthropic", "https://api.anthropic.com/v1", ant_k, self.claude_model or "claude-3-7-sonnet-latest"))
+        ds_k = (self.deepseek_api_key or os.environ.get("DEEPSEEK_API_KEY", "")).strip()
+        if ds_k:
+            targets.append(("deepseek", "openai_compat", "https://api.deepseek.com/v1", ds_k, self.deepseek_model or "deepseek-reasoner"))
+        grok_k = (self.grok_api_key or os.environ.get("XAI_API_KEY", "")).strip()
+        if grok_k:
+            targets.append(("grok", "openai_compat", "https://api.x.ai/v1", grok_k, self.grok_model or "grok-3-mini"))
+        mis_k = (self.mistral_api_key or os.environ.get("MISTRAL_API_KEY", "")).strip()
+        if mis_k:
+            targets.append(("mistral", "openai_compat", "https://api.mistral.ai/v1", mis_k, self.mistral_model or "mistral-small-latest"))
+        pplx_k = (self.perplexity_api_key or os.environ.get("PERPLEXITY_API_KEY", "")).strip()
+        if pplx_k:
+            targets.append(("perplexity", "openai_compat", "https://api.perplexity.ai", pplx_k, self.perplexity_model or "sonar-pro"))
+        pref = (self.provider or "auto").strip().lower()
+        if pref in {"openai", "claude", "deepseek", "grok", "mistral", "perplexity"}:
+            targets.sort(key=lambda t: 0 if t[0] == pref else 1)
+        return targets
+
+    def _call_cloud_target(
+        self,
+        target: tuple[str, str, str, str, str],
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+    ) -> str | None:
+        pid, kind, url, key, model = target
+        eff_tokens = self._effective_max_tokens(max_tokens)
+        eff = (self.reasoning_effort or "standard").lower()
+        try:
+            if kind == "anthropic":
+                payload: dict[str, object] = {
+                    "model": model,
+                    "max_tokens": eff_tokens,
+                    "system": system_prompt,
+                    "messages": [{"role": m["role"], "content": m["content"]} for m in messages],
+                }
+                if eff in {"high", "deep"}:
+                    payload["thinking"] = {"type": "enabled", "budget_tokens": 2048 if eff == "deep" else 1024}
+                r = self._client.post(
+                    f"{url}/messages",
+                    headers={
+                        "x-api-key": key,
+                        "anthropic-version": "2023-06-01",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                if r.status_code != 200:
+                    self.last_error = f"Claude error ({r.status_code}): {r.text[:140]}"
+                    return None
+                data = r.json()
+                thoughts: list[str] = []
+                texts: list[str] = []
+                for blk in data.get("content") or []:
+                    if not isinstance(blk, dict):
+                        continue
+                    if blk.get("type") == "thinking" and blk.get("thinking"):
+                        thoughts.append(str(blk["thinking"]))
+                    elif blk.get("type") == "text" and blk.get("text"):
+                        texts.append(str(blk["text"]))
+                self.last_thinking_trace = "\n".join(thoughts).strip()
+                out = "\n".join(texts).strip()
+                if out:
+                    self.active_backend = f"Claude ({model})"
+                    self.last_error = None
+                    return out
+                return None
+
+            # OpenAI-compatible cloud endpoints (OpenAI, DeepSeek, Grok, Mistral, Perplexity)
+            full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+            payload = {
+                "model": model,
+                "messages": full_msgs,
+                "max_tokens": eff_tokens,
+            }
+            if pid == "openai" and eff in {"high", "deep"} and (model.startswith("o") or "gpt-5" in model):
+                payload["reasoning_effort"] = "high" if eff == "deep" else "medium"
+            r = self._client.post(
+                f"{url}/chat/completions",
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                json=payload,
+            )
+            if r.status_code != 200:
+                self.last_error = f"{pid.title()} error ({r.status_code}): {r.text[:140]}"
+                return None
+            data = r.json()
+            msg = ((data.get("choices") or [{}])[0].get("message") or {})
+            content = str(msg.get("content") or "").strip()
+            rc = str(msg.get("reasoning_content") or "").strip()
+            if "<think>" in content and "</think>" in content:
+                t_start = content.find("<think>") + 7
+                t_end = content.find("</think>")
+                rc = (rc + "\n" + content[t_start:t_end]).strip()
+                content = content[t_end + 8:].strip()
+            self.last_thinking_trace = rc
+            if content:
+                self.active_backend = f"{pid.title()} ({model})"
+                self.last_error = None
+                return content
+        except Exception as exc:
+            self.last_error = f"{pid.title()} request failed: {exc}"
+        return None
 
     def _resolve_local_target(self) -> tuple[str, str] | None:
         online, models = probe_openai_models(self.base_url, self.openai_api_key)
@@ -971,27 +1113,58 @@ class LocalLLM:
         max_tokens: int = 400,
         history: list[dict[str, str]] | None = None,
     ) -> str | None:
-        if self.provider != "local" and self._active_gemini_keys():
+        self.last_thinking_trace = ""
+        eff_tokens = self._effective_max_tokens(max_tokens)
+        eff = (self.reasoning_effort or "standard").lower()
+        eff_sys = system_prompt
+        if eff in {"high", "deep"} and "reason carefully" not in system_prompt.lower():
+            eff_sys = (
+                f"{system_prompt}\n\n[Reasoning Effort: {eff.upper()}] "
+                "Analyze edge cases, verify facts step-by-step internally, and deliver a thorough, accurate response."
+            )
+
+        cloud_msgs: list[dict[str, str]] = [
+            {"role": str(t.get("role", "user")), "content": str(t.get("content", ""))} for t in (history or [])
+        ]
+        cloud_msgs.append({"role": "user", "content": user_prompt})
+        pref = (self.provider or "auto").strip().lower()
+
+        # 1. Explicit non-Gemini cloud provider priority (ChatGPT / Claude / DeepSeek / Grok / Mistral / Perplexity)
+        tried_providers: set[str] = set()
+        if pref in {"openai", "claude", "deepseek", "grok", "mistral", "perplexity"}:
+            for tgt in self._cloud_provider_targets():
+                if tgt[0] == pref:
+                    tried_providers.add(tgt[0])
+                    out = self._call_cloud_target(tgt, eff_sys, cloud_msgs, eff_tokens)
+                    if out:
+                        return out
+
+        # 2. Gemini primary (or fallback when auto)
+        if pref in {"auto", "gemini"} and self._active_gemini_keys():
             contents: list[dict[str, object]] = []
             for turn in history or []:
                 role = "model" if turn.get("role") == "assistant" else "user"
                 contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
             contents.append({"role": "user", "parts": [{"text": user_prompt}]})
-            reply = self._gemini_generate_contents(system_prompt, contents, max_tokens)
+            reply = self._gemini_generate_contents(eff_sys, contents, eff_tokens)
             if reply:
                 return reply
-            if not self._allow_local_fallback():
-                return None
 
-        if self.provider != "local" and not self._allow_local_fallback():
-            self.last_error = self.last_error or "Gemini API key is missing or exhausted."
+        # 3. Auto fallback across remaining configured BYOK cloud providers
+        if pref == "auto":
+            for tgt in self._cloud_provider_targets():
+                if tgt[0] in tried_providers:
+                    continue
+                out = self._call_cloud_target(tgt, eff_sys, cloud_msgs, eff_tokens)
+                if out:
+                    return out
+
+        if pref != "local" and not self._allow_local_fallback():
+            self.last_error = self.last_error or "Configured AI provider key is missing or exhausted."
             return None
 
-        messages: list[dict[str, object]] = [{"role": "system", "content": system_prompt}]
-        for turn in history or []:
-            messages.append({"role": turn.get("role", "user"), "content": turn.get("content", "")})
-        messages.append({"role": "user", "content": user_prompt})
-        msg = self._openai_chat_completions(messages, max_tokens=max_tokens, temperature=0.3)
+        messages: list[dict[str, object]] = [{"role": "system", "content": eff_sys}, *cloud_msgs]
+        msg = self._openai_chat_completions(messages, max_tokens=eff_tokens, temperature=0.3)
         if not msg:
             return None
         text = str(msg.get("content") or "").strip()
@@ -1006,8 +1179,9 @@ class LocalLLM:
         history: list[dict[str, str]] | None = None,
     ) -> str | None:
         """Stream LLM response tokens in real time (Gemini SSE or local OpenAI/Ollama SSE)."""
-        # 1. Gemini SSE stream
-        if self.provider != "local" and self._active_gemini_keys():
+        # 1. Gemini SSE stream (skipped when user explicitly selects another cloud/local provider)
+        pref = (self.provider or "auto").strip().lower()
+        if pref in {"auto", "gemini"} and self._active_gemini_keys():
             contents: list[dict[str, object]] = []
             for turn in history or []:
                 role = "model" if turn.get("role") == "assistant" else "user"
@@ -1209,6 +1383,13 @@ class LocalLLM:
         resp_parts = self._gemini_generate_with_rotation(payload)
         if not resp_parts:
             return None
+        thoughts = [
+            str(p.get("text"))
+            for p in resp_parts
+            if isinstance(p, dict) and p.get("thought") and p.get("text") is not None
+        ]
+        if thoughts:
+            self.last_thinking_trace = "\n".join(thoughts).strip()
         text = "".join(
             str(p.get("text"))
             for p in resp_parts

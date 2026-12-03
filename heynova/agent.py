@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
-from heynova import apex_tools, beast_tools, browser_cdp, coding_tools, hyper_tools, mcp_client, mega_tools, office_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools
+from heynova import apex_tools, beast_tools, browser_cdp, canvas_studio, coding_tools, deep_research, hyper_tools, mcp_client, mega_tools, office_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools
 from heynova.computer_use import AutonomousComputerUse
 from heynova.llm import LocalLLM
 from heynova.rag_brain import get_semantic_brain
@@ -156,6 +156,32 @@ TOOL_DECLARATIONS = [
             "type": "OBJECT",
             "properties": {"question": {"type": "STRING"}},
             "required": ["question"],
+        },
+    },
+    {
+        "name": "move_cursor",
+        "description": "Move the OS mouse cursor visibly without clicking. Supports direction ('left', 'right', 'up', 'down', 'center', 'top_left', 'top_right', 'bottom_left', 'bottom_right') with optional pixels, or explicit screen pixel coordinates (x, y).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "direction": {"type": "STRING"},
+                "pixels": {"type": "INTEGER"},
+                "x": {"type": "INTEGER"},
+                "y": {"type": "INTEGER"},
+            },
+        },
+    },
+    {
+        "name": "move_cursor_normalized",
+        "description": "Move the mouse cursor visibly to normalized 0..1000 (x_norm, y_norm) screen coordinates without clicking.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "x_norm": {"type": "NUMBER"},
+                "y_norm": {"type": "NUMBER"},
+                "label": {"type": "STRING"},
+            },
+            "required": ["x_norm", "y_norm"],
         },
     },
     {
@@ -1494,6 +1520,53 @@ TOOL_DECLARATIONS = [
         "description": "Stop HeyNova Pocket Remote mobile companion server.",
         "parameters": {"type": "OBJECT", "properties": {}},
     },
+    {
+        "name": "run_deep_research",
+        "description": "Autonomous multi-step web analyst that searches multiple queries, reads live sources in parallel, and compiles a cited Markdown research report saved to Documents/HeyNova Research.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "topic": {"type": "STRING"},
+                "depth": {"type": "STRING", "description": "'standard' or 'deep'"},
+            },
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "create_canvas_artifact",
+        "description": "Create or update a Canvas doc or interactive HTML/Python/Markdown Artifact, save a version snapshot, and optionally install an interactive HTML micro-app onto the desktop ('Install as App').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "title": {"type": "STRING"},
+                "content": {"type": "STRING"},
+                "kind": {"type": "STRING", "description": "'markdown', 'html_app', 'python', 'javascript', or 'text'"},
+                "install_as_app": {"type": "BOOLEAN"},
+            },
+            "required": ["title", "content"],
+        },
+    },
+    {
+        "name": "save_project_memory",
+        "description": "Save a scoped fact or decision strictly inside the currently active Project workspace (falls back to global memory if no Project is active).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"fact": {"type": "STRING"}},
+            "required": ["fact"],
+        },
+    },
+    {
+        "name": "set_active_persona_or_mode",
+        "description": "Switch active Gem persona ('general', 'coder', 'researcher', 'writer', 'tutor', 'strategist'), workspace mode ('assistant', 'work', 'code', 'autopilot'), or reasoning effort ('standard', 'high', 'deep').",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "gem_id": {"type": "STRING"},
+                "work_mode": {"type": "STRING"},
+                "reasoning_effort": {"type": "STRING"},
+            },
+        },
+    },
 ]
 
 
@@ -1516,9 +1589,11 @@ class NovaAgent:
         abort_event=None,
         cdp_port: int = 9222,
         rag_folders: list[str] | None = None,
+        cfg=None,
     ) -> None:
         self.llm = llm
         self.store = store
+        self.cfg = cfg
         self.confirm_cb = confirm_cb
         self.music_player = music_player
         self.focus_cb = focus_cb
@@ -1752,6 +1827,19 @@ class NovaAgent:
                 b64,
             )
             return {"ok": bool(ans), "vision": ans or (self.llm.last_error or "Vision failed")}
+        if name == "move_cursor":
+            if args.get("x") is not None and args.get("y") is not None:
+                return pc_tools.move_cursor_to_pixel(int(args["x"]), int(args["y"]))
+            return pc_tools.move_cursor_direction(
+                str(args.get("direction", "")),
+                int(args.get("pixels") or 240),
+            )
+        if name == "move_cursor_normalized":
+            return pc_tools.move_cursor_normalized(
+                float(args.get("x_norm", 500)),
+                float(args.get("y_norm", 500)),
+                str(args.get("label", "")),
+            )
         if name == "mouse_click_normalized":
             return pc_tools.mouse_click_normalized(
                 float(args.get("x_norm", 500)),
@@ -2301,6 +2389,65 @@ class NovaAgent:
             if self.pocket_cb is not None:
                 return self.pocket_cb("stop")
             return {"ok": False, "error": "Pocket Remote callback is not connected."}
+        if name == "run_deep_research":
+            res_dr = deep_research.run_deep_research(
+                self.llm,
+                str(args.get("topic", "")),
+                depth=str(args.get("depth", "standard")),
+                store=self.store,
+            )
+            if res_dr.get("ok"):
+                return {
+                    "ok": True,
+                    "file_path": res_dr.get("file_path"),
+                    "source_count": len(res_dr.get("sources") or []),
+                    "summary": str(res_dr.get("report_md", ""))[:1800],
+                }
+            return res_dr
+        if name == "create_canvas_artifact":
+            title = str(args.get("title", "HeyNova Artifact"))
+            content = str(args.get("content", ""))
+            kind = str(args.get("kind", "markdown"))
+            proj_id = getattr(self.cfg, "active_project_id", None) if self.cfg is not None else None
+            doc_id = self.store.save_canvas_doc(title, content, kind=kind, language=kind, project_id=proj_id, version_note="Agent artifact")
+            self.store.log_audit("artifact", "create_canvas_artifact", f"{title} ({kind})", reversible=True)
+            out: dict[str, object] = {"ok": True, "doc_id": doc_id, "title": title, "kind": kind}
+            if bool(args.get("install_as_app", False)):
+                app_res = canvas_studio.install_artifact_as_app(title, content, kind=kind, launch_now=True)
+                out["installed_app"] = app_res
+            return out
+        if name == "save_project_memory":
+            fact = str(args.get("fact", "")).strip()
+            pid = getattr(self.cfg, "active_project_id", None) if self.cfg is not None else None
+            if fact and pid is not None:
+                self.store.add_project_memory(int(pid), fact)
+                return {"ok": True, "scoped_to_project": int(pid)}
+            if fact:
+                self.store.add_memory(fact)
+                return {"ok": True, "scoped_to_project": None}
+            return {"ok": False, "error": "Fact cannot be empty."}
+        if name == "set_active_persona_or_mode":
+            if self.cfg is None:
+                return {"ok": False, "error": "Configuration handle unavailable."}
+            changed: dict[str, str] = {}
+            if args.get("gem_id"):
+                gid = str(args["gem_id"]).strip().lower()
+                if self.store.get_gem(gid) is not None:
+                    self.cfg.active_gem_id = gid
+                    changed["gem_id"] = gid
+            if args.get("work_mode"):
+                wm = str(args["work_mode"]).strip().lower()
+                if wm in {"assistant", "work", "code", "autopilot"}:
+                    self.cfg.active_work_mode = wm
+                    changed["work_mode"] = wm
+            if args.get("reasoning_effort"):
+                re_val = str(args["reasoning_effort"]).strip().lower()
+                if re_val in {"standard", "high", "deep"}:
+                    self.cfg.reasoning_effort = re_val
+                    self.llm.reasoning_effort = re_val
+                    changed["reasoning_effort"] = re_val
+            self.cfg.save()
+            return {"ok": True, "updated": changed}
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     def run(
@@ -2356,13 +2503,30 @@ class NovaAgent:
             "mcp_list_servers / mcp_discover_tools / mcp_call_tool + outlook_list_calendar / outlook_send_email, "
             "create_automation / list_automations / toggle_automation / delete_automation (schedules, folder watchers, app & battery triggers), "
             "start_meeting_copilot / stop_meeting_copilot / ask_meeting_copilot, and start_pocket_remote / stop_pocket_remote (QR phone remote). "
-            "You also have tools for files, apps, windows, screen vision, mouse/keyboard, brightness, power, live web search, "
+            "You also have tools for files, apps, windows, screen vision, mouse/keyboard (use move_cursor / move_cursor_normalized to move/point without clicking, and mouse_click_normalized when clicking), brightness, power, live web search, "
             "music, weather, and PowerShell. Always report the exact metric asked. "
             "EXPRESSIVE EMO AVATAR: You can optionally start your reply with one emotion tag like "
             "[EMOTE:love], [EMOTE:glee], [EMOTE:excited], [EMOTE:celebrate], [EMOTE:singing], [EMOTE:cool], [EMOTE:shy], [EMOTE:surprised], [EMOTE:awe], [EMOTE:skeptic], [EMOTE:worried], [EMOTE:sad], [EMOTE:angry], [EMOTE:hero], [EMOTE:hacker], [EMOTE:fire], [EMOTE:idea], [EMOTE:kiss], [EMOTE:hug], [EMOTE:laugh_cry], [EMOTE:curious_tilt], or [EMOTE:magic] "
             "when it matches the moment (it animates your on-screen Cozmo/EMO eyes synced with voice and is stripped before speaking). "
             "Keep your final spoken reply concise (1-3 plain sentences, no markdown, no LaTeX, never wrap numbers or equations in $ or $$ or use # headings)."
         )
+        if self.cfg is not None:
+            gem = self.store.get_gem(getattr(self.cfg, "active_gem_id", "general") or "general")
+            if gem is not None and gem.get("system_prompt"):
+                sys_prompt += f"\nACTIVE PERSONA GEM ({gem['name']}): {gem['system_prompt']}"
+            wmode = (getattr(self.cfg, "active_work_mode", "assistant") or "assistant").lower()
+            if wmode != "assistant":
+                sys_prompt += f"\nACTIVE WORKSPACE MODE: {wmode.upper()} — adapt workflow depth accordingly."
+            pid = getattr(self.cfg, "active_project_id", None)
+            if pid is not None:
+                proj = self.store.get_project(int(pid))
+                if proj is not None:
+                    sys_prompt += f"\nACTIVE PROJECT ({proj['name']}): {proj.get('instructions', '')}"
+                    if proj.get("folder_path"):
+                        sys_prompt += f"\nProject Folder: {proj['folder_path']}"
+                    pmems = self.store.list_project_memories(int(pid))
+                    if pmems:
+                        sys_prompt += "\nProject Scoped Memory:\n" + "\n".join(f"- {pm['fact']}" for pm in pmems[:30])
         if memories:
             sys_prompt += "\nSaved user memories (stored locally on PC):\n" + "\n".join(
                 f"- {m}" for m in memories[:120]
@@ -2374,7 +2538,10 @@ class NovaAgent:
             ]
             sys_prompt += "\nRelevant past conversations from ALL stored talks:\n" + "\n".join(rec_lines)
 
-        if self.llm.provider != "local" and self.llm._active_gemini_keys():
+        if (
+            self.llm.provider in {"auto", "gemini"}
+            and self.llm._active_gemini_keys()
+        ):
             contents: list[dict[str, object]] = []
             for turn in history or []:
                 role = "model" if turn.get("role") == "assistant" else "user"
@@ -2424,6 +2591,11 @@ class NovaAgent:
                 contents.append({"role": "user", "parts": func_responses})
             else:
                 return "Done executing the requested steps."
+
+        if self.llm.provider in {"openai", "claude", "deepseek", "grok", "mistral", "perplexity"}:
+            direct = self.llm.chat(sys_prompt, user_text, max_tokens=2048, history=history)
+            if direct:
+                return direct
 
         if self.llm._allow_local_fallback():
             return self._run_openai_loop(sys_prompt, user_text, history, max_steps)

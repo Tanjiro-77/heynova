@@ -111,6 +111,7 @@ class AutonomousComputerUse:
                 '{"action":"cdp_click","target":"...","reason":"..."} OR\n'
                 '{"action":"cdp_fill","field":"...","value":"...","reason":"..."} OR\n'
                 '{"action":"cdp_scroll","direction":"down","amount":480,"reason":"..."} OR\n'
+                '{"action":"move_cursor","direction":"center","pixels":240,"reason":"..."} OR\n'
                 '{"action":"hotkey","keys":"ctrl+s","reason":"..."} OR\n'
                 '{"action":"type_text","text":"...","reason":"..."} OR\n'
                 '{"action":"launch","target":"notepad.exe","reason":"..."} OR\n'
@@ -204,6 +205,11 @@ class AutonomousComputerUse:
                 amount = int(plan.get("amount") or 480)
                 r = browser_cdp.scroll_tab(direction=direction, amount=amount, port=self.cdp_port)
                 res_note = f"cdp_scroll('{direction}') -> {r.get('ok')}"
+            elif act == "move_cursor":
+                direction = str(plan.get("direction") or "")
+                pixels = int(plan.get("pixels") or 240)
+                r = pc_tools.move_cursor_direction(direction, pixels=pixels)
+                res_note = f"move_cursor('{direction}') -> ({r.get('x')}, {r.get('y')})"
             elif act == "hotkey":
                 keys = str(plan.get("keys") or "")
                 emit_visual_event(
@@ -212,7 +218,7 @@ class AutonomousComputerUse:
                     doing=f"Pressing shortcut '{keys}'",
                     not_doing="Not moving mouse",
                 )
-                pc_tools.press_key_combo(keys)
+                pc_tools.press_shortcut_key(keys)
                 res_note = f"hotkey('{keys}')"
             elif act == "type_text":
                 txt = str(plan.get("text") or "")
