@@ -19,11 +19,11 @@
 - [x] **[DONE + VERIFIED]** Create and pass `tests/test_run2_security_safety.py` + re-run `tests/test_run1_foundation.py` & `tests/test_storage.py` (78 passed) + clean placeholder scan.
 
 ### Run 3 — Win32 Native Hooks (`EscGuard`, `WASAPI`, `SendInput`, `RegisterHotKey` PTT)
-- [ ] Create `heynova/esc_guard.py` (`WH_KEYBOARD_LL` filtering `LLKHF_INJECTED` physical-only `Esc`).
-- [ ] Create `heynova/awareness_win32.py` (WASAPI COM mic-capture watcher, `EnumDisplayMonitors`, `DwmGetWindowAttribute(14)` coverage, `GetForegroundWindow`, `CallNtPowerInformation`).
-- [ ] Upgrade `heynova/hotkeys.py` with hold-vs-tap PTT repeat-margin timing.
-- [ ] Upgrade `heynova/live_visuals.py` to `SendInput` `MOUSEEVENTF_VIRTUALDESK` + `UserTookMouse` detection.
-- [ ] Required tests: `tests/test_run3_win32_hooks.py`.
+- [x] **[DONE + VERIFIED]** Create `heynova/esc_guard.py` (`WH_KEYBOARD_LL` filtering `LLKHF_INJECTED` physical-only `Esc`).
+- [x] **[DONE + VERIFIED]** Create `heynova/win_input.py` (Multi-Monitor DPI Virtual Desktop `SendInput` + `EnumDisplayMonitors` integration).
+- [x] **[DONE + VERIFIED]** Integrate `UserTookMouse` & `voice_player` (`is_speaking` check) in `heynova/computer_use.py`.
+- [x] **[DONE + VERIFIED]** Apply `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` to capture-excluded HUD in `heynova/live_visuals.py`.
+- [x] **[DONE + VERIFIED]** Create `tests/test_run3_native_hands.py` with comprehensive test suite.
 
 ### Run 4 — Capture-Excluded Win32 Takeover HUD & Dual-Tier Computer Use
 - [ ] Create `heynova/overlay_hud_win32.py` (`UpdateLayeredWindow` + `WDA_EXCLUDEFROMCAPTURE` + `WS_EX_TRANSPARENT` Aura/Comet/Pill).

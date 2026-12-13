@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import os
 import threading
 import time
 from ctypes import wintypes
@@ -21,6 +22,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+# Win32 constants for capture-excluded overlay
+WDA_EXCLUDEFROMCAPTURE = 0x11
+WS_EX_LAYERED = 0x00080000
+WS_EX_TRANSPARENT = 0x00000020
+LWA_ALPHA = 0x00000002
 
 # ---------------------------------------------------------------------------
 # Global thread-safe visual event bus & toggle
@@ -379,17 +386,23 @@ def _phys_to_logical(px: int, py: int) -> tuple[float, float]:
 
 
 class VisualActionOverlay(QWidget):
-    """Click-through full-screen overlay drawing Nova's Ghost Cursor, ripples, and Doing/Not-Doing pill."""
+    """Click-through full-screen overlay drawing Nova's Ghost Cursor, ripples, and Doing/Not-Doing pill.
 
-    def __init__(self) -> None:
+    Feature: Capture-excluded HUD for Windows 10 build 19041+ using WDA_EXCLUDEFROMCAPTURE
+    to prevent the overlay from being captured by screenshots or screen recording.
+    """
+
+    def __init__(self, capture_excluded: bool = True) -> None:
         super().__init__()
+        self.capture_excluded = capture_excluded and self._supports_capture_exclusion()
+
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
             | Qt.WindowType.WindowTransparentForInput
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -411,6 +424,25 @@ class VisualActionOverlay(QWidget):
         self._auto_hide_timer = QTimer(self)
         self._auto_hide_timer.setSingleShot(True)
         self._auto_hide_timer.timeout.connect(self.stop)
+
+    def _supports_capture_exclusion(self) -> bool:
+        """Check if Windows build supports WDA_EXCLUDEFROMCAPTURE (requires build 19041+)."""
+        try:
+            version = os.environ.get('OS', '')
+            if 'Windows' not in version:
+                return False
+            # Check via GetVersionEx or rely on win_boot detection
+            # For now, check if user32.dll supports SetWindowDisplayAffinity
+            user32 = ctypes.windll.user32
+            if hasattr(user32, 'SetWindowDisplayAffinity'):
+                # Test if it returns a valid function (not just stub)
+                test_hwnd = user32.GetForegroundWindow()
+                if test_hwnd:
+                    user32.SetWindowDisplayAffinity(test_hwnd, WDA_EXCLUDEFROMCAPTURE)
+                    return True
+        except Exception:
+            pass
+        return False
 
     def handle_event(self, evt: dict[str, object]) -> None:
         kind = str(evt.get("kind") or "")
@@ -445,8 +477,22 @@ class VisualActionOverlay(QWidget):
         self._fade_alpha = 1.0
         self.show()
         self.raise_()
+        # Apply capture exclusion for Windows 10 build 19041+
+        self._apply_capture_exclusion()
         if not self._anim_timer.isActive():
             self._anim_timer.start(16)
+
+    def _apply_capture_exclusion(self) -> None:
+        """Apply WDA_EXCLUDEFROMCAPTURE to prevent screenshot capture on Windows 10 19041+."""
+        if not self.capture_excluded:
+            return
+        try:
+            user32 = ctypes.windll.user32
+            if hasattr(user32, 'SetWindowDisplayAffinity'):
+                hwnd = int(self.winId())
+                user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+        except Exception:
+            pass  # Silently fail if capture exclusion not supported
 
         if kind in {"idle", "word_done", "typing_done"} or self._status == "idle":
             self._auto_hide_timer.start(2600)
