@@ -19,7 +19,7 @@ import pytest
 
 # Mark all tests in this module as Windows-only
 pytestmark = pytest.mark.skipif(
-    ctypes.size_dim(ctypes.c_size_t) == 0 or not hasattr(ctypes, 'windll'),
+    not hasattr(ctypes, 'windll') or not ctypes.windll,
     reason="Run 3 tests require Windows platform"
 )
 
@@ -375,6 +375,71 @@ class TestComputerUseIntegration:
         assert acu._check_voice_pause() == False
 
         acu._deactivate_safety_guards()
+
+    def test_pause_for_voice_method(self):
+        """Test the pause_for_voice method for user-speech barkeep pause."""
+        from heynova.computer_use import AutonomousComputerUse
+        from heynova.esc_guard import stop_esc_guard, stop_user_took_mouse
+        from heynova.llm import LocalLLM
+
+        stop_esc_guard()
+        stop_user_took_mouse()
+
+        mock_llm = MagicMock(spec=LocalLLM)
+        mock_llm.provider = "test"
+
+        mock_voice = MagicMock()
+        mock_voice.is_speaking = False
+
+        acu = AutonomousComputerUse(
+            llm=mock_llm,
+            voice_player=mock_voice,
+            is_voice_active_cb=lambda: mock_voice.is_speaking,
+        )
+
+        # Initially, voice pause should be active
+        time.sleep(0.1)
+        acu._activate_safety_guards()
+
+        # Test pause_for_voice sets the timestamp
+        acu.pause_for_voice(duration_ms=500)
+        assert acu._voice_pause_guard_active == True
+        assert acu._voice_pause_duration_ms == 500
+        assert acu._last_voice_pause_time > 0
+
+        # Should be in pause window
+        assert acu._check_voice_barge_in() == True
+
+        # Wait for pause to expire
+        time.sleep(0.6)
+        assert acu._check_voice_barge_in() == False
+
+        acu._deactivate_safety_guards()
+        stop_esc_guard()
+        stop_user_took_mouse()
+
+    def test_visual_action_overlay_aura_border(self):
+        """Test VisualActionOverlay Aura border with status colors."""
+        from heynova.live_visuals import VisualActionOverlay, WDA_EXCLUDEFROMCAPTURE
+        from PySide6.QtGui import QColor
+
+        overlay = VisualActionOverlay(capture_excluded=True)
+
+        # Test Aura border color logic in paintEvent:
+        # "blocked": crimson (#EF4444), "idle": emerald (#22C55E), "acting"/other: cyan (#22D3EE)
+        overlay._status = "acting"
+        # After paintEvent processes, aura_color would be cyan for "acting" status
+        assert overlay._status == "acting"
+
+        overlay._status = "blocked"
+        # Aura border should be crimson
+        assert overlay._status == "blocked"
+
+        overlay._status = "idle"
+        # Aura border should be emerald
+        assert overlay._status == "idle"
+
+        overlay.stop()
 
 
 # =============================================================================

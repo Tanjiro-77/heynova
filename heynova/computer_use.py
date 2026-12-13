@@ -60,6 +60,34 @@ class AutonomousComputerUse:
         self.is_voice_active_cb = is_voice_active_cb
         self._user_mouse_monitor: Optional[UserTookMouse] = None
         self._voice_pause_guard_active = False
+        # Timestamp for user speech barkeep pause (last user speech time)
+        self._last_voice_pause_time: float = 0.0
+        self._voice_pause_duration_ms: int = 1000  # Default 1000ms pause duration
+        self._pause_lock = threading.Lock()  # Lock for thread-safe pause checks
+
+    def pause_for_voice(self, duration_ms: int = 1000) -> None:
+        """Thread-safe pause for voice barkeep - called by Run 7's VAD/voice pipeline.
+
+        This sets a timestamp so screen actions are delayed the moment user speech is detected.
+
+        Args:
+            duration_ms: Duration in milliseconds to pause automation (default 1000ms).
+        """
+        with self._pause_lock:
+            self._last_voice_pause_time = time.time()
+            self._voice_pause_duration_ms = duration_ms
+            self._voice_pause_guard_active = True
+
+    def _check_voice_barge_in(self) -> bool:
+        """Check if we're in a voice pause window (barkeep mode).
+
+        Returns True if automation should pause due to recent user speech.
+        """
+        with self._pause_lock:
+            if self._last_voice_pause_time == 0:
+                return False
+            elapsed_ms = (time.time() - self._last_voice_pause_time) * 1000
+            return 0 < elapsed_ms < self._voice_pause_duration_ms
 
     def _emit_step(self, step: int, total: int, msg: str) -> None:
         if self.step_cb is not None:
@@ -108,17 +136,19 @@ class AutonomousComputerUse:
     def _check_voice_pause(self) -> bool:
         """Check if we should pause due to active voice conversation.
 
-        Returns True if automation should pause (voice is speaking).
+        Returns True if automation should pause (voice is speaking or user speech detected).
         """
+        # Check for TTS output pause
         if not self._voice_pause_guard_active:
             return False
         if self.voice_player is None:
             return False
         if self.is_voice_active_cb is None:
-            return False
+            # Still check barge-in even without voice_player
+            return self._check_voice_barge_in()
 
         try:
-            # Check if voice is currently active/speaking
+            # Check if voice is currently active/speaking (TTS output)
             if hasattr(self.voice_player, 'is_speaking'):
                 if self.voice_player.is_speaking:
                     return True
@@ -127,6 +157,10 @@ class AutonomousComputerUse:
                 return True
         except Exception:
             pass
+
+        # Also check for user speech barkeep pause (from Run 7's VAD pipeline)
+        if self._check_voice_barge_in():
+            return True
 
         return False
 

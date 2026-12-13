@@ -259,7 +259,6 @@ def smooth_click_at(
     if abort_event is not None and abort_event.is_set():
         return False
 
-    user32 = ctypes.windll.user32
     emit_visual_event(
         "click",
         x=cx,
@@ -268,15 +267,30 @@ def smooth_click_at(
         doing=label or f"{'Double-clicking' if double else 'Clicking'} target",
         not_doing=not_doing,
     )
+
+    user32 = ctypes.windll.user32
+
+    # Use SendInput for proper virtual desk support (MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)
     if button.lower() == "right":
-        down, up = 0x0008, 0x0010
+        down_flag, up_flag = 0x0008, 0x0010
     else:
-        down, up = 0x0002, 0x0004
+        down_flag, up_flag = 0x0002, 0x0004
+
     for _ in range(2 if double else 1):
-        user32.mouse_event(down, 0, 0, 0, 0)
+        # Build click inputs using SendInput with virtual desk flags
+        click_inputs = (_INPUT * 2)(
+            _INPUT(type=_INPUT_MOUSE, union=_INPUT_UNION(
+                mi=_MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=down_flag, time=0, dwExtraInfo=0)
+            )),
+            _INPUT(type=_INPUT_MOUSE, union=_INPUT_UNION(
+                mi=_MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=up_flag, time=0, dwExtraInfo=0)
+            )),
+        )
+        result = user32.SendInput(2, ctypes.byref(click_inputs), ctypes.sizeof(_INPUT))
         time.sleep(0.025)
-        user32.mouse_event(up, 0, 0, 0, 0)
-        time.sleep(0.055)
+        # Handle post-click delay - shorter for double-clicks
+        time.sleep(0.055 if not double else 0.01)
+
     return True
 
 
@@ -484,17 +498,17 @@ class VisualActionOverlay(QWidget):
 
     def _apply_capture_exclusion(self) -> None:
         """Apply WDA_EXCLUDEFROMCAPTURE to prevent screenshot capture on Windows 10 19041+."""
-        if not self.capture_excluded:
-            return
-        try:
-            user32 = ctypes.windll.user32
-            if hasattr(user32, 'SetWindowDisplayAffinity'):
-                hwnd = int(self.winId())
-                user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
-        except Exception:
-            pass  # Silently fail if capture exclusion not supported
+        if self.capture_excluded:
+            try:
+                user32 = ctypes.windll.user32
+                if hasattr(user32, 'SetWindowDisplayAffinity'):
+                    hwnd = int(self.winId())
+                    user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+            except Exception:
+                pass  # Silently fail if capture exclusion not supported
 
-        if kind in {"idle", "word_done", "typing_done"} or self._status == "idle":
+        # Auto-hide timer must always run, regardless of capture exclusion support
+        if self._status in {"idle", "word_done", "typing_done"}:
             self._auto_hide_timer.start(2600)
         elif self._status == "blocked":
             self._auto_hide_timer.start(4500)
@@ -661,6 +675,34 @@ class VisualActionOverlay(QWidget):
             Qt.AlignmentFlag.AlignVCenter,
             f"NOT DOING: {self._not_doing}",
         )
+
+        # 5. Aura Border - Glowing monitor-edge border
+        # Colors: cyan active (#22D3EE), emerald complete (#22C55E), crimson error/aborted (#EF4444)
+        aura_color = QColor("#22D3EE")  # Default: cyan active
+        border_alpha = int(180 * p.opacity())
+        aura_color.setAlpha(border_alpha)
+
+        border_width = 2.0
+        aura_pen = QPen(aura_color, border_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        p.setPen(aura_pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Draw glowing border around the entire overlay (monitor-edge effect)
+        border_rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        p.drawRoundedRect(border_rect, 0, 0)  # Sharp corners for monitor-edge effect
+
+        # Add pulsing glow effect based on status
+        import time as _time
+        pulse = (1.0 + 0.3 * (0.5 + 0.5 * math.sin(_time.time() * 3.5)))  # Gentle pulse
+        if self._status == "blocked":
+            aura_color = QColor("#EF4444")  # Crimson for error/aborted
+        elif self._status == "idle":
+            aura_color = QColor("#22C55E")  # Emerald for complete/idle
+        else:
+            aura_color = QColor("#22D3EE")  # Cyan for active
+        aura_color.setAlpha(int(border_alpha * pulse))
+        p.setPen(QPen(aura_color, border_width, Qt.PenStyle.SolidLine))
+        p.drawRoundedRect(border_rect, 0, 0)
 
 
 # ---------------------------------------------------------------------------

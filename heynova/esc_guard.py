@@ -14,7 +14,9 @@ import time
 from ctypes import wintypes
 from typing import Callable, Optional
 
-if ctypes.size_dim(ctypes.c_size_t) == 8:
+# 64-bit Windows uses c_size_t size of 8 bytes
+# The hook proc signature is the same for 32/64-bit, but we keep this check for consistency
+if ctypes.sizeof(ctypes.c_size_t) == 8:
     # 64-bit Windows
     _HOOKPROC = ctypes.WINFUNCTYPE(wintypes.LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 else:

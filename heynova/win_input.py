@@ -7,6 +7,7 @@ Essential for reliable cursor positioning and input across virtual desktop confi
 from __future__ import annotations
 
 import ctypes
+import time
 from ctypes import wintypes
 from typing import List, Optional, Tuple, NamedTuple
 
@@ -695,7 +696,3 @@ def move_and_click(x: int, y: int, button: str = "left", duration_ms: float = 0.
         time.sleep(duration_ms / 1000.0)
 
     return send_mouse_click(button)
-
-
-# Import time for sleep functionality
-import time
