@@ -10,6 +10,8 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
+from heynova.observability import audio_log
+
 
 class InAppMusicPlayer(QObject):
     """Streams audio directly inside HeyNova via QMediaPlayer with instant start, queue, prev/next."""
@@ -64,7 +66,7 @@ class InAppMusicPlayer(QObject):
             self._cached_dur_ms = max(0, int(dur))
 
     def _on_error(self, _err, err_str: str) -> None:
-        print(f"[HeyNova Music] Playback error: {err_str}", flush=True)
+        audio_log().warning("[HeyNova Music] Playback error: %s", err_str)
         self.current_title = ""
         with self._state_lock:
             self._cached_active = False

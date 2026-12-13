@@ -12,6 +12,8 @@ import urllib.parse
 import webbrowser
 from pathlib import Path
 
+from heynova import safety
+
 from heynova.win_target import (
     VK_VOLUME_DOWN,
     VK_VOLUME_MUTE,
@@ -73,6 +75,9 @@ def resolve_user_path(raw_path: str) -> Path:
 
 
 def list_directory(path: str = "desktop") -> dict[str, object]:
+    dec = safety.evaluate_file_access(path, "list")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     target = resolve_user_path(path)
     if not target.exists():
         return {"ok": False, "error": f"Path not found: {target}"}
@@ -103,6 +108,10 @@ def list_directory(path: str = "desktop") -> dict[str, object]:
 
 
 def find_files(query: str, folder: str = "") -> dict[str, object]:
+    if folder.strip():
+        dec = safety.evaluate_file_access(folder, "list")
+        if dec.action == "deny":
+            return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     search_roots = (
         [resolve_user_path(folder)]
         if folder.strip()
@@ -124,13 +133,19 @@ def find_files(query: str, folder: str = "") -> dict[str, object]:
                 continue
             for fn in filenames:
                 if q in fn.lower():
-                    matches.append(str(Path(dirpath) / fn))
+                    cand = str(Path(dirpath) / fn)
+                    if safety.evaluate_file_access(cand, "read").action == "deny":
+                        continue
+                    matches.append(cand)
                     if len(matches) >= 25:
                         return {"ok": True, "matches": matches}
     return {"ok": True, "matches": matches}
 
 
 def read_file_text(path: str, max_chars: int = 8000) -> dict[str, object]:
+    dec = safety.evaluate_file_access(path, "read")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     target = resolve_user_path(path)
     if not target.exists() or not target.is_file():
         return {"ok": False, "error": f"File not found: {target}"}
@@ -148,6 +163,9 @@ def read_file_text(path: str, max_chars: int = 8000) -> dict[str, object]:
 
 
 def write_file_text(path: str, content: str, append: bool = False) -> dict[str, object]:
+    dec = safety.evaluate_file_access(path, "write")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     target = resolve_user_path(path)
     try:
         from heynova.undo_vault import get_undo_vault
@@ -163,6 +181,9 @@ def write_file_text(path: str, content: str, append: bool = False) -> dict[str, 
 
 
 def open_in_explorer(path: str) -> dict[str, object]:
+    dec = safety.evaluate_file_access(path, "read")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     target = resolve_user_path(path)
     if not target.exists():
         return {"ok": False, "error": f"Not found: {target}"}
@@ -178,6 +199,8 @@ def open_in_explorer(path: str) -> dict[str, object]:
 
 def launch_app_or_file(target: str) -> dict[str, object]:
     t = target.strip()
+    if not t:
+        return {"ok": False, "blocked": True, "rule_id": "EMPTY_TARGET", "error": "Empty launch target rejected."}
     if t.lower().rstrip(":") in {"spotify", "spotify.exe"}:
         from heynova.skills import is_spotify_installed
 
@@ -192,11 +215,17 @@ def launch_app_or_file(target: str) -> dict[str, object]:
             return {"ok": False, "error": str(exc)}
     resolved = resolve_user_path(t)
     if resolved.exists():
+        fdec = safety.evaluate_file_access(str(resolved), "read")
+        if fdec.action == "deny":
+            return {"ok": False, "blocked": True, "rule_id": fdec.rule_id, "error": fdec.reason}
         try:
             os.startfile(str(resolved))  # noqa: S606
             return {"ok": True, "opened": str(resolved)}
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
+    sdec = safety.evaluate_shell_command(t, shell="cmd")
+    if sdec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": sdec.rule_id, "error": sdec.reason}
     try:
         os.startfile(t)  # noqa: S606
         return {"ok": True, "opened": t}
@@ -612,10 +641,31 @@ def run_powershell(command: str, confirm_cb=None) -> dict[str, object]:
     """Run a PowerShell command, asking user confirmation for modifying/risky actions."""
     cmd = command.strip()
     low = cmd.lower()
+    dec = safety.evaluate_shell_command(cmd, shell="powershell")
+    if dec.action == "deny":
+        return {
+            "ok": False,
+            "blocked": True,
+            "rule_id": dec.rule_id,
+            "error": f"Blocked by safety firewall [{dec.rule_id}]: {dec.reason}",
+        }
     if any(bad in low for bad in _DANGEROUS_PS):
         return {"ok": False, "error": "Blocked potentially destructive system command."}
 
-    needs_confirm = any(kw in low for kw in _RISKY_PS_KEYWORDS)
+    ast_res = safety.preflight_powershell_ast(cmd)
+    if not ast_res.ok:
+        return {
+            "ok": False,
+            "syntax_error": True,
+            "line": ast_res.line,
+            "column": ast_res.column,
+            "error": (
+                f"PowerShell syntax error (line {ast_res.line}, col {ast_res.column}): "
+                f"{ast_res.message}. Hint: {ast_res.hint}"
+            ),
+        }
+
+    needs_confirm = (dec.action == "ask") or any(kw in low for kw in _RISKY_PS_KEYWORDS)
     if needs_confirm:
         if confirm_cb is None:
             return {"ok": False, "error": "Confirmation handler unavailable for risky command."}
@@ -650,6 +700,12 @@ def run_powershell(command: str, confirm_cb=None) -> dict[str, object]:
 
 def move_or_copy_path(src: str, dst: str, copy: bool = False) -> dict[str, object]:
     """Move, rename, or copy a file or directory."""
+    src_dec = safety.evaluate_file_access(src, "read" if copy else "delete")
+    if src_dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": src_dec.rule_id, "error": src_dec.reason}
+    dst_dec = safety.evaluate_file_access(dst, "write")
+    if dst_dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dst_dec.rule_id, "error": dst_dec.reason}
     src_p = resolve_user_path(src)
     dst_p = resolve_user_path(dst)
     if not src_p.exists():
@@ -670,6 +726,9 @@ def move_or_copy_path(src: str, dst: str, copy: bool = False) -> dict[str, objec
 
 def delete_path_confirmed(path: str, confirm_cb=None) -> dict[str, object]:
     """Delete a file or directory only after user confirmation."""
+    dec = safety.evaluate_file_access(path, "delete")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     target = resolve_user_path(path)
     if not target.exists():
         return {"ok": False, "error": f"Path not found: {target}"}

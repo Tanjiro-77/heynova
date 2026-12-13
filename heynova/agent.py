@@ -13,6 +13,8 @@ from heynova.screen import capture_screen_png_b64
 from heynova.skills import fetch_weather, is_spotify_installed, open_spotify_search
 from heynova.storage import LocalStore
 from heynova.undo_vault import get_undo_vault
+from heynova.observability import agent_log
+from heynova import safety
 
 TOOL_DECLARATIONS = [
     {
@@ -1596,6 +1598,23 @@ TOOL_DECLARATIONS = [
 ]
 
 
+_INTERNAL_CONFIRM_TOOLS = frozenset(
+    {
+        "run_powershell",
+        "delete_path_confirmed",
+        "system_power",
+        "empty_recycle_bin",
+        "clean_temp_files",
+        "organize_folder",
+        "batch_rename_files",
+        "schedule_pc_power",
+        "kill_process_on_port",
+        "call_mcp_tool",
+        "outlook_send_email",
+    }
+)
+
+
 class NovaAgent:
     """Runs multi-step tool-calling loops with Gemini or local OpenAI-compatible AI (Ollama / llama-server)."""
 
@@ -1808,13 +1827,58 @@ class NovaAgent:
 
     def _dispatch_tool(self, name: str, args: dict[str, object]) -> dict[str, object]:
         clean_args = self._coerce_tool_args(name, args)
+        decision = safety.evaluate_tool_call(name, clean_args)
+        if decision.action == "deny":
+            agent_log().warning(
+                "PreToolUse safety blocked %s [%s]: %s",
+                name,
+                decision.rule_id,
+                decision.reason,
+            )
+            return {
+                "ok": False,
+                "blocked": True,
+                "rule_id": decision.rule_id,
+                "error": f"Blocked by PreToolUse safety firewall [{decision.rule_id}]: {decision.reason}",
+            }
+
+        if decision.action == "ask" and name not in _INTERNAL_CONFIRM_TOOLS:
+            if self.confirm_cb is None:
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "rule_id": decision.rule_id,
+                    "error": f"Confirmation handler unavailable [{decision.rule_id}]: {decision.reason}",
+                }
+            if not self.confirm_cb(f"HeyNova — Confirm {name}", decision.reason):
+                return {
+                    "ok": False,
+                    "cancelled": True,
+                    "rule_id": decision.rule_id,
+                    "error": f"Cancelled by user [{decision.rule_id}]: {decision.reason}",
+                }
+
+        if name == "run_powershell":
+            ast_res = safety.preflight_powershell_ast(str(clean_args.get("command", "")))
+            if not ast_res.ok:
+                return {
+                    "ok": False,
+                    "syntax_error": True,
+                    "line": ast_res.line,
+                    "column": ast_res.column,
+                    "error": (
+                        f"PowerShell syntax error (line {ast_res.line}, col {ast_res.column}): "
+                        f"{ast_res.message}. Hint: {ast_res.hint}"
+                    ),
+                }
+
         try:
             return self._dispatch_tool_inner(name, clean_args)
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
     def _dispatch_tool_inner(self, name: str, args: dict[str, object]) -> dict[str, object]:
-        print(f"[HeyNova Agent] {name}({json.dumps(args, ensure_ascii=False)[:120]})", flush=True)
+        agent_log().debug("%s(%s)", name, json.dumps(args, ensure_ascii=False)[:120])
         if name == "list_directory":
             return pc_tools.list_directory(str(args.get("path", "desktop")))
         if name == "find_files":

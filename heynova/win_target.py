@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import ctypes
 import shutil
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 
-if sys.platform == "win32":
+from heynova.platform_compat import IS_WINDOWS, get_platform, simulate_key, simulate_text
+
+if IS_WINDOWS:
+    import ctypes
     from ctypes import wintypes
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -91,7 +93,7 @@ class TargetWindow:
 
 
 def get_window_title(hwnd: int) -> str:
-    if user32 is None:
+    if not IS_WINDOWS or user32 is None:
         return ""
     length = user32.GetWindowTextLengthW(hwnd)
     if length <= 0:
@@ -103,7 +105,7 @@ def get_window_title(hwnd: int) -> str:
 
 def capture_foreground_target(exclude_hwnds: set[int] | None = None) -> TargetWindow | None:
     """Capture the active target window (falling back to top non-excluded window if pill was clicked)."""
-    if user32 is None:
+    if not IS_WINDOWS or user32 is None:
         return TargetWindow(hwnd=1, title="Active App")
     excl = exclude_hwnds or set()
     hwnd = user32.GetForegroundWindow()
@@ -125,7 +127,7 @@ def capture_foreground_target(exclude_hwnds: set[int] | None = None) -> TargetWi
 
 
 def _focus_target(hwnd: int) -> bool:
-    if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+    if not IS_WINDOWS or not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
         return False
     if user32.GetForegroundWindow() == hwnd:
         return True
@@ -150,6 +152,8 @@ def _focus_target(hwnd: int) -> bool:
 
 
 def _open_clipboard_retry(retries: int = 5) -> bool:
+    if not IS_WINDOWS or user32 is None:
+        return False
     for _ in range(retries):
         if user32.OpenClipboard(None):
             return True
@@ -158,7 +162,7 @@ def _open_clipboard_retry(retries: int = 5) -> bool:
 
 
 def _get_clipboard_text() -> str | None:
-    if user32 is None or kernel32 is None:
+    if not IS_WINDOWS or user32 is None or kernel32 is None:
         if sys.platform == "darwin" and shutil.which("pbpaste"):
             return subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
         if shutil.which("xclip"):
@@ -182,7 +186,7 @@ def _get_clipboard_text() -> str | None:
 
 
 def _set_clipboard_text(text: str) -> bool:
-    if user32 is None or kernel32 is None:
+    if not IS_WINDOWS or user32 is None or kernel32 is None:
         if sys.platform == "darwin" and shutil.which("pbcopy"):
             subprocess.run(["pbcopy"], input=text, text=True)
             return True
@@ -213,18 +217,22 @@ def _set_clipboard_text(text: str) -> bool:
 
 
 def _send_ctrl_key(vk_code: int) -> None:
-    user32.keybd_event(VK_CONTROL, 0, 0, 0)
-    user32.keybd_event(vk_code, 0, 0, 0)
-    time.sleep(0.02)
-    user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
-    user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+    if IS_WINDOWS and user32 is not None:
+        user32.keybd_event(VK_CONTROL, 0, 0, 0)
+        user32.keybd_event(vk_code, 0, 0, 0)
+        time.sleep(0.02)
+        user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
+        user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+    else:
+        # Use platform abstraction for non-Windows
+        get_platform().simulate_key(vk_code, down=True, up=True)
 
 
 def insert_text_safely(target: TargetWindow | None, text: str) -> tuple[bool, str]:
     """Verify the target window is still focused (or restore it) and paste text safely."""
     if not text:
         return False, "Nothing to insert."
-    if user32 is None:
+    if not IS_WINDOWS or user32 is None:
         _set_clipboard_text(text)
         if sys.platform == "darwin" and shutil.which("osascript"):
             subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "v" using command down'], check=False)
@@ -253,7 +261,7 @@ def insert_text_safely(target: TargetWindow | None, text: str) -> tuple[bool, st
 
 def read_selected_text(target: TargetWindow | None) -> str:
     """Copy currently selected text from the target window without losing clipboard."""
-    if user32 is None:
+    if not IS_WINDOWS or user32 is None:
         return ""
     if target is None or not _focus_target(target.hwnd):
         return ""
@@ -268,7 +276,10 @@ def read_selected_text(target: TargetWindow | None) -> str:
 
 
 def send_virtual_key(vk_code: int, repeat: int = 1) -> None:
-    if user32 is None:
+    if not IS_WINDOWS or user32 is None:
+        for _ in range(max(1, repeat)):
+            get_platform().simulate_key(vk_code, down=True, up=True)
+            time.sleep(0.02)
         return
     for _ in range(max(1, repeat)):
         user32.keybd_event(vk_code, 0, 0, 0)

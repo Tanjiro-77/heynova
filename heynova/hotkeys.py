@@ -2,36 +2,26 @@
 
 from __future__ import annotations
 
-import ctypes
 import sys
 import threading
 
 from PySide6.QtCore import QObject, Signal
 
-if sys.platform == "win32":
+from heynova.platform_compat import (
+    IS_WINDOWS,
+    get_platform,
+    register_hotkey,
+    unregister_hotkey,
+    start_hotkey_listener,
+    stop_hotkey_listener,
+)
+
+# Re-export for backward compatibility
+if IS_WINDOWS:
+    import ctypes
     from ctypes import wintypes
-
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-    user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
-    user32.RegisterHotKey.restype = wintypes.BOOL
-    user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
-    user32.UnregisterHotKey.restype = wintypes.BOOL
-    user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
-    user32.PeekMessageW.restype = wintypes.BOOL
-    user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
-    user32.GetMessageW.restype = wintypes.BOOL
-    user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    user32.PostThreadMessageW.restype = wintypes.BOOL
-    kernel32.GetCurrentThreadId.argtypes = []
-    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
-else:
-    user32 = None  # type: ignore[assignment]
-    kernel32 = None  # type: ignore[assignment]
-
-WM_HOTKEY = 0x0312
-WM_QUIT = 0x0012
+    WM_HOTKEY = 0x0312
+    WM_QUIT = 0x0012
 
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -97,15 +87,25 @@ class HotkeyManager(QObject):
         self._ready.wait(timeout=1.5)
 
     def stop(self) -> None:
-        if user32 is not None and self._thread_id:
-            user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
+        stop_hotkey_listener()
 
     def _run_loop(self) -> None:
-        if user32 is None or kernel32 is None:
-            for action in self.bindings:
-                self.status[action] = False
+        """Start the platform hotkey listener."""
+        # Initialize status for all bindings
+        for action in self.bindings:
+            self.status[action] = False
+
+        if not IS_WINDOWS:
             self._ready.set()
             return
+
+        # Windows-specific registration
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+
         self._thread_id = kernel32.GetCurrentThreadId()
         id_to_action: dict[int, str] = {}
 

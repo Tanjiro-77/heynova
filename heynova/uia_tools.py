@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import json
 import math
 import re
@@ -12,6 +11,8 @@ from dataclasses import dataclass
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QWidget
+
+from heynova.platform_compat import IS_WINDOWS, get_platform, get_screen_size, capture_screen
 
 _DANGEROUS_UI_TOKENS = (
     "buy",
@@ -77,23 +78,16 @@ def _ps_quote(text: str) -> str:
 
 
 def _foreground_hwnd_excluding_self() -> int:
+    if not IS_WINDOWS:
+        return 0
     try:
-        from ctypes import wintypes
-
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.GetForegroundWindow.argtypes = []
-        user32.GetForegroundWindow.restype = wintypes.HWND
-        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-        user32.GetWindowTextW.restype = ctypes.c_int
-        hwnd = int(user32.GetForegroundWindow() or 0)
-        if hwnd <= 0:
+        info = get_platform().get_active_window_info()
+        if not info:
             return 0
-        buf = ctypes.create_unicode_buffer(256)
-        user32.GetWindowTextW(wintypes.HWND(hwnd), buf, 256)
-        title = buf.value.strip().lower()
+        title = info.get("title", "").strip().lower()
         if title in {"heynova", "heynova hub", "heynova preferences"}:
             return 0
-        return hwnd
+        return info.get("hwnd", 0)
     except Exception:
         return 0
 

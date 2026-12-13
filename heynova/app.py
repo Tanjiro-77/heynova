@@ -70,6 +70,17 @@ from heynova.win_target import (
     read_selected_text,
     send_virtual_key,
 )
+from heynova.observability import app_log, get_tracer
+from heynova.logging_setup import configure_logging, install_crash_hooks
+from heynova.win_boot import (
+    SingleInstanceMutex,
+    WinBootContext,
+    detect_windows_build,
+    enable_per_monitor_dpi_v2,
+    ensure_windows_platform,
+    log_boot_diagnostics,
+    parse_cli_flags,
+)
 
 
 class AppController(QObject):
@@ -104,10 +115,11 @@ class AppController(QObject):
     teach_ready_signal = Signal(object)
     update_ready_signal = Signal(object, bool)
 
-    def __init__(self, app: QApplication, *, first_launch: bool = False) -> None:
+    def __init__(self, app: QApplication, *, first_launch: bool = False, quiet_launch: bool = False) -> None:
         super().__init__()
         self.app = app
         self._first_launch = first_launch
+        self._quiet_launch = quiet_launch
         self.cfg = HeyNovaConfig.load()
         self.store = LocalStore()
         self._speaking = False
@@ -358,7 +370,11 @@ class AppController(QObject):
         self._media_running = True
         threading.Thread(target=self._media_poll_loop, daemon=True).start()
 
-        self.pill.show()
+        if self._quiet_launch and not self._first_launch:
+            self._standby = True
+            self.pill.hide()
+        else:
+            self.pill.show()
         threading.Thread(target=self._warmup_models, daemon=True).start()
         if self.cfg.auto_check_updates and (time.time() - float(self.cfg.auto_update_last_checked_ts or 0.0)) >= 86400:
             QTimer.singleShot(5000, lambda: self.open_update_check(silent=True))
@@ -966,7 +982,7 @@ class AppController(QObject):
             audio = recorder.record(on_level=lambda lvl: self.level_signal.emit(lvl))
             t_rec = time.perf_counter() - t0
             self._recorder = None
-            print(f"[HeyNova] 1. Recorded {audio.size / 16000:.2f}s audio in {t_rec:.2f}s", flush=True)
+            app_log().info("Recorded %.2fs audio in %.2fs", audio.size / 16000, t_rec)
 
             if audio.size == 0:
                 if not is_followup:
@@ -978,7 +994,7 @@ class AppController(QObject):
             t1 = time.perf_counter()
             transcript, err = self._transcribe_audio(audio, allow_lazy_load=True)
             t_stt = time.perf_counter() - t1
-            print(f"[HeyNova] 2. Transcribed '{transcript}' in {t_stt:.2f}s", flush=True)
+            app_log().info("Transcribed '%s' in %.2fs", transcript, t_stt)
             if not transcript:
                 self.voice.play_cue("not_heard")
                 self.reply_signal.emit(err or "Could not transcribe speech.")
@@ -993,10 +1009,7 @@ class AppController(QObject):
                 self._run_command_text(transcript)
             t_act = time.perf_counter() - t2
             t_tot = time.perf_counter() - t_start
-            print(
-                f"[HeyNova] 3. Action/AI took {t_act:.2f}s (total={t_tot:.2f}s)",
-                flush=True,
-            )
+            app_log().info("Action/AI took %.2fs (total=%.2fs)", t_act, t_tot)
         except Exception as exc:
             self.voice.play_cue("cannot")
             self.reply_signal.emit(f"Voice action error: {exc}")
@@ -1335,38 +1348,65 @@ class AppController(QObject):
 
 
 def main() -> int:
-    if "--mcp" in sys.argv:
+    cli_flags = parse_cli_flags(sys.argv[1:])
+    if cli_flags.mcp_mode:
         return run_mcp_stdio()
 
-    # Use exact fractional DPI scaling across 125% / 150% / 175% Windows laptops
+    ensure_windows_platform()
+    dpi_result = enable_per_monitor_dpi_v2()
+    configure_logging()
+    install_crash_hooks()
+    build_info = detect_windows_build()
+
+    mutex = SingleInstanceMutex()
+    if not mutex.acquire():
+        app_log().warning("Another HeyNova instance is already running; exiting duplicate launch.")
+        return 0
+
+    boot_ctx = WinBootContext(
+        build_info=build_info,
+        dpi_result=dpi_result,
+        cli_flags=cli_flags,
+        mutex=mutex,
+    )
+    log_boot_diagnostics(boot_ctx, app_log())
+
     try:
-        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
-            Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
-        )
-    except Exception:
-        pass
+        # Use exact fractional DPI scaling across 125% / 150% / 175% Windows laptops
+        try:
+            QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+                Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+            )
+        except Exception:
+            pass
 
-    app = QApplication(sys.argv)
-    app.setQuitOnLastWindowClosed(False)
-    cfg = HeyNovaConfig.load()
-    apply_app_theme(app, cfg.ui_theme)
-    app.setWindowIcon(_load_tray_icon(ASSETS_DIR))
+        app = QApplication(sys.argv)
+        app.setQuitOnLastWindowClosed(False)
+        cfg = HeyNovaConfig.load()
+        apply_app_theme(app, cfg.ui_theme)
+        app.setWindowIcon(_load_tray_icon(ASSETS_DIR))
 
-    was_first_setup = not cfg.setup_completed
-    if "--setup" in sys.argv or was_first_setup:
-        wiz = SetupWizardDialog(cfg)
-        if wiz.exec() != wiz.DialogCode.Accepted:
+        was_first_setup = not cfg.setup_completed
+        if cli_flags.setup_mode or was_first_setup:
+            wiz = SetupWizardDialog(cfg)
+            if wiz.exec() != wiz.DialogCode.Accepted:
+                wiz.deleteLater()
+                app.processEvents()
+                return 0
             wiz.deleteLater()
-            app.processEvents()
-            return 0
-        wiz.deleteLater()
 
-    from heynova.startup import register_start_menu_shortcut
+        from heynova.startup import register_start_menu_shortcut
 
-    threading.Thread(target=register_start_menu_shortcut, daemon=True).start()
+        threading.Thread(target=register_start_menu_shortcut, daemon=True).start()
 
-    _controller = AppController(app, first_launch=was_first_setup)
-    return app.exec()
+        _controller = AppController(
+            app,
+            first_launch=was_first_setup,
+            quiet_launch=cli_flags.quiet_launch,
+        )
+        return app.exec()
+    finally:
+        mutex.release()
 
 
 if __name__ == "__main__":

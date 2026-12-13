@@ -1,4 +1,4 @@
-"""Manage Windows per-user Run-on-Startup registration (windowless via pythonw)."""
+"""Manage cross-platform Run-on-Startup registration."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 from heynova.config import ASSETS_DIR, PROJECT_ROOT, get_data_dir
+from heynova.platform_compat import IS_WINDOWS, IS_MACOS, IS_LINUX, get_platform
+from heynova.observability import app_log
 
 _REG_PATH = r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 _VALUE_NAME = "HeyNova"
@@ -53,22 +55,9 @@ def _launcher_vbs_path() -> Path:
 
 
 def is_startup_enabled() -> bool:
-    if sys.platform == "darwin":
-        return (Path.home() / "Library" / "LaunchAgents" / "com.heynova.assistant.plist").exists()
-    if sys.platform != "win32":
-        return (Path.home() / ".config" / "autostart" / "heynova.desktop").exists()
-    ps = f"(Get-ItemProperty -Path '{_REG_PATH}' -Name '{_VALUE_NAME}' -ErrorAction SilentlyContinue).{_VALUE_NAME}"
-    try:
-        res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return bool(res.stdout.strip())
-    except (subprocess.SubprocessError, OSError):
-        return False
+    """Check if run-on-startup is enabled using platform abstraction."""
+    platform = get_platform()
+    return platform.is_startup_enabled()
 
 
 def _ensure_source_vbs() -> Path:
@@ -85,9 +74,9 @@ def _ensure_source_vbs() -> Path:
 
 def register_start_menu_shortcut() -> tuple[bool, str]:
     """Create a Start Menu / Applications shortcut so OS Search launches HeyNova cleanly."""
-    if sys.platform == "darwin":
+    if IS_MACOS:
         return True, "macOS Applications"
-    if sys.platform != "win32":
+    if IS_LINUX:
         apps_dir = Path.home() / ".local" / "share" / "applications"
         apps_dir.mkdir(parents=True, exist_ok=True)
         desk = apps_dir / "heynova.desktop"
@@ -97,127 +86,79 @@ def register_start_menu_shortcut() -> tuple[bool, str]:
             encoding="utf-8",
         )
         return True, str(desk)
-    common_lnk = (
-        Path(os.environ.get("ProgramData", r"C:\ProgramData"))
-        / "Microsoft"
-        / "Windows"
-        / "Start Menu"
-        / "Programs"
-        / "HeyNova.lnk"
-    )
-    if _is_packaged() and common_lnk.exists():
-        return True, str(common_lnk)
-
-    programs_dir = (
-        Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
-        / "Microsoft"
-        / "Windows"
-        / "Start Menu"
-        / "Programs"
-    )
-    programs_dir.mkdir(parents=True, exist_ok=True)
-    lnk_path = programs_dir / "HeyNova.lnk"
-
-    if _is_packaged():
-        exe_path = _packaged_executable()
-        target_path = str(exe_path)
-        arguments = ""
-        work_dir = str(exe_path.parent)
-        icon_loc = str(exe_path)
-    else:
-        vbs_path = _ensure_source_vbs()
-        target_path = "wscript.exe"
-        arguments = f'"{vbs_path}"'
-        work_dir = str(PROJECT_ROOT)
-        ico_file = ASSETS_DIR / "logo.ico"
-        icon_loc = str(ico_file) if ico_file.exists() else str(_pythonw_executable())
-
-    ps = (
-        "$sh = New-Object -ComObject WScript.Shell; "
-        f"$sc = $sh.CreateShortcut('{_ps_quote(str(lnk_path))}'); "
-        f"$sc.TargetPath = '{_ps_quote(target_path)}'; "
-        f"$sc.Arguments = '{_ps_quote(arguments)}'; "
-        f"$sc.WorkingDirectory = '{_ps_quote(work_dir)}'; "
-        f"$sc.IconLocation = '{_ps_quote(icon_loc)},0'; "
-        "$sc.Description = 'HeyNova AI Voice Assistant'; "
-        "$sc.Save()"
-    )
-    try:
-        res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            capture_output=True,
-            text=True,
-            timeout=6,
-            creationflags=subprocess.CREATE_NO_WINDOW,
+    if IS_WINDOWS:
+        common_lnk = (
+            Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+            / "Microsoft"
+            / "Windows"
+            / "Start Menu"
+            / "Programs"
+            / "HeyNova.lnk"
         )
-        if res.returncode == 0 and lnk_path.exists():
-            return True, str(lnk_path)
-        return False, res.stderr.strip() or "Failed to create Start Menu shortcut."
-    except (subprocess.SubprocessError, OSError) as exc:
-        return False, str(exc)
+        if _is_packaged() and common_lnk.exists():
+            return True, str(common_lnk)
+
+        programs_dir = (
+            Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+            / "Microsoft"
+            / "Windows"
+            / "Start Menu"
+            / "Programs"
+        )
+        programs_dir.mkdir(parents=True, exist_ok=True)
+        lnk_path = programs_dir / "HeyNova.lnk"
+
+        if _is_packaged():
+            exe_path = _packaged_executable()
+            target_path = str(exe_path)
+            arguments = ""
+            work_dir = str(exe_path.parent)
+            icon_loc = str(exe_path)
+        else:
+            vbs_path = _ensure_source_vbs()
+            target_path = "wscript.exe"
+            arguments = f'"{vbs_path}"'
+            work_dir = str(PROJECT_ROOT)
+            ico_file = ASSETS_DIR / "logo.ico"
+            icon_loc = str(ico_file) if ico_file.exists() else str(_pythonw_executable())
+
+        ps = (
+            "$sh = New-Object -ComObject WScript.Shell; "
+            f"$sc = $sh.CreateShortcut('{_ps_quote(str(lnk_path))}'); "
+            f"$sc.TargetPath = '{_ps_quote(target_path)}'; "
+            f"$sc.Arguments = '{_ps_quote(arguments)}'; "
+            f"$sc.WorkingDirectory = '{_ps_quote(work_dir)}'; "
+            f"$sc.IconLocation = '{_ps_quote(icon_loc)},0'; "
+            "$sc.Description = 'HeyNova AI Voice Assistant'; "
+            "$sc.Save()"
+        )
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if res.returncode == 0 and lnk_path.exists():
+                return True, str(lnk_path)
+            return False, res.stderr.strip() or "Failed to create Start Menu shortcut."
+        except (subprocess.SubprocessError, OSError) as exc:
+            return False, str(exc)
+    return False, "Unsupported platform"
 
 
 def set_startup_enabled(enabled: bool) -> tuple[bool, str]:
-    if sys.platform == "darwin":
-        plist = Path.home() / "Library" / "LaunchAgents" / "com.heynova.assistant.plist"
-        if enabled:
-            plist.parent.mkdir(parents=True, exist_ok=True)
-            prog = str(_packaged_executable()) if _is_packaged() else sys.executable
-            args_xml = f"<string>{prog}</string>" if _is_packaged() else f"<string>{prog}</string><string>-m</string><string>heynova.app</string>"
-            plist.write_text(
-                '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-                '<plist version="1.0"><dict><key>Label</key><string>com.heynova.assistant</string>'
-                f'<key>ProgramArguments</key><array>{args_xml}</array><key>RunAtLoad</key><true/></dict></plist>\n',
-                encoding="utf-8",
-            )
-            return True, "Enabled on macOS login."
-        if plist.exists():
-            plist.unlink(missing_ok=True)
-        return True, "Disabled on macOS login."
-
-    if sys.platform != "win32":
-        desk = Path.home() / ".config" / "autostart" / "heynova.desktop"
-        if enabled:
-            desk.parent.mkdir(parents=True, exist_ok=True)
-            exec_cmd = str(_packaged_executable()) if _is_packaged() else f"{sys.executable} -m heynova.app"
-            desk.write_text(
-                f"[Desktop Entry]\nType=Application\nName=HeyNova\nExec={exec_cmd}\nX-GNOME-Autostart-enabled=true\n",
-                encoding="utf-8",
-            )
-            return True, "Enabled on Linux login."
-        if desk.exists():
-            desk.unlink(missing_ok=True)
-        return True, "Disabled on Linux login."
-
-    if enabled:
-        if _is_packaged():
-            cmd_val = f'"{_packaged_executable()}"'
-        else:
-            vbs_path = _ensure_source_vbs()
-            cmd_val = f'wscript.exe "{vbs_path}"'
-        ps = (
-            f"if (-not (Test-Path '{_REG_PATH}')) {{ New-Item -Path '{_REG_PATH}' -Force | Out-Null }}; "
-            f"Set-ItemProperty -Path '{_REG_PATH}' -Name '{_VALUE_NAME}' -Value '{_ps_quote(cmd_val)}'"
-        )
-    else:
-        ps = f"Remove-ItemProperty -Path '{_REG_PATH}' -Name '{_VALUE_NAME}' -ErrorAction SilentlyContinue"
-
-    try:
-        res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        if res.returncode == 0:
-            return True, "Enabled on Windows startup." if enabled else "Disabled on Windows startup."
-        return False, res.stderr.strip() or "Failed to update startup setting."
-    except (subprocess.SubprocessError, OSError) as exc:
-        return False, str(exc)
+    """Enable/disable run-on-startup using platform abstraction."""
+    platform = get_platform()
+    ok = platform.set_startup_enabled(enabled)
+    if ok:
+        return True, f"{'Enabled' if enabled else 'Disabled'} on startup."
+    return False, f"Failed to {'enable' if enabled else 'disable'} startup."
 
 
 if __name__ == "__main__":
     if "--register-shortcut" in sys.argv:
         ok, info = register_start_menu_shortcut()
+        app_log().info("Start Menu shortcut: %s -> %s", ok, info)
         print(f"Start Menu shortcut: {ok} -> {info}")

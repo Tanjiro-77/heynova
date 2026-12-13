@@ -7,6 +7,8 @@ import time
 
 import numpy as np
 
+from heynova.observability import audio_log
+
 
 class LocalSTT:
     """Thread-safe lazy loader for local speech recognition."""
@@ -54,14 +56,14 @@ class LocalSTT:
                             self._model = onnx_asr.load_model(candidate)
                             self._backend = f"onnx-asr ({candidate})"
                         self._error = None
-                        print(f"[HeyNova STT] Loaded {self._backend}", flush=True)
+                        audio_log().info("Loaded %s", self._backend)
                         return True
                     except Exception as exc:
                         self._error = f"{candidate}: {exc}"
-                        print(f"[HeyNova STT] Failed {self._error}", flush=True)
+                        audio_log().warning("Failed to load model: %s", self._error)
             except Exception as exc:
                 self._error = str(exc)
-                print(f"[HeyNova STT] Import failed: {self._error}", flush=True)
+                audio_log().error("[HeyNova STT] Import failed: %s", self._error)
 
             # Optional fallback to faster-whisper if installed
             try:

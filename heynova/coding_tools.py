@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from heynova import safety
 from heynova.pc_tools import resolve_user_path
 
 _SKIP_DIRS = {".venv", "venv", "node_modules", ".git", "__pycache__", "dist", "build", ".next"}
@@ -22,6 +23,9 @@ def scaffold_code_project(
     open_in_vscode: bool = False,
 ) -> dict[str, object]:
     """Create a complete multi-file software project under folder from a list of {path, content}."""
+    fdec = safety.evaluate_file_access(folder, "write")
+    if fdec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": fdec.rule_id, "error": fdec.reason}
     root = resolve_user_path(folder)
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -33,6 +37,9 @@ def scaffold_code_project(
             target = (root / rel).resolve()
             if root.resolve() not in target.parents and target != root.resolve():
                 return {"ok": False, "error": f"Refused unsafe path outside project root: {rel}"}
+            tdec = safety.evaluate_file_access(str(target), "write")
+            if tdec.action == "deny":
+                return {"ok": False, "blocked": True, "rule_id": tdec.rule_id, "error": tdec.reason}
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(str(entry.get("content", "")), encoding="utf-8")
             written.append(rel)
@@ -52,6 +59,9 @@ def scaffold_code_project(
 
 def patch_code_file(path: str, target: str, replacement: str) -> dict[str, object]:
     """Surgically replace an exact code snippet inside an existing file."""
+    dec = safety.evaluate_file_access(path, "write")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     fp = resolve_user_path(path)
     if not fp.exists() or not fp.is_file():
         return {"ok": False, "error": f"File not found: {fp}"}
@@ -71,6 +81,9 @@ def patch_code_file(path: str, target: str, replacement: str) -> dict[str, objec
 
 def inspect_code_tree(folder: str = "desktop", max_files: int = 120) -> dict[str, object]:
     """List clean project structure ignoring .venv, node_modules, .git, and build artifacts."""
+    dec = safety.evaluate_file_access(folder, "list")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     root = resolve_user_path(folder)
     if not root.exists() or not root.is_dir():
         return {"ok": False, "error": f"Directory not found: {root}"}
@@ -90,6 +103,9 @@ def inspect_code_tree(folder: str = "desktop", max_files: int = 120) -> dict[str
 
 def search_codebase(folder: str, query: str, max_hits: int = 40) -> dict[str, object]:
     """Search code files for a text/regex pattern with file paths and line numbers."""
+    dec = safety.evaluate_file_access(folder, "list")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     root = resolve_user_path(folder)
     if not root.exists() or not root.is_dir():
         return {"ok": False, "error": f"Directory not found: {root}"}
@@ -104,6 +120,8 @@ def search_codebase(folder: str, query: str, max_hits: int = 40) -> dict[str, ob
         for fn in filenames:
             fp = Path(dirpath) / fn
             if fp.suffix.lower() not in _CODE_EXTS:
+                continue
+            if safety.evaluate_file_access(str(fp), "read").action == "deny":
                 continue
             try:
                 for line_no, line in enumerate(fp.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
@@ -127,8 +145,23 @@ def run_code_command(command: str, cwd: str = "desktop", timeout_s: int = 30) ->
     """Run build/test/script commands inside a project directory and capture stdout/stderr."""
     cmd = command.strip()
     low = cmd.lower()
+    dec = safety.evaluate_shell_command(cmd, shell="powershell")
+    if dec.action == "deny":
+        return {"ok": False, "blocked": True, "rule_id": dec.rule_id, "error": dec.reason}
     if any(bad in low for bad in _BLOCKED_EXEC):
         return {"ok": False, "error": "Blocked unsafe command."}
+    ast_res = safety.preflight_powershell_ast(cmd)
+    if not ast_res.ok:
+        return {
+            "ok": False,
+            "syntax_error": True,
+            "line": ast_res.line,
+            "column": ast_res.column,
+            "error": (
+                f"PowerShell syntax error (line {ast_res.line}, col {ast_res.column}): "
+                f"{ast_res.message}. Hint: {ast_res.hint}"
+            ),
+        }
     work_dir = resolve_user_path(cwd)
     if not work_dir.is_dir():
         work_dir = resolve_user_path("desktop")

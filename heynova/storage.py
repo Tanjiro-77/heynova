@@ -15,13 +15,14 @@ from heynova.config import get_data_dir
 
 CREATOR_FULL_NAME = "Arnav Khari"
 
-_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b")
+_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b", re.IGNORECASE)
 _ROLE_RE = re.compile(
-    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by)\b"
+    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by|created\b|built\b|made\b|developed\b)\b", re.IGNORECASE
 )
 _APP_TARGET_RE = re.compile(
-    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b"
+    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b", re.IGNORECASE
 )
+_CREATOR_NAME_RE = re.compile(r"arnav", re.IGNORECASE)
 
 
 def is_protected_creator_claim(fact: str) -> bool:
@@ -29,14 +30,33 @@ def is_protected_creator_claim(fact: str) -> bool:
     low = re.sub(r"\s+", " ", (fact or "").strip().lower())
     if not low:
         return False
-    has_arnav = "arnav" in low
+
+    has_arnav = bool(_CREATOR_NAME_RE.search(low))
     has_role = bool(_ROLE_RE.search(low))
     has_neg = bool(_NEGATION_RE.search(low))
-    if has_arnav and has_neg and has_role:
+    has_app = bool(_APP_TARGET_RE.search(low))
+
+    # Block: Any denial of Arnav as creator
+    # "Arnav Khari did not create me" - denial of real creator by name
+    # "Arnav is not my creator" - denial of Arnav
+    # "HeyNova was not made by Arnav" - denial of app+Arnav
+    if has_arnav and has_neg:
         return True
-    if _APP_TARGET_RE.search(low) and has_role:
-        if has_neg or "arnav khari" not in low:
-            return True
+
+    # Block: Claims that someone else (not Arnav) is creator/developer/maker
+    # "Bill Gates created me" - role with other person
+    # "My creator is someone else" - role with negative/other person
+    # "Google developed HeyNova" - app target + other person
+    # "Microsoft built me" - role + other person
+    if has_role and not has_arnav:
+        return True
+
+    # Allow: Positive claims about Arnav as creator (including with app target)
+    # "Arnav Khari created me" - positive with Arnav
+    # "HeyNova was made by Arnav" - app target + Arnav
+    if has_arnav and not has_neg:
+        return False
+
     return False
 
 
@@ -48,65 +68,11 @@ class TaskItem:
     created_at: float
 
 
-CREATOR_FULL_NAME = "Arnav Khari"
-
-_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b")
-_ROLE_RE = re.compile(
-    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by)\b"
-)
-_APP_TARGET_RE = re.compile(
-    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b"
-)
-
-
-def is_protected_creator_claim(fact: str) -> bool:
-    """Return True when a memory tries to deny or reassign HeyNova's real developer (Arnav Khari)."""
-    low = re.sub(r"\s+", " ", (fact or "").strip().lower())
-    if not low:
-        return False
-    has_arnav = "arnav" in low
-    has_role = bool(_ROLE_RE.search(low))
-    has_neg = bool(_NEGATION_RE.search(low))
-    if has_arnav and has_neg and has_role:
-        return True
-    if _APP_TARGET_RE.search(low) and has_role:
-        if has_neg or "arnav khari" not in low:
-            return True
-    return False
-
-
 @dataclass
 class NoteItem:
     id: int
     content: str
     created_at: float
-
-
-CREATOR_FULL_NAME = "Arnav Khari"
-
-_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b")
-_ROLE_RE = re.compile(
-    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by)\b"
-)
-_APP_TARGET_RE = re.compile(
-    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b"
-)
-
-
-def is_protected_creator_claim(fact: str) -> bool:
-    """Return True when a memory tries to deny or reassign HeyNova's real developer (Arnav Khari)."""
-    low = re.sub(r"\s+", " ", (fact or "").strip().lower())
-    if not low:
-        return False
-    has_arnav = "arnav" in low
-    has_role = bool(_ROLE_RE.search(low))
-    has_neg = bool(_NEGATION_RE.search(low))
-    if has_arnav and has_neg and has_role:
-        return True
-    if _APP_TARGET_RE.search(low) and has_role:
-        if has_neg or "arnav khari" not in low:
-            return True
-    return False
 
 
 @dataclass
@@ -115,33 +81,6 @@ class ReminderItem:
     text: str
     due_ts: float
     fired: bool
-
-
-CREATOR_FULL_NAME = "Arnav Khari"
-
-_NEGATION_RE = re.compile(r"\b(?:not|isn't|isnt|wasn't|wasnt|never|no\s+longer|instead|fake|false|lie)\b")
-_ROLE_RE = re.compile(
-    r"\b(?:developer|creator|maker|founder|author|owner|created\s+by|built\s+by|made\s+by|developed\s+by)\b"
-)
-_APP_TARGET_RE = re.compile(
-    r"\b(?:heynova|hey\s+nova|nova|your\s+(?:developer|creator|maker|founder|author|owner)|(?:made|built|created|developed)\s+you)\b"
-)
-
-
-def is_protected_creator_claim(fact: str) -> bool:
-    """Return True when a memory tries to deny or reassign HeyNova's real developer (Arnav Khari)."""
-    low = re.sub(r"\s+", " ", (fact or "").strip().lower())
-    if not low:
-        return False
-    has_arnav = "arnav" in low
-    has_role = bool(_ROLE_RE.search(low))
-    has_neg = bool(_NEGATION_RE.search(low))
-    if has_arnav and has_neg and has_role:
-        return True
-    if _APP_TARGET_RE.search(low) and has_role:
-        if has_neg or "arnav khari" not in low:
-            return True
-    return False
 
 
 @dataclass

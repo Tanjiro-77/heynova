@@ -14,6 +14,7 @@ import sounddevice as sd
 
 from heynova.stt import LocalSTT
 from heynova.vad import VoiceActivityDetector
+from heynova.observability import audio_log
 
 SAMPLE_RATE = 16000
 FRAME_SAMPLES = 512  # 32 ms
@@ -145,10 +146,9 @@ class SpeechRecorder:
 
         if not recorded:
             if not quiet:
-                print(
-                    f"[HeyNova Mic] No speech triggered (peak_rms={peak_rms:.4f}, "
-                    f"noise_gate={self.vad.noise_gate:.4f}, silero={self.vad.using_silero})",
-                    flush=True,
+                audio_log().debug(
+                    "No speech triggered (peak_rms=%.4f, noise_gate=%.4f, silero=%s)",
+                    peak_rms, self.vad.noise_gate, self.vad.using_silero
                 )
             return np.array([], dtype=np.float32)
         return np.concatenate(recorded, axis=0)
@@ -332,7 +332,7 @@ class WakeWordListener:
                     if self._running.is_set() and not self._paused.is_set() and (stop_ev is None or not stop_ev.is_set()):
                         captured = self._capture_next_phrase(vad, frame_q)
             except Exception as exc:
-                print(f"[HeyNova Wake] Listener recovered from error: {exc}", flush=True)
+                audio_log().warning("Listener recovered from error: %s", exc)
                 time.sleep(0.5)
                 continue
             finally:
@@ -356,10 +356,10 @@ class WakeWordListener:
             if not text or not self._running.is_set() or self._paused.is_set() or (stop_ev is not None and stop_ev.is_set()):
                 continue
 
-            print(f"[HeyNova Wake] Heard: '{text}'", flush=True)
+            audio_log().debug("Heard: '%s'", text)
             remainder = self._match_wake(text)
             if remainder is not None:
-                print(f"[HeyNova Wake] Triggered: '{text}'", flush=True)
+                audio_log().info("Wake word triggered: '%s'", text)
                 self._paused.set()
                 if self.on_wake is not None:
                     self.on_wake(remainder)

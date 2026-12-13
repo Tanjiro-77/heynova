@@ -30,6 +30,7 @@ import numpy as np
 import sounddevice as sd
 
 from heynova.config import MODELS_DIR, VOICE_DIR, get_data_dir
+from heynova.observability import voice_log
 
 _MARKDOWN_STRIP = re.compile(r"[`*_#>~]+")
 
@@ -526,7 +527,7 @@ class VoicePlayer:
             except Exception as exc:
                 if played_any:
                     return
-                print(f"[HeyNova] sounddevice playback fallback ({exc})", flush=True)
+                voice_log().warning("[HeyNova] sounddevice playback fallback (%s)", exc)
 
         # Reliable OS fallback when sounddevice cannot play directly
         if winsound is None:
@@ -695,7 +696,7 @@ class VoicePlayer:
         if voice is None:
             if self._speak_multilingual(text, "en", on_audio_start=on_audio_start):
                 return
-            print(f"[HeyNova] Piper voice model unavailable in {self.models_dir}", flush=True)
+            voice_log().warning("[HeyNova] Piper voice model unavailable in %s", self.models_dir)
             if on_audio_start is not None:
                 on_audio_start(text, max(1.2, len(text.split()) / 2.7))
             return
@@ -776,4 +777,4 @@ class VoicePlayer:
                             except Exception:
                                 pass
             except Exception as exc:
-                print(f"[HeyNova] Voice loop error: {exc}", flush=True)
+                voice_log().error("[HeyNova] Voice loop error: %s", exc)

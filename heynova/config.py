@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import os
 import sys
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+from heynova.security import (
+    SecretDecryptionError,
+    decrypt_secret,
+    encrypt_secret,
+    is_encrypted_secret,
+)
 
 APP_NAME = "HeyNova"
 APP_VERSION = "2.0.0"
@@ -75,6 +85,106 @@ class HotkeyConfig:
     magic_paste: str = "Ctrl+Alt+V"
     xray_hud: str = "Ctrl+Alt+X"
     jarvis_call: str = "Ctrl+Alt+J"
+
+
+SECRET_STR_FIELDS: tuple[str, ...] = (
+    "openai_api_key",
+    "anthropic_api_key",
+    "deepseek_api_key",
+    "grok_api_key",
+    "mistral_api_key",
+    "perplexity_api_key",
+    "gemini_api_key",
+    "pocket_remote_pin",
+)
+SECRET_LIST_FIELDS: tuple[str, ...] = ("gemini_fallback_keys",)
+_NESTED_SECRET_CONTAINER_KEYS = ("env", "headers")
+_NESTED_SECRET_NAME_TOKENS = ("key", "token", "secret", "password", "auth", "pin")
+
+
+def _is_nested_secret_key(key: str) -> bool:
+    low = key.lower()
+    return any(tok in low for tok in _NESTED_SECRET_NAME_TOKENS)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _protect_mcp_servers(servers: object) -> dict[str, dict[str, object]]:
+    if not isinstance(servers, dict):
+        return {}
+    out: dict[str, dict[str, object]] = {}
+    for srv_name, srv_cfg in servers.items():
+        if not isinstance(srv_cfg, dict):
+            continue
+        cloned: dict[str, object] = {}
+        for k, v in srv_cfg.items():
+            if k in _NESTED_SECRET_CONTAINER_KEYS and isinstance(v, dict):
+                cloned[k] = {
+                    sub_k: (encrypt_secret(sub_v) if isinstance(sub_v, str) and sub_v.strip() else sub_v)
+                    for sub_k, sub_v in v.items()
+                }
+            elif isinstance(v, str) and v.strip() and _is_nested_secret_key(str(k)):
+                cloned[k] = encrypt_secret(v)
+            else:
+                cloned[k] = v
+        out[str(srv_name)] = cloned
+    return out
+
+
+def _unprotect_mcp_servers(servers: object, *, log: logging.Logger) -> tuple[dict[str, dict[str, object]], bool]:
+    if not isinstance(servers, dict):
+        return {}, False
+    out: dict[str, dict[str, object]] = {}
+    saw_plaintext = False
+    for srv_name, srv_cfg in servers.items():
+        if not isinstance(srv_cfg, dict):
+            continue
+        cloned: dict[str, object] = {}
+        for k, v in srv_cfg.items():
+            if k in _NESTED_SECRET_CONTAINER_KEYS and isinstance(v, dict):
+                sub_out: dict[object, object] = {}
+                for sub_k, sub_v in v.items():
+                    if isinstance(sub_v, str) and sub_v.strip():
+                        if is_encrypted_secret(sub_v):
+                            try:
+                                sub_out[sub_k] = decrypt_secret(sub_v)
+                            except SecretDecryptionError:
+                                log.error("Failed to decrypt MCP secret '%s.%s.%s'; clearing value.", srv_name, k, sub_k)
+                                sub_out[sub_k] = ""
+                        else:
+                            saw_plaintext = True
+                            sub_out[sub_k] = sub_v
+                    else:
+                        sub_out[sub_k] = sub_v
+                cloned[k] = sub_out
+            elif isinstance(v, str) and v.strip() and _is_nested_secret_key(str(k)):
+                if is_encrypted_secret(v):
+                    try:
+                        cloned[k] = decrypt_secret(v)
+                    except SecretDecryptionError:
+                        log.error("Failed to decrypt MCP secret '%s.%s'; clearing value.", srv_name, k)
+                        cloned[k] = ""
+                else:
+                    saw_plaintext = True
+                    cloned[k] = v
+            else:
+                cloned[k] = v
+        out[str(srv_name)] = cloned
+    return out, saw_plaintext
 
 
 @dataclass
@@ -155,13 +265,17 @@ class HeyNovaConfig:
 
     @classmethod
     def load(cls) -> HeyNovaConfig:
+        log = logging.getLogger("heynova.config")
         path = cls.config_path()
         if not path.exists():
             cfg = cls()
             cfg.save()
             return cfg
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw_text = path.read_text(encoding="utf-8")
+            raw = json.loads(raw_text)
+            if not isinstance(raw, dict):
+                return cls()
             hk_raw = raw.pop("hotkeys", {})
             cfg = cls(**{k: v for k, v in raw.items() if k in cls.__dataclass_fields__})
             if isinstance(hk_raw, dict):
@@ -172,10 +286,60 @@ class HeyNovaConfig:
                 cfg.stt_model = "nemo-parakeet-tdt-0.6b-v3"
             if not isinstance(cfg.gemini_fallback_keys, list):
                 cfg.gemini_fallback_keys = []
+
+            saw_plaintext = False
+            for field_name in SECRET_STR_FIELDS:
+                val = getattr(cfg, field_name, "")
+                if not isinstance(val, str) or not val.strip():
+                    setattr(cfg, field_name, "")
+                    continue
+                if is_encrypted_secret(val):
+                    try:
+                        setattr(cfg, field_name, decrypt_secret(val))
+                    except SecretDecryptionError:
+                        log.error("Failed to decrypt config field '%s'; clearing value.", field_name)
+                        setattr(cfg, field_name, "")
+                else:
+                    saw_plaintext = True
+
+            clean_fallbacks: list[str] = []
+            for idx, item in enumerate(cfg.gemini_fallback_keys):
+                if not isinstance(item, str) or not item.strip():
+                    continue
+                if is_encrypted_secret(item):
+                    try:
+                        dec = decrypt_secret(item)
+                        if dec:
+                            clean_fallbacks.append(dec)
+                    except SecretDecryptionError:
+                        log.error("Failed to decrypt gemini_fallback_keys[%d]; skipping entry.", idx)
+                else:
+                    saw_plaintext = True
+                    clean_fallbacks.append(item)
+            cfg.gemini_fallback_keys = clean_fallbacks
+
+            cfg.mcp_servers, mcp_plaintext = _unprotect_mcp_servers(cfg.mcp_servers, log=log)
+            saw_plaintext = saw_plaintext or mcp_plaintext
+
+            if saw_plaintext:
+                backup_path = path.with_name(f"{path.name}.pre-dpapi.bak")
+                if not backup_path.exists():
+                    _atomic_write_text(backup_path, raw_text)
+                cfg.save()
+
             return cfg
         except Exception:
             return cls()
 
     def save(self) -> None:
         path = self.config_path()
-        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        payload = asdict(self)
+        for field_name in SECRET_STR_FIELDS:
+            val = payload.get(field_name, "")
+            payload[field_name] = encrypt_secret(val) if isinstance(val, str) and val.strip() else ""
+        fallbacks = payload.get("gemini_fallback_keys") or []
+        payload["gemini_fallback_keys"] = [
+            encrypt_secret(item) for item in fallbacks if isinstance(item, str) and item.strip()
+        ]
+        payload["mcp_servers"] = _protect_mcp_servers(payload.get("mcp_servers"))
+        _atomic_write_text(path, json.dumps(payload, indent=2))
