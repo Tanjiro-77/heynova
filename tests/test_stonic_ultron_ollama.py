@@ -214,3 +214,36 @@ def test_web_bridge_exposes_ollama_and_emotion_state(tmp_path, monkeypatch) -> N
     snap2 = bridge.snapshot()
     assert snap2["config"]["llm_model"] == "llama3.2:3b"
     assert snap2["config"]["cloud_fallback_enabled"] is True
+
+
+def test_agent_local_ollama_loop_dispatches_merged_tool(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    from heynova.agent import NovaAgent
+    from heynova.storage import LocalStore
+
+    cfg = HeyNovaConfig()
+    llm = LocalLLM(model="llama3.2:3b", provider="local", num_ctx=8192)
+    llm.is_local_online = lambda: True  # type: ignore[method-assign]
+    llm._allow_local_fallback = lambda: True  # type: ignore[method-assign]
+
+    calls = iter(
+        [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "soul_memory", "arguments": '{"action": "list"}'},
+                    }
+                ],
+            },
+            {"role": "assistant", "content": "Listed your soul memory files."},
+        ]
+    )
+    llm.openai_generate_raw = lambda **kw: next(calls)  # type: ignore[method-assign]
+
+    agent = NovaAgent(llm=llm, store=LocalStore(db_path=tmp_path / "agent.db"), cfg=cfg)
+    reply = agent.run("List my soul memory files.")
+    assert reply == "Listed your soul memory files."

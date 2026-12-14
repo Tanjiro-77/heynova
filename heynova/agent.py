@@ -1692,7 +1692,6 @@ class NovaAgent:
         return node
 
     @classmethod
-    @classmethod
     def _openai_tools(cls, query_text: str = "", max_tools: int | None = None) -> list[dict[str, object]]:
         decls = (
             _select_tools_for_query(TOOL_DECLARATIONS, query_text, max_tools=max_tools)
