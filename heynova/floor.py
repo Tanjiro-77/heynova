@@ -142,6 +142,15 @@ class Signals:
     mic_apps: list[str] = field(default_factory=list)  # other apps using microphone
     video: bool = False     # some app keeping display awake (video/call/presentation)
 
+
+@dataclass
+class FloorHooks:
+    """Optional side-effect callbacks invoked by Floor."""
+
+    speak: Callable[[str], None] | None = None
+    log: Callable[[str], None] | None = None
+    moment_note: Callable[[str], None] | None = None
+
 TITLE_LIMIT = 70
 
 
@@ -336,13 +345,14 @@ class Floor:
         self,
         limits: FloorLimits,
         *,
+        hooks: FloorHooks | None = None,
         clock: Clock = time.monotonic,
         wall: Callable[[], float] = time.time,
     ) -> None:
         self.limits = limits
+        self.hooks = hooks or FloorHooks()
         self._clock = clock
         self._wall = wall
-        self.signals = Signals()  # For proactive nudge TTS callbacks
         # Nova
         self._bot_speaking = False
         self._line = ""                 # current / last reply text
@@ -479,9 +489,9 @@ class Floor:
         if self._resume and silence >= self.limits.resume_after_secs:
             self._resume = False
             self._pending = "cue"
-            # Trigger proactive speak via signals
-            if self.signals.speak:
-                self.signals.speak("Sir?")
+            # Trigger proactive speak via hooks
+            if self.hooks.speak:
+                self.hooks.speak("Sir?")
             return {
                 "kind": "pick-up",
                 "silence": _secs(silence),
@@ -492,9 +502,9 @@ class Floor:
             if silence >= wait:
                 self._nudges += 1
                 self._pending = "cue"
-                # Trigger proactive speak via signals
-                if self.signals.speak:
-                    self.signals.speak("Sir?")
+                # Trigger proactive speak via hooks
+                if self.hooks.speak:
+                    self.hooks.speak("Sir?")
                 return {
                     "kind": "nudge",
                     "n": 1 if self._nudges == 1 else 2,

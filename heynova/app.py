@@ -49,6 +49,7 @@ from heynova.menu_dialogs import (
     YourSitesDialog,
 )
 from heynova.music_player import InAppMusicPlayer
+from heynova.overlay import DesktopShell
 from heynova.pill import FloatingPill
 from heynova.pocket_remote import PocketRemoteServer
 from heynova.settings_ui import SettingsDialog, SystemCheckDialog
@@ -56,7 +57,7 @@ from heynova.setup_wizard import SetupWizardDialog
 from heynova.storage import LocalStore
 from heynova.stt import LocalSTT
 from heynova.theme import apply_app_theme
-from heynova.floor import Floor, FloorLimits, open_reply, SpeakTagScrubber, settle_reply, Signals, read_signals
+from heynova.floor import Floor, FloorHooks, FloorLimits, open_reply, SpeakTagScrubber, settle_reply, Signals, read_signals
 from heynova.tray import _load_tray_icon, create_tray
 from heynova.updater import UpdateDialog, check_for_updates
 from heynova.uia_tools import HighlightRingOverlay
@@ -218,15 +219,17 @@ class AppController(QObject):
         self.router.language = self.cfg.language
 
         # ── Floor awareness instance ─────────────────────────────────────────
-        self._floor = Floor(limits=FloorLimits(
-            nudge_after_secs=8.0,
-            nudge_again_secs=20.0,
-            max_nudges=2,
-        ))
-        self._floor.signals = Signals(
-            speak=lambda text: self.voice.speak_text(text) if text else None,
-            log=lambda msg: app_log.info(f"[floor] {msg}"),
-            moment_note=lambda text: self.store.save_moment_note(text) if text else None,
+        self._floor = Floor(
+            limits=FloorLimits(
+                nudge_after_secs=8.0,
+                nudge_again_secs=20.0,
+                max_nudges=2,
+            ),
+            hooks=FloorHooks(
+                speak=lambda text: self.voice.speak_text(text) if text else None,
+                log=lambda msg: app_log().info(f"[floor] {msg}"),
+                moment_note=lambda text: self.store.save_moment_note(text) if text else None,
+            ),
         )
         # Pass floor to agent for system prompt injection & tag parsing
         if hasattr(self.router, "agent") and self.router.agent:
@@ -275,6 +278,14 @@ class AppController(QObject):
         self.stopwatch_signal.connect(lambda start: self.pill.start_stopwatch() if start else self.pill.stop_stopwatch())
         self._highlight_ring = HighlightRingOverlay()
         self._visual_overlay = VisualActionOverlay()
+        self._shell: DesktopShell | None = (
+            DesktopShell(on_stop=self._abort_computer_use) if os.name == "nt" else None
+        )
+        self._shell_hide_timer: threading.Timer | None = None
+        self._shell_hide_lock = threading.Lock()
+        self._shell_step = 0
+        self._shell_max_steps = 0
+        self._shell_task = ""
         self._word_preview = LiveWordTypewriterWindow()
         self._xray_overlay = XRayHudOverlay()
         self._xray_overlay.action_requested.connect(self._on_text_command)
@@ -293,13 +304,13 @@ class AppController(QObject):
             on_reply=lambda r: self.reply_signal.emit(r),
             on_ended=lambda: self._wake_listener.pause(False) if self.cfg.wake_word_enabled else None,
         )
-        self._visual_sub = lambda evt: self.visual_event_signal.emit(evt)
+        self._visual_sub = self._handle_visual_bus_event
         subscribe_visual_events(self._visual_sub)
         self.visual_event_signal.connect(self._on_visual_event)
         self.highlight_signal.connect(self._highlight_ring.show_target)
         self.heart_eyes_signal.connect(self.pill.trigger_heart_eyes)
         self.emote_signal.connect(self.pill.trigger_emotion)
-        self.cu_step_signal.connect(self.pill.set_computer_use_step)
+        self.cu_step_signal.connect(self._on_cu_step)
         self.meeting_signal.connect(self.pill.show_meeting_copilot)
         self.context_signal.connect(self.pill.set_foreground_context)
         self.pocket_clip_signal.connect(lambda txt: (self.app.clipboard().setText(txt), self.pill.show_reply("Beamed from Phone to PC Clipboard!", duration_ms=4000)))
@@ -405,6 +416,8 @@ class AppController(QObject):
             self.pill.hide()
         else:
             self.pill.show()
+        if self._shell is not None:
+            self._shell.start()
         threading.Thread(target=self._warmup_models, daemon=True).start()
         if self.cfg.auto_check_updates and (time.time() - float(self.cfg.auto_update_last_checked_ts or 0.0)) >= 86400:
             QTimer.singleShot(5000, lambda: self.open_update_check(silent=True))
@@ -628,9 +641,9 @@ class AppController(QObject):
             busy = self._busy or self._speaking or (hasattr(self, "voice") and self.voice and self.voice._queue and not self.voice._queue.empty())
             action = self._floor.due(busy=busy)
             if action:
-                # Proactive nudge triggered — floor.signals.speak will handle TTS
-                app_log.info(f"[floor] proactive nudge: {action}")
-                # The floor's speak signal already queues TTS, just log it
+                # Proactive nudge triggered — floor.hooks.speak will handle TTS
+                app_log().info(f"[floor] proactive nudge: {action}")
+                # The floor's speak hook already queues TTS, just log it
                 pass
 
     def _check_reminders(self) -> None:
@@ -1246,10 +1259,104 @@ class AppController(QObject):
         dlg = ReportProblemDialog(self.cfg, self.store, on_system_check=self.open_system_check, parent=self.pill)
         dlg.exec()
 
+    def _on_cu_step(self, step: int, total: int, label: str) -> None:
+        self._shell_step = int(step or 0)
+        self._shell_max_steps = int(total or 0)
+        self._shell_task = str(label or "")
+        self.pill.set_computer_use_step(step, total, label)
+
+    def _cancel_shell_hide(self) -> None:
+        with self._shell_hide_lock:
+            if self._shell_hide_timer is not None:
+                self._shell_hide_timer.cancel()
+                self._shell_hide_timer = None
+
+    def _schedule_shell_hide(self, delay_s: float = 1.8) -> None:
+        self._cancel_shell_hide()
+        if self._shell is None:
+            return
+        shell = self._shell
+
+        def _do_hide() -> None:
+            with self._shell_hide_lock:
+                self._shell_hide_timer = None
+            shell.hide()
+
+        timer = threading.Timer(delay_s, _do_hide)
+        timer.daemon = True
+        with self._shell_hide_lock:
+            self._shell_hide_timer = timer
+        timer.start()
+
+    def _bridge_visual_to_shell(self, evt: dict[str, object]) -> None:
+        if self._shell is None:
+            return
+        kind = str(evt.get("kind") or "")
+        if kind in {"word_start", "word_chunk", "word_done"}:
+            return
+        if kind == "hide":
+            self._cancel_shell_hide()
+            self._shell_step = 0
+            self._shell_max_steps = 0
+            self._shell_task = ""
+            self._shell.hide()
+            return
+
+        doing = str(evt.get("doing") or "")
+        status_str = str(evt.get("status") or "")
+        cursor: tuple[int, int] | None = None
+        if "x" in evt and "y" in evt:
+            try:
+                cursor = (int(evt["x"]), int(evt["y"]))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                cursor = None
+
+        if kind == "idle" or status_str == "idle":
+            shell_status = "stopped" if status_str == "blocked" else "done"
+            self._shell.set_state(
+                phase="done",
+                task=self._shell_task or doing,
+                step=self._shell_step,
+                max_steps=self._shell_max_steps,
+                status=shell_status,
+                summary=doing or "Done — Control returned to you",
+            )
+            self._schedule_shell_hide(1.8)
+            return
+
+        if kind == "blocked" or status_str == "blocked":
+            self._shell.set_state(
+                phase="done",
+                task=self._shell_task or doing,
+                step=self._shell_step,
+                max_steps=self._shell_max_steps,
+                status="stopped",
+                summary=doing or "Stopped",
+                cursor=cursor,
+            )
+            self._schedule_shell_hide(2.2)
+            return
+
+        self._cancel_shell_hide()
+        self._shell.set_state(
+            phase="running",
+            task=self._shell_task or doing,
+            step=self._shell_step,
+            max_steps=self._shell_max_steps,
+            thought=doing or "Working...",
+            cursor=cursor,
+            click=(kind == "click"),
+        )
+
+    def _handle_visual_bus_event(self, evt: dict[str, object]) -> None:
+        self._bridge_visual_to_shell(evt)
+        self.visual_event_signal.emit(evt)
+
     def _on_visual_event(self, evt: object) -> None:
         if not isinstance(evt, dict):
             return
-        self._visual_overlay.handle_event(evt)
+        if self._shell is None or not self._shell.is_running:
+            self._visual_overlay.handle_event(evt)
         if str(evt.get("kind") or "") in {"word_start", "word_chunk", "word_done", "hide"}:
             self._word_preview.handle_event(evt)
 
@@ -1371,6 +1478,9 @@ class AppController(QObject):
         if hasattr(self, "_floor_timer"):
             self._floor_timer.stop()
         unsubscribe_visual_events(self._visual_sub)
+        self._cancel_shell_hide()
+        if self._shell is not None:
+            self._shell.shutdown()
         self._visual_overlay.stop()
         self._visual_overlay.close()
         self._xray_overlay.stop()

@@ -262,6 +262,12 @@ class LocalStore:
                     reversible INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS moment_notes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    text TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                );
                 """
             )
             cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(clipboard_history)").fetchall()}
@@ -856,6 +862,38 @@ class LocalStore:
                 (int(limit),),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # --- Moment Notes (Floor awareness) ---
+    def save_moment_note(self, text: str) -> int:
+        cleaned = str(text or "").strip()[:200].strip()
+        if not cleaned:
+            return 0
+        now = time.time()
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM moment_notes WHERE text = ? AND created_at >= ? ORDER BY id DESC LIMIT 1",
+                (cleaned, now - 60.0),
+            ).fetchone()
+            if existing is not None:
+                return int(existing["id"])
+            cur = conn.execute(
+                "INSERT INTO moment_notes (text, created_at) VALUES (?, ?)",
+                (cleaned, now),
+            )
+            return int(cur.lastrowid)
+
+    def list_moment_notes(self, limit: int = 20) -> list[dict[str, object]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, text, created_at FROM moment_notes ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def clear_moment_notes(self) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM moment_notes")
+            return int(cur.rowcount)
 
     def export_all_json(self) -> dict[str, object]:
         return {
