@@ -196,9 +196,15 @@ def test_agent_tool_registry_loads_without_regressions() -> None:
 
     assert callable(app_mod.main)
     assert NovaAgent is not None
-    assert len(TOOL_DECLARATIONS) == 161
+    assert len(TOOL_DECLARATIONS) >= 170
     names = [tool["name"] for tool in TOOL_DECLARATIONS]
     assert len(names) == len(set(names))
     assert "run_powershell" in names
     assert "start_meeting_copilot" in names
     assert "teach_me_step_by_step" in names
+    assert "soul_memory" in names
+    assert "manage_background_task" in names
+    assert "manage_routine" in names
+    assert "manage_skills" in names
+    assert "world_briefing" in names
+    assert "discover_tools" in names

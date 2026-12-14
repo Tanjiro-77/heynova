@@ -76,10 +76,87 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
     <div className="hud-shell" data-theme={theme}>
       {/* ── Top Titlebar ── */}
       <header className="hud-titlebar">
-        <div style={{ width: 10, height: 10, background: 'var(--j-accent)', clipPath: 'polygon(50% 0%,100% 50%,50% 100%,0% 50%)', boxShadow: '0 0 10px rgb(var(--j-accent-rgb)/0.8)' }} />
+        <img
+          src="/main_logo.png"
+          alt="HeyNova"
+          style={{
+            width: 24,
+            height: 24,
+            borderRadius: 6,
+            objectFit: 'cover',
+            border: '1px solid rgb(var(--j-accent-rgb) / 0.5)',
+            boxShadow: '0 0 12px rgb(var(--j-accent-rgb) / 0.45)',
+          }}
+        />
         <strong style={{ fontSize: 13.5, letterSpacing: '0.03em', color: 'var(--j-ink)' }}>
           {config.assistant_name && config.assistant_name !== 'Nova' ? `HeyNova · ${config.assistant_name}` : 'HeyNova'}
         </strong>
+
+        {/* Ollama Model Indicator & Switcher */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '2px 8px',
+            borderRadius: 6,
+            border: '1px solid rgb(var(--j-accent-rgb) / 0.3)',
+            background: '#040a10',
+            fontFamily: 'var(--ob-mono)',
+            fontSize: 10.5,
+          }}
+        >
+          <span style={{ color: config.ollama_online !== false ? 'var(--j-green)' : 'var(--j-amber)' }}>●</span>
+          <span style={{ color: 'var(--j-dim)' }}>OLLAMA</span>
+          <select
+            aria-label="Active Ollama Model"
+            value={config.llm_model || 'llama3.2:3b'}
+            onChange={(e) => {
+              sfx.playClick()
+              void novaBridge.invoke('switch_model', { model: e.target.value })
+            }}
+            style={{
+              background: '#040a10',
+              color: 'var(--j-ink)',
+              border: 0,
+              outline: 0,
+              fontFamily: 'var(--ob-mono)',
+              fontSize: 10.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            {Array.from(
+              new Set([
+                config.llm_model || 'llama3.2:3b',
+                ...(config.ollama_models || []).map((m) => m.name),
+              ]),
+            ).map((name) => (
+              <option key={name} value={name} style={{ background: '#050b12', color: '#e6f6ff' }}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <button
+            className="hud-btn"
+            style={{ padding: '1px 4px', border: 0 }}
+            title="Refresh installed Ollama models"
+            onClick={() => void novaBridge.invoke('refresh_models')}
+          >
+            <RefreshCw size={10} />
+          </button>
+        </div>
+
+        <button
+          className={`hud-btn ${config.cloud_fallback_enabled ? 'is-active' : ''}`}
+          title="Optional Cloud Fallback"
+          onClick={() => {
+            sfx.playClick()
+            void novaBridge.invoke('toggle_cloud_fallback', { enabled: !config.cloud_fallback_enabled })
+          }}
+        >
+          Cloud {config.cloud_fallback_enabled ? 'ON' : 'OFF'}
+        </button>
 
         <button className="hud-btn" onClick={() => { sfx.playClick(); onOpenFirstContact() }}>
           <Play size={11} /> First Contact
@@ -332,13 +409,29 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
             {/* Central Core Orb Chamber */}
             <div className="hud-clip" style={{ flex: 1, position: 'relative' }}>
               <div className="hud-inner" style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <button
-                className={`hud-btn ${telemetry.thinking ? 'is-active' : ''}`}
-                style={{ alignSelf: 'flex-start', fontSize: 10, fontFamily: 'var(--ob-mono)' }}
-                onClick={() => void novaBridge.invoke('toggle_thinking', { enabled: !telemetry.thinking })}
-              >
-                ⚛ THINKING {telemetry.thinking ? 'ON' : 'OFF'}
-              </button>
+              <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <button
+                  className={`hud-btn ${telemetry.thinking ? 'is-active' : ''}`}
+                  style={{ fontSize: 10, fontFamily: 'var(--ob-mono)' }}
+                  onClick={() => void novaBridge.invoke('toggle_thinking', { enabled: !telemetry.thinking })}
+                >
+                  ⚛ THINKING {telemetry.thinking ? 'ON' : 'OFF'}
+                </button>
+                <span
+                  style={{
+                    fontFamily: 'var(--ob-mono)',
+                    fontSize: 9.5,
+                    letterSpacing: '0.1em',
+                    padding: '2px 8px',
+                    borderRadius: 4,
+                    border: '1px solid rgb(var(--j-accent-rgb) / 0.35)',
+                    background: 'rgb(var(--j-accent-rgb) / 0.08)',
+                    color: 'var(--j-accent)',
+                  }}
+                >
+                  VOICE · {(telemetry.voice_emotion || 'neutral').toUpperCase()}
+                </span>
+              </div>
 
               <div style={{ flex: 1, width: '100%', minHeight: 0, position: 'relative' }}>
                 <HeroStageCanvas
@@ -349,6 +442,28 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
                   active={telemetry.status !== 'idle'}
                   showRings={false}
                 />
+              </div>
+
+              {/* Audio-reactive waveform strip synced to live Piper/Stonic RMS */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 14, marginBottom: 6 }} aria-hidden="true">
+                {[0.38, 0.72, 0.95, 0.58, 1.0, 0.68, 0.9, 0.45, 0.82, 0.52, 0.76, 0.34].map((w, idx) => {
+                  const amp = telemetry.status === 'speaking' || telemetry.status === 'listening'
+                    ? Math.max(0.18, Math.min(1, (telemetry.audio_level || 0.12) * 1.45 * w))
+                    : 0.14
+                  return (
+                    <span
+                      key={idx}
+                      style={{
+                        width: 3,
+                        height: `${Math.round(amp * 14)}px`,
+                        borderRadius: 2,
+                        background: telemetry.status === 'speaking' ? 'var(--j-green)' : 'var(--j-accent)',
+                        opacity: 0.35 + amp * 0.65,
+                        transition: 'height 70ms linear',
+                      }}
+                    />
+                  )
+                })}
               </div>
 
               <button
@@ -464,13 +579,21 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
 
             {/* Bottom Telemetry Bar matching stonic-theme-cyan */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontFamily: 'var(--ob-mono)', fontSize: 10, color: 'var(--j-dim)' }}>
-              <span style={{ width: 22, height: 22, borderRadius: '50%', background: '#071b24', border: '1.5px solid #22e58b', color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 700 }}>
-                {(config.assistant_name || 'N')[0].toUpperCase()}
-              </span>
+              <img
+                src="/main_logo.png"
+                alt="Nova Avatar"
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: '50%',
+                  objectFit: 'cover',
+                  border: '1.5px solid #22e58b',
+                }}
+              />
               <span style={{ color: 'var(--j-green)', fontWeight: 700 }}>● Online</span>
-              <span>✦ {config.ai_provider === 'local' ? config.llm_model : config.gemini_model}</span>
-              <span>CTX [████░░░░]</span>
-              <span>👥 4/7 seat</span>
+              <span>✦ {config.ai_provider === 'local' ? (config.llm_model || 'llama3.2:3b') : config.gemini_model}</span>
+              <span>CTX {config.num_ctx || 8192}</span>
+              <span>🎙 {(telemetry.voice_emotion || 'neutral').toUpperCase()}</span>
               <span>⚙ {telemetry.tasks_count} tasks</span>
               <div style={{ flex: 1 }} />
               <button

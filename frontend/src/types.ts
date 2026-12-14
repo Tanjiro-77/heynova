@@ -38,6 +38,15 @@ export interface HeyNovaConfigState {
   ai_provider: string
   gemini_model: string
   llm_model: string
+  num_ctx?: number
+  cloud_fallback_enabled?: boolean
+  ollama_online?: boolean
+  ollama_models?: {
+    name: string
+    size_gb?: number
+    parameter_size?: string
+    quantization?: string
+  }[]
   gemini_api_key_set: boolean
   voice_enabled: boolean
   wake_word_enabled: boolean
@@ -49,6 +58,8 @@ export interface RuntimeTelemetry {
   status: 'idle' | 'listening' | 'thinking' | 'speaking' | 'acting'
   status_label: string
   audio_level: number
+  voice_emotion?: string
+  voice_backend?: string
   thinking: boolean
   tasks_count: number
   memories_count: number

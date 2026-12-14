@@ -218,7 +218,12 @@ class HeyNovaConfig:
     show_cockpit_on_launch: bool = True
     app_dictation_styles: dict[str, str] = field(default_factory=dict)
     llm_base_url: str = "http://127.0.0.1:11434/v1"
-    llm_model: str = "qwen2.5:7b"
+    llm_model: str = "llama3.2:3b"
+    num_ctx: int = 8192
+    cloud_fallback_enabled: bool = False
+    ollama_models_cache: list[str] = field(default_factory=lambda: ["llama3.2:3b"])
+    voice_emotion_enabled: bool = True
+    clap_activation_enabled: bool = False
     llm_timeout_s: float = 45.0
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
@@ -232,7 +237,7 @@ class HeyNovaConfig:
     mistral_model: str = "mistral-small-latest"
     perplexity_api_key: str = ""
     perplexity_model: str = "sonar-pro"
-    ai_provider: str = "auto"  # "auto" | "gemini" | "openai" | "claude" | "deepseek" | "grok" | "mistral" | "perplexity" | "local"
+    ai_provider: str = "local"  # "auto" | "gemini" | "openai" | "claude" | "deepseek" | "grok" | "mistral" | "perplexity" | "local"
     reasoning_effort: str = "standard"  # "standard" | "high" | "deep"
     active_work_mode: str = "assistant"  # "assistant" | "work" | "code" | "autopilot"
     active_project_id: int | None = None

@@ -72,10 +72,10 @@ export const FirstContactFlow: React.FC<Props> = ({
   const [language, setLanguage] = useState(config.language || 'auto')
   const [eulaAccepted, setEulaAccepted] = useState(true)
 
-  const [aiProvider, setAiProvider] = useState(config.ai_provider || 'auto')
+  const [aiProvider, setAiProvider] = useState(config.ai_provider || 'local')
   const [apiKey, setApiKey] = useState('')
   const [geminiModel, setGeminiModel] = useState(config.gemini_model || 'gemini-3.5-flash-lite')
-  const [localModel, setLocalModel] = useState(config.llm_model || 'qwen2.5:7b')
+  const [localModel, setLocalModel] = useState(config.llm_model || 'llama3.2:3b')
   const [voiceOn, setVoiceOn] = useState(config.voice_enabled)
   const [wakeOn, setWakeOn] = useState(config.wake_word_enabled)
   const [startupOn, setStartupOn] = useState(config.startup_enabled)
@@ -212,7 +212,18 @@ export const FirstContactFlow: React.FC<Props> = ({
     >
       {/* Top minimal chrome */}
       <header className="ob-top">
-        <span className="ob-brand-dot" />
+        <img
+          src="/main_logo.png"
+          alt="HeyNova Logo"
+          style={{
+            width: 24,
+            height: 24,
+            borderRadius: 6,
+            objectFit: 'cover',
+            border: '1px solid rgb(var(--j-accent-rgb) / 0.5)',
+            boxShadow: '0 0 10px rgb(var(--j-accent-rgb) / 0.4)',
+          }}
+        />
         <span style={{ color: 'var(--j-ink)' }}>HEYNOVA</span>
         <span className="ob-operator">{operatorName.toUpperCase()}</span>
         <div className="ob-win-controls">
@@ -277,9 +288,25 @@ export const FirstContactFlow: React.FC<Props> = ({
 
             {step === 0 && (
               <>
-                <div className="ob-greeting" style={{ marginTop: 18 }}>{greetingTime}</div>
-                <div className="ob-greeting" style={{ marginTop: 12 }}>
-                  A good machine. {telemetry.ram_gb || 12} GB, {telemetry.cpu_label || 'Desktop CPU'}.
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
+                  <img
+                    src="/main_logo.png"
+                    alt="HeyNova Official Logo"
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 12,
+                      objectFit: 'cover',
+                      border: '1px solid rgb(var(--j-accent-rgb) / 0.55)',
+                      boxShadow: '0 0 20px rgb(var(--j-accent-rgb) / 0.35)',
+                    }}
+                  />
+                  <div>
+                    <div className="ob-greeting">{greetingTime}</div>
+                    <div className="ob-greeting" style={{ marginTop: 4 }}>
+                      A good machine. {telemetry.ram_gb || 12} GB, {telemetry.cpu_label || 'Desktop CPU'}.
+                    </div>
+                  </div>
                 </div>
                 <h1 className="ob-say" style={{ marginTop: 28 }}>Is your name {operatorName}?</h1>
                 {editingName && (

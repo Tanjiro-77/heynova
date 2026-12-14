@@ -554,13 +554,15 @@ class LocalLLM:
     def __init__(
         self,
         base_url: str = "http://127.0.0.1:11434/v1",
-        model: str = "qwen2.5:7b",
+        model: str = "llama3.2:3b",
         timeout_s: float = 45.0,
-        provider: str = "auto",
+        provider: str = "local",
         gemini_api_key: str = "",
         gemini_model: str = "gemini-3.5-flash-lite",
         gemini_fallback_keys: list[str] | None = None,
         local_auto_fallback: bool = True,
+        cloud_fallback_enabled: bool = False,
+        num_ctx: int = 8192,
         openai_api_key: str = "",
         openai_model: str = "gpt-4o-mini",
         anthropic_api_key: str = "",
@@ -583,6 +585,8 @@ class LocalLLM:
         self.gemini_fallback_keys = list(gemini_fallback_keys or [])
         self.gemini_model = gemini_model
         self.local_auto_fallback = local_auto_fallback
+        self.cloud_fallback_enabled = bool(cloud_fallback_enabled)
+        self.num_ctx = max(2048, int(num_ctx or 8192))
         self.openai_api_key = openai_api_key
         self.openai_model = openai_model
         self.anthropic_api_key = anthropic_api_key
@@ -758,9 +762,26 @@ class LocalLLM:
             self.last_error = f"{pid.title()} request failed: {exc}"
         return None
 
+    def list_installed_ollama_models(self, refresh: bool = False) -> dict[str, object]:
+        """Return installed Ollama model metadata from `/api/tags`."""
+        from heynova.ollama_service import pick_best_installed_model, query_ollama_tags
+
+        tags = query_ollama_tags(self.base_url, use_cache=not refresh)
+        names = list(tags.get("model_names") or [])
+        active = pick_best_installed_model(self.model, names) if names else (self.model or "llama3.2:3b")
+        return {**tags, "active_model": active}
+
     def _resolve_local_target(self) -> tuple[str, str] | None:
+        from heynova.ollama_service import pick_best_installed_model, query_ollama_tags
+
         online, models = probe_openai_models(self.base_url, self.openai_api_key)
         target_url = self.base_url
+        if not online and not self.openai_api_key.strip():
+            tags = query_ollama_tags(self.base_url, timeout=1.5, use_cache=True)
+            if tags.get("online") and tags.get("model_names"):
+                target_url = str(tags["v1_url"])
+                models = list(tags["model_names"])
+                online = True
         if not online and not self.openai_api_key.strip():
             self.try_autostart_llama_server()
             self.try_autostart_ollama()
@@ -775,12 +796,9 @@ class LocalLLM:
 
         req_model = (self.model or "").strip()
         if models:
-            if req_model and req_model in models:
-                chosen = req_model
-            else:
-                chosen = models[0]
+            chosen = pick_best_installed_model(req_model, models)
         else:
-            chosen = req_model or "local-model"
+            chosen = req_model or "llama3.2:3b"
         return target_url, chosen
 
     def is_local_online(self) -> bool:
@@ -907,20 +925,21 @@ class LocalLLM:
         temperature: float,
         tools: list[dict[str, object]] | None = None,
         num_gpu: int = 0,
-        num_ctx: int = 2048,
+        num_ctx: int | None = None,
     ) -> tuple[dict[str, object] | None, str]:
         """Call Ollama native /api/chat with explicit CPU/context options to bypass 0xe06d7363 GPU/VRAM crashes."""
         root_url = base_v1_url.rstrip("/")
         if root_url.endswith("/v1"):
             root_url = root_url[:-3]
         native_url = f"{root_url}/api/chat"
+        eff_ctx = int(num_ctx if num_ctx is not None else getattr(self, "num_ctx", 8192))
         payload: dict[str, object] = {
             "model": model,
             "messages": messages,
             "stream": False,
             "options": {
                 "num_gpu": int(num_gpu),
-                "num_ctx": int(num_ctx),
+                "num_ctx": eff_ctx,
                 "num_predict": int(max_tokens),
                 "temperature": float(temperature),
             },
@@ -1101,9 +1120,34 @@ class LocalLLM:
         messages: list[dict[str, object]],
         tools: list[dict[str, object]] | None = None,
         max_tokens: int = 450,
+        on_delta: Callable[[str], None] | None = None,
     ) -> dict[str, object] | None:
-        """Call OpenAI-compatible /chat/completions (Ollama/llama-server) with optional tools."""
+        """Call Ollama native streaming `/api/chat` (preferred) or OpenAI-compatible `/chat/completions`."""
         full_msgs: list[dict[str, object]] = [{"role": "system", "content": system_prompt}, *messages]
+        resolved = self._resolve_local_target()
+        if resolved is not None and not self.openai_api_key.strip() and "11434" in resolved[0]:
+            from heynova.ollama_service import ollama_chat_stream
+
+            target_url, target_model = resolved
+            res = ollama_chat_stream(
+                base_url=target_url,
+                model=target_model,
+                messages=full_msgs,
+                tools=tools,
+                temperature=0.25,
+                max_tokens=max_tokens,
+                num_ctx=getattr(self, "num_ctx", 8192),
+                timeout=max(self.timeout_s, 60.0),
+                on_delta=on_delta,
+            )
+            if res.get("ok"):
+                self.model = target_model
+                self.active_backend = f"Ollama ({target_model})"
+                self.last_error = None
+                msg: dict[str, object] = {"role": "assistant", "content": str(res.get("content") or "")}
+                if res.get("tool_calls"):
+                    msg["tool_calls"] = res["tool_calls"]
+                return msg
         return self._openai_chat_completions(full_msgs, max_tokens=max_tokens, tools=tools, temperature=0.25)
 
     def chat(
@@ -1127,9 +1171,20 @@ class LocalLLM:
             {"role": str(t.get("role", "user")), "content": str(t.get("content", ""))} for t in (history or [])
         ]
         cloud_msgs.append({"role": "user", "content": user_prompt})
-        pref = (self.provider or "auto").strip().lower()
+        pref = (self.provider or "local").strip().lower()
+        messages: list[dict[str, object]] = [{"role": "system", "content": eff_sys}, *cloud_msgs]
 
-        # 1. Explicit non-Gemini cloud provider priority (ChatGPT / Claude / DeepSeek / Grok / Mistral / Perplexity)
+        # Local-first routing (Ollama primary; cloud only when explicitly selected or cloud_fallback_enabled)
+        if pref == "local" or (pref == "auto" and not getattr(self, "cloud_fallback_enabled", False)):
+            msg = self._openai_chat_completions(messages, max_tokens=eff_tokens, temperature=0.3)
+            if msg:
+                text = str(msg.get("content") or "").strip()
+                if text:
+                    return text
+            if not getattr(self, "cloud_fallback_enabled", False):
+                return None
+
+        # Explicit non-Gemini cloud provider priority (ChatGPT / Claude / DeepSeek / Grok / Mistral / Perplexity)
         tried_providers: set[str] = set()
         if pref in {"openai", "claude", "deepseek", "grok", "mistral", "perplexity"}:
             for tgt in self._cloud_provider_targets():
@@ -1139,19 +1194,20 @@ class LocalLLM:
                     if out:
                         return out
 
-        # 2. Gemini primary (or fallback when auto)
-        if pref in {"auto", "gemini"} and self._active_gemini_keys():
-            contents: list[dict[str, object]] = []
-            for turn in history or []:
-                role = "model" if turn.get("role") == "assistant" else "user"
-                contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
-            contents.append({"role": "user", "parts": [{"text": user_prompt}]})
-            reply = self._gemini_generate_contents(eff_sys, contents, eff_tokens)
-            if reply:
-                return reply
+        # Gemini primary (or cloud fallback when enabled)
+        if pref in {"auto", "gemini", "local"} and self._active_gemini_keys():
+            if pref != "local" or getattr(self, "cloud_fallback_enabled", False):
+                contents: list[dict[str, object]] = []
+                for turn in history or []:
+                    role = "model" if turn.get("role") == "assistant" else "user"
+                    contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
+                contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+                reply = self._gemini_generate_contents(eff_sys, contents, eff_tokens)
+                if reply:
+                    return reply
 
-        # 3. Auto fallback across remaining configured BYOK cloud providers
-        if pref == "auto":
+        # Cloud fallback across remaining configured BYOK cloud providers
+        if pref in {"auto", "local"} and (pref != "local" or getattr(self, "cloud_fallback_enabled", False)):
             for tgt in self._cloud_provider_targets():
                 if tgt[0] in tried_providers:
                     continue
@@ -1163,12 +1219,13 @@ class LocalLLM:
             self.last_error = self.last_error or "Configured AI provider key is missing or exhausted."
             return None
 
-        messages: list[dict[str, object]] = [{"role": "system", "content": eff_sys}, *cloud_msgs]
-        msg = self._openai_chat_completions(messages, max_tokens=eff_tokens, temperature=0.3)
-        if not msg:
-            return None
-        text = str(msg.get("content") or "").strip()
-        return text or None
+        if pref not in {"local", "auto"} or getattr(self, "cloud_fallback_enabled", False):
+            msg = self._openai_chat_completions(messages, max_tokens=eff_tokens, temperature=0.3)
+            if not msg:
+                return None
+            text = str(msg.get("content") or "").strip()
+            return text or None
+        return None
 
     def chat_stream(
         self,
@@ -1179,9 +1236,10 @@ class LocalLLM:
         history: list[dict[str, str]] | None = None,
     ) -> str | None:
         """Stream LLM response tokens in real time (Gemini SSE or local OpenAI/Ollama SSE)."""
-        # 1. Gemini SSE stream (skipped when user explicitly selects another cloud/local provider)
-        pref = (self.provider or "auto").strip().lower()
-        if pref in {"auto", "gemini"} and self._active_gemini_keys():
+        # 1. Gemini SSE stream (skipped when local is primary or user disables cloud fallback)
+        pref = (self.provider or "local").strip().lower()
+        use_cloud_first = pref == "gemini" or (pref == "auto" and getattr(self, "cloud_fallback_enabled", False))
+        if use_cloud_first and self._active_gemini_keys():
             contents: list[dict[str, object]] = []
             for turn in history or []:
                 role = "model" if turn.get("role") == "assistant" else "user"
@@ -1234,13 +1292,31 @@ class LocalLLM:
             resolved = self._resolve_local_target()
             if resolved is not None:
                 target_url, target_model = resolved
-                headers: dict[str, str] = {"Content-Type": "application/json"}
-                if self.openai_api_key.strip():
-                    headers["Authorization"] = f"Bearer {self.openai_api_key.strip()}"
                 messages: list[dict[str, object]] = [{"role": "system", "content": system_prompt}]
                 for turn in history or []:
                     messages.append({"role": turn.get("role", "user"), "content": turn.get("content", "")})
                 messages.append({"role": "user", "content": user_prompt})
+                if "11434" in target_url and not self.openai_api_key.strip():
+                    from heynova.ollama_service import ollama_chat_stream
+
+                    res = ollama_chat_stream(
+                        base_url=target_url,
+                        model=target_model,
+                        messages=messages,
+                        temperature=0.3,
+                        max_tokens=max_tokens,
+                        num_ctx=getattr(self, "num_ctx", 8192),
+                        timeout=max(self.timeout_s, 60.0),
+                        on_delta=on_token,
+                    )
+                    if res.get("ok") and str(res.get("content") or "").strip():
+                        self.model = target_model
+                        self.active_backend = f"Ollama ({target_model})"
+                        self.last_error = None
+                        return str(res["content"]).strip()
+                headers: dict[str, str] = {"Content-Type": "application/json"}
+                if self.openai_api_key.strip():
+                    headers["Authorization"] = f"Bearer {self.openai_api_key.strip()}"
                 chunks_loc: list[str] = []
                 try:
                     with httpx.Client(timeout=max(self.timeout_s, 60.0)) as client:

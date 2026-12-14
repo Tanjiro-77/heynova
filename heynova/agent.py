@@ -1598,6 +1598,16 @@ TOOL_DECLARATIONS = [
     },
 ]
 
+from heynova.tool_registry import MERGED_TOOL_DECLARATIONS as _MERGED_TOOL_DECLARATIONS
+from heynova.tool_registry import dispatch_merged_tool as _dispatch_merged_tool
+from heynova.tool_registry import select_tools_for_query as _select_tools_for_query
+
+_existing_tool_names = {t["name"] for t in TOOL_DECLARATIONS}
+for _merged_tool in _MERGED_TOOL_DECLARATIONS:
+    if _merged_tool["name"] not in _existing_tool_names:
+        TOOL_DECLARATIONS.append(_merged_tool)
+        _existing_tool_names.add(_merged_tool["name"])
+
 
 _INTERNAL_CONFIRM_TOOLS = frozenset(
     {
@@ -1682,7 +1692,13 @@ class NovaAgent:
         return node
 
     @classmethod
-    def _openai_tools(cls) -> list[dict[str, object]]:
+    @classmethod
+    def _openai_tools(cls, query_text: str = "", max_tools: int | None = None) -> list[dict[str, object]]:
+        decls = (
+            _select_tools_for_query(TOOL_DECLARATIONS, query_text, max_tools=max_tools)
+            if (query_text and max_tools)
+            else TOOL_DECLARATIONS
+        )
         return [
             {
                 "type": "function",
@@ -1692,7 +1708,7 @@ class NovaAgent:
                     "parameters": cls._normalize_schema(tool.get("parameters", {})),
                 },
             }
-            for tool in TOOL_DECLARATIONS
+            for tool in decls
         ]
 
     def _run_openai_loop(
@@ -1701,6 +1717,7 @@ class NovaAgent:
         user_text: str,
         history: list[dict[str, str]] | None,
         max_steps: int,
+        on_delta: Any = None,
     ) -> str | None:
         messages: list[dict[str, object]] = []
         for turn in history or []:
@@ -1708,13 +1725,14 @@ class NovaAgent:
             messages.append({"role": role, "content": turn.get("content", "")})
         messages.append({"role": "user", "content": user_text})
 
-        tools = self._openai_tools()
+        tools = self._openai_tools(query_text=user_text, max_tools=18)
         for step in range(max_steps):
             msg = self.llm.openai_generate_raw(
                 system_prompt=sys_prompt,
                 messages=messages,
                 tools=tools,
                 max_tokens=2048,
+                on_delta=on_delta,
             )
             if msg is None:
                 err = (self.llm.last_error or "").lower()
@@ -2579,6 +2597,15 @@ class NovaAgent:
                 self.teach_cb(goal)
                 return {"ok": True, "message": f"Started Teach-Me spotlight walkthrough for: {goal}"}
             return {"ok": False, "error": "Teach-Me callback unavailable or goal empty."}
+        merged_res = _dispatch_merged_tool(
+            name,
+            args,
+            all_declarations=TOOL_DECLARATIONS,
+            agent_runner=lambda task_txt: self.run(task_txt),
+            legacy_dispatch=self._dispatch_tool_inner,
+        )
+        if merged_res is not None:
+            return merged_res
         return {"ok": False, "error": f"Unknown tool: {name}"}
 
     def run(
@@ -2590,6 +2617,7 @@ class NovaAgent:
         recalled_turns: list[dict[str, object]] | None = None,
         language: str = "auto",
         max_steps: int = 12,
+        on_delta: Any = None,
     ) -> str | None:
         title_note = (
             f"Address the user respectfully as '{user_title}' occasionally in short replies. "
@@ -2711,8 +2739,28 @@ class NovaAgent:
             if parts:
                 sys_prompt = "MOMENT: " + " | ".join(parts) + "\n" + sys_prompt
 
+        pref = (self.llm.provider or "local").strip().lower()
+        cloud_fallback = bool(getattr(self.llm, "cloud_fallback_enabled", False))
+        prefer_local_first = pref == "local" or (pref == "auto" and (not cloud_fallback or self.llm.is_local_online()))
+
+        if prefer_local_first and self.llm._allow_local_fallback():
+            self._floor.reply_started()
+            self._scrubber = SpeakTagScrubber()
+            result = self._run_openai_loop(sys_prompt, user_text, history, max_steps, on_delta=on_delta)
+            if result:
+                self._floor.nova_text(result)
+                verdict, why, speakable = open_reply(result)
+                if verdict == "wait":
+                    verdict, why, speakable = settle_reply(result, at_end=True)
+                clean = self._scrubber.feed(speakable)
+                self._scrubber.flush()
+                self._floor.decided(verdict, why)
+                return clean
+            if not cloud_fallback:
+                return result
+
         if (
-            self.llm.provider in {"auto", "gemini"}
+            (pref == "gemini" or (pref in {"auto", "local"} and cloud_fallback))
             and self.llm._active_gemini_keys()
         ):
             contents: list[dict[str, object]] = []

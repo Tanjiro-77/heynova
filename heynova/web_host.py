@@ -156,6 +156,10 @@ class WebUIBridge(QObject):
         self._status = "idle"
         self._status_label = "READY"
         self._audio_level = 0.0
+        self._voice_emotion = "neutral"
+        self._voice_backend = "local-piper-stonic"
+        self._ollama_info: dict[str, Any] = {"online": False, "models": [], "model_names": []}
+        self._ollama_last_probe = 0.0
         self._media = {"active": False, "title": "", "artist": "", "lyric": "", "progress": 0.0}
         self._active_window = {"category": "desktop", "label": "HeyNova Cockpit"}
         self._stream: list[dict[str, Any]] = [
@@ -170,10 +174,24 @@ class WebUIBridge(QObject):
         self._stream_id = ""
         self._lock = threading.RLock()
 
+    def _refresh_ollama_info(self, force: bool = False) -> dict[str, Any]:
+        now = time.monotonic()
+        if not force and (now - self._ollama_last_probe) < 5.0 and self._ollama_last_probe > 0:
+            return self._ollama_info
+        try:
+            from heynova.ollama_service import query_ollama_tags
+
+            self._ollama_info = query_ollama_tags(self.cfg.llm_base_url, timeout=0.9, use_cache=not force)
+            self._ollama_last_probe = now
+        except Exception:
+            pass
+        return self._ollama_info
+
     def push_state(self) -> None:
         self.stateUpdated.emit(json.dumps(self.snapshot()))
 
     def snapshot(self) -> dict[str, Any]:
+        ollama = self._refresh_ollama_info(force=False)
         with self._lock:
             tasks_cnt = 0
             mem_cnt = 0
@@ -193,9 +211,9 @@ class WebUIBridge(QObject):
                     pass
             if not headlines:
                 headlines = [
-                    "Local-first memory & creator identity protection active",
-                    "Win32 capture-excluded DesktopShell (WDA_EXCLUDEFROMCAPTURE) online",
-                    'Voice engine ready — press START AI or say "Hey Nova"',
+                    f"Ollama Local Brain ({self.cfg.llm_model or 'llama3.2:3b'}) · num_ctx {getattr(self.cfg, 'num_ctx', 8192)}",
+                    "Unified Stonic + ULTRON + HeyNova Tool Engine active",
+                    "Local Neural Piper + Stonic Emotion Voice Engine ready",
                 ]
 
             return {
@@ -211,9 +229,13 @@ class WebUIBridge(QObject):
                     "assistant_age": self.cfg.assistant_age or "24",
                     "user_title": self.cfg.user_title or "",
                     "language": self.cfg.language or "auto",
-                    "ai_provider": self.cfg.ai_provider or "auto",
+                    "ai_provider": self.cfg.ai_provider or "local",
                     "gemini_model": self.cfg.gemini_model or "gemini-3.5-flash-lite",
-                    "llm_model": self.cfg.llm_model or "qwen2.5:7b",
+                    "llm_model": self.cfg.llm_model or "llama3.2:3b",
+                    "num_ctx": int(getattr(self.cfg, "num_ctx", 8192)),
+                    "cloud_fallback_enabled": bool(getattr(self.cfg, "cloud_fallback_enabled", False)),
+                    "ollama_online": bool(ollama.get("online", False)),
+                    "ollama_models": list(ollama.get("models") or []),
                     "gemini_api_key_set": bool(self.cfg.gemini_api_key),
                     "voice_enabled": bool(self.cfg.voice_enabled),
                     "wake_word_enabled": bool(self.cfg.wake_word_enabled),
@@ -223,6 +245,8 @@ class WebUIBridge(QObject):
                     "status": self._status,
                     "status_label": self._status_label,
                     "audio_level": self._audio_level,
+                    "voice_emotion": self._voice_emotion,
+                    "voice_backend": self._voice_backend,
                     "thinking": self._thinking,
                     "tasks_count": tasks_cnt,
                     "memories_count": mem_cnt,
@@ -247,10 +271,30 @@ class WebUIBridge(QObject):
             except Exception:
                 pass
             self.push_state()
+        elif action == "switch_model" and payload.get("model"):
+            self.cfg.llm_model = str(payload["model"]).strip()
+            self.cfg.ai_provider = "local"
+            try:
+                self.cfg.save()
+            except Exception:
+                pass
+            self.push_state()
+        elif action == "toggle_cloud_fallback":
+            cur = bool(getattr(self.cfg, "cloud_fallback_enabled", False))
+            self.cfg.cloud_fallback_enabled = bool(payload.get("enabled", not cur))
+            try:
+                self.cfg.save()
+            except Exception:
+                pass
+            self.push_state()
+        elif action == "refresh_models":
+            self._refresh_ollama_info(force=True)
+            self.push_state()
         elif action == "toggle_thinking":
             self._thinking = bool(payload.get("enabled", not self._thinking))
             self.push_state()
         elif action == "refresh_state":
+            self._refresh_ollama_info(force=False)
             self.push_state()
         self.actionTriggered.emit(action, payload)
         return {"ok": True}
@@ -314,12 +358,19 @@ class StonicWebCockpitWindow(QMainWindow):
     overlay_demo_requested = Signal()
     theme_changed = Signal(str)
     thinking_toggled = Signal(bool)
+    model_switched = Signal(str)
+    cloud_fallback_toggled = Signal(bool)
 
     def __init__(self, cfg: HeyNovaConfig, store: LocalStore, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.cfg = cfg
         self.store = store
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+        self.setWindowTitle("HeyNova")
+        from heynova.tray import _load_tray_icon
+        from heynova.config import ASSETS_DIR
+
+        self.setWindowIcon(_load_tray_icon(ASSETS_DIR))
         self.setMinimumSize(1180, 720)
         self.resize(1340, 820)
 
@@ -368,6 +419,10 @@ class StonicWebCockpitWindow(QMainWindow):
             self.command_submitted.emit(txt)
         elif action == "set_theme" and payload.get("theme"):
             self.theme_changed.emit(str(payload["theme"]).lower())
+        elif action == "switch_model" and payload.get("model"):
+            self.model_switched.emit(str(payload["model"]).strip())
+        elif action == "toggle_cloud_fallback":
+            self.cloud_fallback_toggled.emit(bool(getattr(self.cfg, "cloud_fallback_enabled", False)))
         elif action == "toggle_thinking":
             self.thinking_toggled.emit(bool(payload.get("enabled", False)))
         elif action == "window_minimize":
@@ -399,6 +454,11 @@ class StonicWebCockpitWindow(QMainWindow):
 
     def set_audio_level(self, level: float) -> None:
         self.bridge._audio_level = float(level)
+        self.bridge.push_state()
+
+    def set_voice_emotion(self, emotion: str, backend: str = "local-piper-stonic") -> None:
+        self.bridge._voice_emotion = str(emotion or "neutral").strip().lower()
+        self.bridge._voice_backend = backend
         self.bridge.push_state()
 
     def append_user_message(self, text: str) -> None:
@@ -505,6 +565,11 @@ class StonicWebFirstContactDialog(QDialog):
             avatar_persona=cfg.avatar_persona or "nova",
         )
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
+        self.setWindowTitle("HeyNova · First Contact")
+        from heynova.tray import _load_tray_icon
+        from heynova.config import ASSETS_DIR
+
+        self.setWindowIcon(_load_tray_icon(ASSETS_DIR))
         scr = QApplication.primaryScreen()
         tw, th = 1160, 690
         if scr is not None:

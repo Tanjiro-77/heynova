@@ -1974,9 +1974,24 @@ class CommandRouter:
             self.voice.speak_text(msg)
             return CommandResult(True, msg)
 
-        # 8. Agentic PC + File Control & Conversational AI (Gemini + Local Unlimited fallback)
+        # 8. Agentic PC + File Control & Conversational AI (Local Ollama primary + optional cloud fallback)
         memories = [m.fact for m in self.store.list_memories(limit=150)]
         recalled = self.store.search_history(raw, limit=12)
+        from heynova.floor import SpeakTagScrubber
+        from heynova.voice_engine.local_expressive_tts import ReplyChunkAggregator
+
+        aggregator = ReplyChunkAggregator(first_min_chars=85, next_min_chars=210)
+        scrubber = SpeakTagScrubber()
+        streamed_chunks = 0
+
+        def _on_agent_delta(tok: str) -> None:
+            nonlocal streamed_chunks
+            if not getattr(self.voice, "enabled", True):
+                return
+            for sentence in aggregator.feed(tok):
+                if self.voice.speak_stream_tagged(sentence, scrubber=scrubber):
+                    streamed_chunks += 1
+
         reply = self.agent.run(
             raw,
             history=self._chat_history[-24:],
@@ -1984,6 +1999,7 @@ class CommandRouter:
             user_title=self.user_title,
             recalled_turns=recalled,
             language=self.language,
+            on_delta=_on_agent_delta,
         )
 
         # Agent returns None for no response, empty string for <quiet:*> verdicts
@@ -2002,7 +2018,14 @@ class CommandRouter:
                 emo_tag = "sad"
             elif any(w in reply.lower() for w in ("created ", "powerpoint", "excel", "workbook", "built ", "scaffolded")):
                 emo_tag = "celebrate"
-            if emo_tag:
+            if streamed_chunks > 0:
+                tail = aggregator.flush()
+                if tail:
+                    self.voice.speak_stream_tagged(tail, scrubber=scrubber)
+                tail_sc = scrubber.flush()
+                if tail_sc:
+                    self.voice.speak_text(tail_sc)
+            elif emo_tag:
                 self._speak_with_emote(reply, emo_tag, min_ms=3600)
             else:
                 self.voice.speak_text(reply)

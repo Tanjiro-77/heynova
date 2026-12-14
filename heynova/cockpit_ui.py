@@ -195,6 +195,19 @@ class HeyNovaCockpitWindow(QMainWindow):
 
         self._tb_dot = QLabel("◈")
         self._tb_dot.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
+        from heynova.config import ASSETS_DIR, BASE_DIR
+        from heynova.tray import _load_tray_icon
+        from PySide6.QtGui import QPixmap
+
+        self.setWindowIcon(_load_tray_icon(ASSETS_DIR))
+        logo_p = BASE_DIR / "main_logo.png"
+        if not logo_p.exists():
+            logo_p = ASSETS_DIR / "main_logo.png"
+        if logo_p.exists():
+            pm = QPixmap(str(logo_p)).scaled(22, 22, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            if not pm.isNull():
+                self._tb_dot.setPixmap(pm)
+                self._tb_dot.setFixedSize(22, 22)
         lay.addWidget(self._tb_dot)
 
         name = (getattr(self.cfg, "assistant_name", "") or "Nova").strip() or "Nova"

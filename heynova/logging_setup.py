@@ -154,27 +154,44 @@ def configure_logging(
         console_handler.addFilter(redactor)
         root_logger.addHandler(console_handler)
 
-        main_file_handler = logging.handlers.RotatingFileHandler(
-            target_dir / "heynova.log",
-            maxBytes=LOG_MAX_BYTES,
-            backupCount=LOG_BACKUP_COUNT,
-            encoding="utf-8",
-        )
-        main_file_handler.setLevel(logging.DEBUG)
-        main_file_handler.setFormatter(file_formatter)
-        main_file_handler.addFilter(redactor)
-        root_logger.addHandler(main_file_handler)
+        try:
+            main_file_handler = logging.handlers.RotatingFileHandler(
+                target_dir / "heynova.log",
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=LOG_BACKUP_COUNT,
+                encoding="utf-8",
+            )
+            main_file_handler.setLevel(logging.DEBUG)
+            main_file_handler.setFormatter(file_formatter)
+            main_file_handler.addFilter(redactor)
+            root_logger.addHandler(main_file_handler)
 
-        error_file_handler = logging.handlers.RotatingFileHandler(
-            target_dir / "heynova_errors.log",
-            maxBytes=LOG_MAX_BYTES,
-            backupCount=LOG_BACKUP_COUNT,
-            encoding="utf-8",
-        )
-        error_file_handler.setLevel(logging.ERROR)
-        error_file_handler.setFormatter(file_formatter)
-        error_file_handler.addFilter(redactor)
-        root_logger.addHandler(error_file_handler)
+            error_file_handler = logging.handlers.RotatingFileHandler(
+                target_dir / "heynova_errors.log",
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=LOG_BACKUP_COUNT,
+                encoding="utf-8",
+            )
+            error_file_handler.setLevel(logging.ERROR)
+            error_file_handler.setFormatter(file_formatter)
+            error_file_handler.addFilter(redactor)
+            root_logger.addHandler(error_file_handler)
+        except OSError:
+            target_dir = Path(tempfile.gettempdir()) / "HeyNova" / "logs"
+            try:
+                target_dir.mkdir(parents=True, exist_ok=True)
+                fb_handler = logging.handlers.RotatingFileHandler(
+                    target_dir / "heynova.log",
+                    maxBytes=LOG_MAX_BYTES,
+                    backupCount=LOG_BACKUP_COUNT,
+                    encoding="utf-8",
+                )
+                fb_handler.setLevel(logging.DEBUG)
+                fb_handler.setFormatter(file_formatter)
+                fb_handler.addFilter(redactor)
+                root_logger.addHandler(fb_handler)
+            except OSError:
+                pass
 
         _CONFIGURED_LOG_DIR = target_dir
         logging.getLogger("heynova.logging").info(

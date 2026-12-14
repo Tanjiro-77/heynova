@@ -136,12 +136,22 @@ class AppController(QObject):
             if hasattr(self, "router") and self.router and hasattr(self.router, "agent"):
                 self.router.agent._floor.nova_speaking(active)
 
+        def _on_voice_emotion(emo: str) -> None:
+            if hasattr(self, "cockpit") and hasattr(self.cockpit, "set_voice_emotion"):
+                try:
+                    self.cockpit.set_voice_emotion(emo)
+                except Exception:
+                    pass
+
         self.voice = VoicePlayer(
             enabled=self.cfg.voice_enabled,
             language=self.cfg.language,
             on_speaking_changed=_on_voice_speaking,
             on_speaking_level=lambda lvl: self.level_signal.emit(lvl),
+            on_emotion_changed=_on_voice_emotion,
             gemini_api_key=self.cfg.gemini_api_key,
+            cloud_tts_fallback=getattr(self.cfg, "cloud_fallback_enabled", False),
+            emotion_enabled=getattr(self.cfg, "voice_emotion_enabled", True),
             avatar_gender=self.cfg.avatar_gender,
             avatar_persona=self.cfg.avatar_persona,
         )
@@ -157,6 +167,8 @@ class AppController(QObject):
             gemini_model=self.cfg.gemini_model,
             gemini_fallback_keys=self.cfg.gemini_fallback_keys,
             local_auto_fallback=self.cfg.local_auto_fallback,
+            cloud_fallback_enabled=getattr(self.cfg, "cloud_fallback_enabled", False),
+            num_ctx=getattr(self.cfg, "num_ctx", 8192),
             openai_api_key=self.cfg.openai_api_key,
             openai_model=self.cfg.openai_model,
             anthropic_api_key=self.cfg.anthropic_api_key,
@@ -310,6 +322,10 @@ class AppController(QObject):
         self.cockpit.overlay_demo_requested.connect(self._preview_desktop_shell)
         self.cockpit.theme_changed.connect(self._on_cockpit_theme_changed)
         self.cockpit.thinking_toggled.connect(self._on_cockpit_thinking_toggled)
+        if hasattr(self.cockpit, "model_switched"):
+            self.cockpit.model_switched.connect(self._on_cockpit_model_switched)
+        if hasattr(self.cockpit, "cloud_fallback_toggled"):
+            self.cockpit.cloud_fallback_toggled.connect(self._on_cockpit_cloud_fallback_toggled)
         self.followup_signal.connect(lambda: self.toggle_mode("command", is_followup=True))
         self.standby_signal.connect(lambda: self.enter_standby(say_goodbye=False))
 
@@ -1183,6 +1199,29 @@ class AppController(QObject):
         self.cfg.reasoning_effort = "high" if enabled else "standard"
         self.llm.reasoning_effort = self.cfg.reasoning_effort
         self.cfg.save()
+
+    def _on_cockpit_model_switched(self, model_name: str) -> None:
+        chosen = str(model_name or "").strip()
+        if not chosen:
+            return
+        self.cfg.llm_model = chosen
+        self.cfg.ai_provider = "local"
+        self.llm.model = chosen
+        self.llm.provider = "local"
+        try:
+            self.cfg.save()
+        except Exception:
+            pass
+
+    def _on_cockpit_cloud_fallback_toggled(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        self.cfg.cloud_fallback_enabled = flag
+        self.llm.cloud_fallback_enabled = flag
+        self.voice.cloud_tts_fallback = flag
+        try:
+            self.cfg.save()
+        except Exception:
+            pass
 
     def _preview_desktop_shell(self) -> None:
         if self._shell is None:

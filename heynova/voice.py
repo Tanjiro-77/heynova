@@ -267,7 +267,10 @@ class VoicePlayer:
         language: str = "auto",
         on_speaking_changed=None,
         on_speaking_level=None,
+        on_emotion_changed=None,
         gemini_api_key: str = "",
+        cloud_tts_fallback: bool = False,
+        emotion_enabled: bool = True,
         avatar_gender: str = "female",
         avatar_persona: str = "nova",
     ) -> None:
@@ -276,10 +279,15 @@ class VoicePlayer:
         self.enabled = enabled
         self.language = language
         self.gemini_api_key = gemini_api_key
+        self.cloud_tts_fallback = bool(cloud_tts_fallback)
+        self.emotion_enabled = bool(emotion_enabled)
         self.avatar_gender = avatar_gender
         self.avatar_persona = avatar_persona
         self.on_speaking_changed = on_speaking_changed
         self.on_speaking_level = on_speaking_level
+        self.on_emotion_changed = on_emotion_changed
+        self.current_emotion: str = "neutral"
+        self.last_tts_backend: str = "local-piper-stonic"
         self._stop_ev = threading.Event()
         self._gen_lock = threading.Lock()
         self._playback_gen = 0
@@ -709,8 +717,19 @@ class VoicePlayer:
             pass
         return False
 
+    def _set_emotion(self, emotion: str) -> None:
+        emo = str(emotion or "neutral").strip().lower() or "neutral"
+        self.current_emotion = emo
+        if self.on_emotion_changed is not None:
+            try:
+                self.on_emotion_changed(emo)
+            except Exception:
+                pass
+
     def _speak_gemini_expressive(self, text: str, on_audio_start=None) -> bool:
-        """Tier 0 God-level human voice via Gemini Expressive TTS (Aoede/Charon + acting cues)."""
+        """Optional cloud Expressive TTS fallback (disabled by default; local Piper+Stonic runs primary)."""
+        if not self.cloud_tts_fallback:
+            return False
         key = (self.gemini_api_key or "").strip()
         if not key:
             return False
@@ -748,26 +767,71 @@ class VoicePlayer:
             return False
 
     def _speak_piper(self, text: str, on_audio_start=None) -> None:
-        if self._speak_gemini_expressive(text, on_audio_start=on_audio_start):
+        raw_input_text = str(text or "")
+        if self.emotion_enabled:
+            try:
+                from heynova.voice_engine.gemini_tts import split_directions
+                from heynova.voice_engine.local_expressive_tts import (
+                    infer_emotion_from_text,
+                    synthesize_local_expressive,
+                )
+
+                dirs, _, plain_text = split_directions(raw_input_text)
+                profile = infer_emotion_from_text(plain_text or raw_input_text, dirs)
+                self._set_emotion(profile.name)
+            except Exception:
+                plain_text = raw_input_text
+        else:
+            plain_text = raw_input_text
+
+        voice = self._get_piper_voice()
+        lang = detect_speech_language(plain_text or raw_input_text, self.language)
+
+        # Primary: Local neural Piper ONNX with Stonic acting cues, breath pauses, and pitch/warmth DSP
+        if voice is not None and lang.lower().startswith("en") and self.emotion_enabled:
+            try:
+                from heynova.voice_engine.local_expressive_tts import synthesize_local_expressive
+
+                synth = synthesize_local_expressive(
+                    voice,
+                    raw_input_text,
+                    gender=self.avatar_gender,
+                )
+                if synth.get("ok") and synth.get("wav_bytes"):
+                    self.last_tts_backend = str(synth.get("backend") or "local-piper-stonic")
+                    self._set_emotion(str(synth.get("emotion") or "neutral"))
+                    spoken = str(synth.get("spoken_text") or plain_text or raw_input_text)
+                    self._play_wav_with_levels(
+                        synth["wav_bytes"],
+                        on_audio_start=on_audio_start,
+                        spoken_text=spoken,
+                    )
+                    return
+            except Exception as exc:
+                voice_log().warning("[HeyNova] Local expressive TTS fallback: %s", exc)
+
+        # Optional cloud expressive fallback ONLY if user explicitly enabled cloud fallback
+        if self._speak_gemini_expressive(raw_input_text, on_audio_start=on_audio_start):
+            self.last_tts_backend = "cloud-gemini-expressive"
             return
 
-        # Strip Stonic acting bracket cues before handing to Edge/Piper offline engines
+        # Strip Stonic acting bracket cues before handing to Edge/WinRT/plain Piper engines
         try:
             from heynova.voice_engine.gemini_tts import split_directions
 
-            _, _, plain_text = split_directions(text)
-            text = plain_text or text
+            _, _, cleaned = split_directions(raw_input_text)
+            text = cleaned or raw_input_text
         except Exception:
-            pass
+            text = plain_text or raw_input_text
 
-        lang = detect_speech_language(text, self.language)
         if not lang.lower().startswith("en"):
             if self._speak_multilingual(text, lang, on_audio_start=on_audio_start):
+                self.last_tts_backend = f"multilingual-{lang}"
                 return
 
-        voice = self._get_piper_voice()
         if voice is None:
             if self._speak_multilingual(text, "en", on_audio_start=on_audio_start):
+                self.last_tts_backend = "windows-speech"
                 return
             voice_log().warning("[HeyNova] Piper voice model unavailable in %s", self.models_dir)
             if on_audio_start is not None:
@@ -787,6 +851,7 @@ class VoicePlayer:
                 voice.synthesize_wav(text, wf, syn_config=syn_cfg)
             else:
                 voice.synthesize_wav(text, wf)
+        self.last_tts_backend = "local-piper-plain"
         self._play_wav_with_levels(buf.getvalue(), on_audio_start=on_audio_start, spoken_text=text)
 
     def _playback_loop(self) -> None:
