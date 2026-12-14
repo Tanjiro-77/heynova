@@ -195,12 +195,12 @@ class HeyNovaCockpitWindow(QMainWindow):
 
         self._tb_dot = QLabel("◈")
         self._tb_dot.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
-        from heynova.config import ASSETS_DIR, BASE_DIR
+        from heynova.config import APP_DIR, ASSETS_DIR
         from heynova.tray import _load_tray_icon
         from PySide6.QtGui import QPixmap
 
         self.setWindowIcon(_load_tray_icon(ASSETS_DIR))
-        logo_p = BASE_DIR / "main_logo.png"
+        logo_p = APP_DIR / "main_logo.png"
         if not logo_p.exists():
             logo_p = ASSETS_DIR / "main_logo.png"
         if logo_p.exists():

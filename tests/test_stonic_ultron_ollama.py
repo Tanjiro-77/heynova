@@ -10,7 +10,7 @@ import wave
 
 import numpy as np
 
-from heynova.config import ASSETS_DIR, BASE_DIR, HeyNovaConfig, MODELS_DIR
+from heynova.config import APP_DIR, ASSETS_DIR, HeyNovaConfig, MODELS_DIR
 from heynova.llm import LocalLLM
 from heynova.ollama_service import (
     normalize_ollama_root,
@@ -33,19 +33,19 @@ from heynova.web_host import WebUIBridge
 
 
 def test_pill_ui_completely_removed_and_logo_synced() -> None:
-    assert not (BASE_DIR / "heynova" / "pill.py").exists()
-    assert (BASE_DIR / "main_logo.png").is_file()
+    assert not (APP_DIR / "heynova" / "pill.py").exists()
+    assert (APP_DIR / "main_logo.png").is_file()
     assert (ASSETS_DIR / "main_logo.png").is_file()
     assert (ASSETS_DIR / "logo.png").is_file()
     assert (ASSETS_DIR / "logo.ico").is_file()
-    assert (BASE_DIR / "frontend" / "public" / "main_logo.png").is_file()
+    assert (APP_DIR / "frontend" / "public" / "main_logo.png").is_file()
 
     cfg = HeyNovaConfig()
     for removed in ("show_pill", "pill_opacity", "pill_x", "pill_y", "idle_tuck_line", "notch_shape", "notch_color", "eye_color"):
         assert not hasattr(cfg, removed)
 
     forbidden = ("NovaMascotPill", "FloatingPill", "toggle_pill_requested", "show_pill")
-    for py_path in (BASE_DIR / "heynova").glob("*.py"):
+    for py_path in (APP_DIR / "heynova").glob("*.py"):
         src = py_path.read_text(encoding="utf-8", errors="ignore")
         for needle in forbidden:
             assert needle not in src, f"{needle} still present in {py_path.name}"
