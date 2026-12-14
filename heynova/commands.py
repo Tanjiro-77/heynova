@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from heynova import apex_tools, beast_tools, browser_cdp, canvas_studio, coding_tools, deep_research, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools, updater, word_live
 from heynova.agent import NovaAgent
+from heynova.floor import FloorLimits
 from heynova.llm import LocalLLM
 from heynova.rag_brain import get_semantic_brain
 from heynova.screen import capture_screen_png_b64, save_screenshot
@@ -241,6 +242,8 @@ class CommandRouter:
             xray_cb=xray_cb,
             teach_cb=teach_cb,
             jarvis_cb=jarvis_cb,
+            floor_limits=FloorLimits(),
+            pid=os.getpid(),
         )
         self._active_routines: set[str] = set()
         self._chat_history: list[dict[str, str]] = self._load_persistent_history()
@@ -1973,7 +1976,13 @@ class CommandRouter:
             language=self.language,
         )
 
-        if reply:
+        # Agent returns None for no response, empty string for <quiet:*> verdicts
+        if reply is None:
+            pass  # fall through to cannot
+        elif reply == "":
+            # Floor awareness: model decided <quiet:*> — stay silent, log only
+            return CommandResult(True, "")
+        else:
             m_tag = re.match(r"^\s*\[EMOTE:([a-zA-Z_]+)\]\s*", reply)
             emo_tag = ""
             if m_tag:

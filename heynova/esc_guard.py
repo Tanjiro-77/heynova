@@ -14,14 +14,17 @@ import time
 from ctypes import wintypes
 from typing import Callable, Optional
 
+# LRESULT is a signed pointer-sized integer (LONG_PTR: c_longlong on 64-bit, c_long on 32-bit)
+LRESULT = getattr(wintypes, "LRESULT", ctypes.c_int64 if ctypes.sizeof(ctypes.c_size_t) == 8 else ctypes.c_long)
+
 # 64-bit Windows uses c_size_t size of 8 bytes
 # The hook proc signature is the same for 32/64-bit, but we keep this check for consistency
 if ctypes.sizeof(ctypes.c_size_t) == 8:
     # 64-bit Windows
-    _HOOKPROC = ctypes.WINFUNCTYPE(wintypes.LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+    _HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 else:
     # 32-bit Windows
-    _HOOKPROC = ctypes.WINFUNCTYPE(wintypes.LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+    _HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 
 # Win32 constants
 WH_KEYBOARD_LL = 13
@@ -79,7 +82,7 @@ class EscGuard:
             self._user32.SetWindowsHookExW.restype = wintypes.HHOOK
 
             self._user32.CallNextHookEx.argtypes = [wintypes.HHOOK, wintypes.LPARAM]
-            self._user32.CallNextHookEx.restype = wintypes.LRESULT
+            self._user32.CallNextHookEx.restype = LRESULT
 
             self._user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
             self._user32.UnhookWindowsHookEx.restype = wintypes.BOOL
@@ -94,18 +97,18 @@ class EscGuard:
             self._user32.TranslateMessage.restype = wintypes.BOOL
 
             self._user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
-            self._user32.DispatchMessageW.restype = wintypes.LRESULT
+            self._user32.DispatchMessageW.restype = LRESULT
 
             self._user32.GetMessageExtraInfo.argtypes = []
             self._user32.GetMessageExtraInfo.restype = ctypes.c_ulong
 
         # Define the hook procedure
-        def _keyboard_proc(nCode: int, wParam: wintypes.WPARAM, lParam: wintypes.LPARAM) -> wintypes.LRESULT:
+        def _keyboard_proc(nCode: int, wParam: wintypes.WPARAM, lParam: wintypes.LPARAM) -> int:
             return self._on_keyboard_event(nCode, wParam, lParam)
 
         self._hook_proc = _HOOKPROC(_keyboard_proc)
 
-    def _on_keyboard_event(self, nCode: int, wParam: wintypes.WPARAM, lParam: wintypes.LPARAM) -> wintypes.LRESULT:
+    def _on_keyboard_event(self, nCode: int, wParam: wintypes.WPARAM, lParam: wintypes.LPARAM) -> int:
         """Low-level keyboard event handler."""
         if not self._running:
             return self._user32.CallNextHookEx(None, nCode, wParam, lParam)  # type: ignore

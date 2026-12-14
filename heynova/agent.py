@@ -7,6 +7,7 @@ import json
 
 from heynova import apex_tools, beast_tools, browser_cdp, canvas_studio, coding_tools, deep_research, hyper_tools, mcp_client, mega_tools, office_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools
 from heynova.computer_use import AutonomousComputerUse
+from heynova.floor import Floor, FloorLimits, open_reply, SpeakTagScrubber, settle_reply, Signals, read_signals
 from heynova.llm import LocalLLM
 from heynova.rag_brain import get_semantic_brain
 from heynova.screen import capture_screen_png_b64
@@ -1638,6 +1639,8 @@ class NovaAgent:
         xray_cb=None,
         teach_cb=None,
         jarvis_cb=None,
+        floor_limits: FloorLimits | None = None,
+        pid: int = 0,
     ) -> None:
         self.llm = llm
         self.store = store
@@ -1657,6 +1660,12 @@ class NovaAgent:
         self.abort_event = abort_event
         self.cdp_port = cdp_port
         self.rag_folders = list(rag_folders or ["documents", "desktop"])
+
+        # ── Floor awareness (Stonic AI parity) ───────────────────────────────
+        self._floor = Floor(floor_limits or FloorLimits())
+        self._floor_pid = pid
+        self._scrubber = SpeakTagScrubber()
+        self._floor_note: dict[str, object] | None = None
 
     @staticmethod
     def _normalize_schema(node: object) -> object:
@@ -2662,6 +2671,43 @@ class NovaAgent:
             ]
             sys_prompt += "\nRelevant past conversations from ALL stored talks:\n" + "\n".join(rec_lines)
 
+        # ── Floor awareness: inject moment note & signals ─────────────────────
+        signals = read_signals(self._floor_pid)
+        if self._floor.limits.enabled:
+            moment = self._floor.heard(signals)
+            self._floor_note = moment
+            # Add floor note as a brief moment fact block at top of prompt
+            parts = []
+            at = moment.get("at")
+            if at:
+                parts.append(f"time: {at}")
+            if moment.get("cut"):
+                parts.append("cut: true")
+            if moment.get("spoke") is not None:
+                parts.append(f"silence_since_nova: {moment['spoke']}s")
+            if moment.get("asked"):
+                parts.append("asked: true")
+            if moment.get("asides"):
+                parts.append(f"asides_recent: {moment['asides']}")
+            if moment.get("aside") is not None:
+                parts.append(f"last_aside: {moment['aside']}s ago")
+            if moment.get("wait"):
+                parts.append("waiting: true")
+            sf = moment.get("signals")
+            if sf:
+                if sf.get("own"):
+                    parts.append("focus: nova")
+                if sf.get("app"):
+                    parts.append(f"focus: {sf['app']}")
+                if sf.get("title"):
+                    parts.append(f"window: {sf['title']}")
+                if sf.get("mic"):
+                    parts.append(f"mic_apps: {', '.join(sf['mic'])}")
+                if sf.get("video"):
+                    parts.append("video_playing: true")
+            if parts:
+                sys_prompt = "MOMENT: " + " | ".join(parts) + "\n" + sys_prompt
+
         if (
             self.llm.provider in {"auto", "gemini"}
             and self.llm._active_gemini_keys()
@@ -2696,6 +2742,17 @@ class NovaAgent:
                         for p in parts
                         if isinstance(p, dict) and not p.get("thought") and p.get("text") is not None
                     ).strip()
+                    if text:
+                        # ── Floor awareness: parse leading tag, scrub, decide ──────
+                        verdict, why, speakable = open_reply(text)
+                        if verdict == "wait":
+                            # If generation ended mid-tag, treat as speak if tool started
+                            verdict, why, speakable = settle_reply(text, at_end=True)
+                        # Scrub stray <for-me> tags from the speakable portion
+                        clean = self._scrubber.feed(speakable)
+                        self._scrubber.flush()
+                        self._floor.decided(verdict, why)
+                        return clean
                     return text or None
 
                 func_responses: list[dict[str, object]] = []
@@ -2719,8 +2776,24 @@ class NovaAgent:
         if self.llm.provider in {"openai", "claude", "deepseek", "grok", "mistral", "perplexity"}:
             direct = self.llm.chat(sys_prompt, user_text, max_tokens=2048, history=history)
             if direct:
-                return direct
+                verdict, why, speakable = open_reply(direct)
+                if verdict == "wait":
+                    verdict, why, speakable = settle_reply(direct, at_end=True)
+                clean = self._scrubber.feed(speakable)
+                self._scrubber.flush()
+                self._floor.decided(verdict, why)
+                return clean
+            return direct
 
         if self.llm._allow_local_fallback():
-            return self._run_openai_loop(sys_prompt, user_text, history, max_steps)
+            result = self._run_openai_loop(sys_prompt, user_text, history, max_steps)
+            if result:
+                verdict, why, speakable = open_reply(result)
+                if verdict == "wait":
+                    verdict, why, speakable = settle_reply(result, at_end=True)
+                clean = self._scrubber.feed(speakable)
+                self._scrubber.flush()
+                self._floor.decided(verdict, why)
+                return clean
+            return result
         return None

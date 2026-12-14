@@ -30,6 +30,7 @@ import numpy as np
 import sounddevice as sd
 
 from heynova.config import MODELS_DIR, VOICE_DIR, get_data_dir
+from heynova.floor import SpeakTagScrubber
 from heynova.observability import voice_log
 
 _MARKDOWN_STRIP = re.compile(r"[`*_#>~]+")
@@ -429,6 +430,22 @@ class VoicePlayer:
     def speak_stream_sentence(self, sentence: str) -> bool:
         """Enqueue a sentence from a streaming LLM reply immediately without waiting for the whole answer."""
         return self.speak_text(sentence)
+
+    def speak_stream_tagged(self, sentence: str, scrubber: SpeakTagScrubber | None = None, on_audio_start=None) -> bool:
+        """Enqueue a sentence from a streaming LLM reply with floor tag scrubbing.
+
+        Args:
+            sentence: Text chunk from streaming LLM
+            scrubber: Optional SpeakTagScrubber instance to strip <for-me> tags across chunks
+            on_audio_start: Callback when audio begins playing
+        """
+        if scrubber is not None:
+            clean = scrubber.feed(sentence)
+        else:
+            clean = sentence
+        if not clean:
+            return False
+        return self.speak_text(clean, on_audio_start=on_audio_start)
 
     def barge_in(self) -> None:
         """Immediately halt current speech and clear queued TTS so the user can interrupt naturally."""
