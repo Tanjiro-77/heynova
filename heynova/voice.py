@@ -776,8 +776,8 @@ class VoicePlayer:
                     synthesize_local_expressive,
                 )
 
-                dirs, _, plain_text = split_directions(raw_input_text)
-                profile = infer_emotion_from_text(plain_text or raw_input_text, dirs)
+                _, style_str, plain_text = split_directions(raw_input_text)
+                profile = infer_emotion_from_text(plain_text or raw_input_text, style_str)
                 self._set_emotion(profile.name)
             except Exception:
                 plain_text = raw_input_text

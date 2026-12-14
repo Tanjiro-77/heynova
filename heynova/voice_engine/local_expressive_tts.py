@@ -80,10 +80,17 @@ _DIRECTION_MAP: dict[str, str] = {
 _CUETOKEN_RE = re.compile(r"\[([^\]]+)\]")
 
 
-def infer_emotion_from_text(text: str, explicit_directions: list[str] | None = None) -> EmotionVoiceProfile:
+def infer_emotion_from_text(
+    text: str,
+    explicit_directions: str | list[str] | tuple[str, ...] | None = None,
+) -> EmotionVoiceProfile:
     """Resolve the active EmotionVoiceProfile from explicit Stonic bracket tags or text cues."""
-    for d in explicit_directions or []:
-        norm = re.sub(r"[^a-z]+", " ", d.lower()).strip()
+    if isinstance(explicit_directions, str):
+        dir_items = [explicit_directions]
+    else:
+        dir_items = list(explicit_directions or [])
+    for d in dir_items:
+        norm = re.sub(r"[^a-z]+", " ", str(d).lower()).strip()
         for word in norm.split():
             if word in _DIRECTION_MAP:
                 return EMOTION_PROFILES[_DIRECTION_MAP[word]]
@@ -217,8 +224,9 @@ def synthesize_local_expressive(
     gender: str = "female",
 ) -> dict[str, Any]:
     """Synthesize expressive WAV audio with Piper ONNX using Stonic emotion tags + DSP prosody."""
-    dirs, _sounds, plain_text = split_directions(text)
-    profile = infer_emotion_from_text(plain_text or text, dirs)
+    style_str_top: str
+    _, style_str_top, plain_text = split_directions(text)
+    profile = infer_emotion_from_text(plain_text or text, style_str_top)
 
     # Male persona voice subtly shifts base pitch warmer/deeper
     eff_pitch = profile.pitch_semitones + (-1.3 if gender == "male" else 0.0)
@@ -250,28 +258,39 @@ def synthesize_local_expressive(
         syn_cfg = None
 
     for idx, ch in enumerate(chunks):
-        sub_dirs, sub_sounds, sub_clean = split_directions(ch)
-        if not sub_clean and not sub_sounds:
+        sub_tts, sub_style, sub_visible = split_directions(ch)
+        if not (sub_tts or sub_visible):
             continue
-        sub_prof = infer_emotion_from_text(sub_clean, sub_dirs) if sub_dirs else eff_profile
+        sub_prof = infer_emotion_from_text(sub_visible or sub_tts, sub_style) if sub_style else eff_profile
 
-        if any(s in {"sigh", "breath", "gasp"} for s in sub_sounds):
-            segments.append(_generate_breath_audio(sr_out, duration_s=0.20, amplitude=0.016))
+        parts = re.split(r"(<[^>]+>)", sub_tts or sub_visible)
+        for part in parts:
+            tok = part.strip()
+            if not tok:
+                continue
+            if tok.startswith("<") and tok.endswith(">"):
+                low_tag = tok.lower()
+                if "long pause" in low_tag:
+                    segments.append(np.zeros(int(sr_out * 0.42), dtype=np.float32))
+                elif "pause" in low_tag:
+                    segments.append(np.zeros(int(sr_out * 0.22), dtype=np.float32))
+                elif any(s in low_tag for s in ("sigh", "breath", "gasp")):
+                    segments.append(_generate_breath_audio(sr_out, duration_s=0.19, amplitude=0.015))
+                continue
 
-        if sub_clean:
             buf = io.BytesIO()
             with wave.open(buf, "wb") as wf:
                 if syn_cfg is not None and has_syn_cfg:
-                    piper_voice.synthesize_wav(sub_clean, wf, syn_config=syn_cfg)
+                    piper_voice.synthesize_wav(tok, wf, syn_config=syn_cfg)
                 else:
-                    piper_voice.synthesize_wav(sub_clean, wf)
+                    piper_voice.synthesize_wav(tok, wf)
             pcm, sr = _decode_wav_f32(buf.getvalue())
             sr_out = sr or sr_out
             if pcm.size > 0:
-                shaped = _apply_prosody_dsp(pcm, sr_out, sub_prof if sub_dirs else eff_profile)
+                shaped = _apply_prosody_dsp(pcm, sr_out, sub_prof)
                 segments.append(shaped)
-                if idx < len(chunks) - 1:
-                    segments.append(np.zeros(int(sr_out * 0.14), dtype=np.float32))
+        if idx < len(chunks) - 1:
+            segments.append(np.zeros(int(sr_out * 0.14), dtype=np.float32))
 
     if not segments:
         return {"ok": False, "emotion": eff_profile.name, "wav_bytes": b"", "spoken_text": plain_text, "duration_s": 0.0}
