@@ -2436,6 +2436,7 @@ class NovaAgent:
                 step_cb=self.step_cb,
                 highlight_cb=self.highlight_cb,
                 cdp_port=self.cdp_port,
+                config=self.cfg,
             )
             return cu.run_task(str(args.get("goal", "")), max_steps=int(args.get("max_steps", 8)))
         if name == "mcp_list_servers":
@@ -2718,6 +2719,10 @@ class NovaAgent:
                 contents.append({"role": role, "parts": [{"text": turn.get("content", "")}]})
             contents.append({"role": "user", "parts": [{"text": user_text}]})
 
+            # ── Floor awareness: notify floor that Nova is starting a reply ───────
+            self._floor.reply_started()
+            self._scrubber = SpeakTagScrubber()
+
             for step in range(max_steps):
                 parts = self.llm.gemini_generate_raw(
                     system_prompt=sys_prompt,
@@ -2743,7 +2748,8 @@ class NovaAgent:
                         if isinstance(p, dict) and not p.get("thought") and p.get("text") is not None
                     ).strip()
                     if text:
-                        # ── Floor awareness: parse leading tag, scrub, decide ──────
+                        # ── Floor awareness: track reply text, parse leading tag ─────
+                        self._floor.nova_text(text)
                         verdict, why, speakable = open_reply(text)
                         if verdict == "wait":
                             # If generation ended mid-tag, treat as speak if tool started
@@ -2774,8 +2780,12 @@ class NovaAgent:
                 return "Done executing the requested steps."
 
         if self.llm.provider in {"openai", "claude", "deepseek", "grok", "mistral", "perplexity"}:
+            # Floor awareness: notify floor that Nova is starting a reply
+            self._floor.reply_started()
+            self._scrubber = SpeakTagScrubber()
             direct = self.llm.chat(sys_prompt, user_text, max_tokens=2048, history=history)
             if direct:
+                self._floor.nova_text(direct)
                 verdict, why, speakable = open_reply(direct)
                 if verdict == "wait":
                     verdict, why, speakable = settle_reply(direct, at_end=True)
@@ -2786,8 +2796,12 @@ class NovaAgent:
             return direct
 
         if self.llm._allow_local_fallback():
+            # Floor awareness: notify floor that Nova is starting a reply
+            self._floor.reply_started()
+            self._scrubber = SpeakTagScrubber()
             result = self._run_openai_loop(sys_prompt, user_text, history, max_steps)
             if result:
+                self._floor.nova_text(result)
                 verdict, why, speakable = open_reply(result)
                 if verdict == "wait":
                     verdict, why, speakable = settle_reply(result, at_end=True)

@@ -342,6 +342,7 @@ class Floor:
         self.limits = limits
         self._clock = clock
         self._wall = wall
+        self.signals = Signals()  # For proactive nudge TTS callbacks
         # Nova
         self._bot_speaking = False
         self._line = ""                 # current / last reply text
@@ -478,6 +479,9 @@ class Floor:
         if self._resume and silence >= self.limits.resume_after_secs:
             self._resume = False
             self._pending = "cue"
+            # Trigger proactive speak via signals
+            if self.signals.speak:
+                self.signals.speak("Sir?")
             return {
                 "kind": "pick-up",
                 "silence": _secs(silence),
@@ -488,6 +492,9 @@ class Floor:
             if silence >= wait:
                 self._nudges += 1
                 self._pending = "cue"
+                # Trigger proactive speak via signals
+                if self.signals.speak:
+                    self.signals.speak("Sir?")
                 return {
                     "kind": "nudge",
                     "n": 1 if self._nudges == 1 else 2,

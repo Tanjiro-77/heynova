@@ -1,7 +1,11 @@
-"""Autonomous multi-step Observe -> Plan -> Act -> Verify desktop & browser computer-use engine."""
+"""Autonomous multi-step Observe -> Plan -> Act -> Verify desktop & browser computer-use engine.
+
+Run 2: UI-TARS visual grounding integration for semantic pixel targeting.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import threading
@@ -9,10 +13,14 @@ import time
 from typing import Callable, Optional
 
 from heynova import browser_cdp, pc_tools, uia_tools
+from heynova.config import HeyNovaConfig
+from loguru import logger
 from heynova.esc_guard import UserTookMouse, get_cursor_pos, is_esc_guard_active, stop_user_took_mouse, start_esc_guard
 from heynova.live_visuals import clear_visual_state, emit_visual_event, is_visual_actions_enabled, type_text_live
 from heynova.llm import LocalLLM
-from heynova.screen import capture_screen_png_b64
+from heynova.screen import (Hands, Shot, capture_screen_png_b64, fit_size, number_monitors, Monitor,
+                            to_virtual, to_absolute, _virtual_desktop, _primary_area, shared_hands)
+from heynova.uitars_client import UITARSClient, UITARSError
 from heynova.win_target import capture_foreground_target
 
 
@@ -50,6 +58,7 @@ class AutonomousComputerUse:
         cdp_port: int = 9222,
         voice_player: Optional[object] = None,  # Optional VoicePlayer for pause detection
         is_voice_active_cb: Optional[Callable[[], bool]] = None,
+        config: Optional[HeyNovaConfig] = None,
     ) -> None:
         self.llm = llm
         self.abort_event = abort_event or threading.Event()
@@ -58,12 +67,21 @@ class AutonomousComputerUse:
         self.cdp_port = cdp_port
         self.voice_player = voice_player
         self.is_voice_active_cb = is_voice_active_cb
+        self.config = config
         self._user_mouse_monitor: Optional[UserTookMouse] = None
         self._voice_pause_guard_active = False
         # Timestamp for user speech barkeep pause (last user speech time)
         self._last_voice_pause_time: float = 0.0
         self._voice_pause_duration_ms: int = 1000  # Default 1000ms pause duration
         self._pause_lock = threading.Lock()  # Lock for thread-safe pause checks
+
+        # Run 2: UI-TARS visual grounding
+        self._uitars_client: Optional[UITARSClient] = None
+        self._hands: Optional[Hands] = None
+        self._monitors: list[Monitor] = []
+        self._main_monitor: Optional[Monitor] = None
+        self._uitars_max_dim: int = 1920
+        self._uitars_timeout: float = 20.0
 
     def pause_for_voice(self, duration_ms: int = 1000) -> None:
         """Thread-safe pause for voice barkeep - called by Run 7's VAD/voice pipeline.
@@ -125,6 +143,36 @@ class AutonomousComputerUse:
         if self.voice_player is not None and self.is_voice_active_cb is not None:
             self._setup_voice_pause_guard()
 
+        # Run 2: Initialize UI-TARS client and Hands for visual grounding
+        self._init_visual_grounding()
+
+    def _init_visual_grounding(self) -> None:
+        """Initialize UI-TARS client and Hands for semantic pixel targeting."""
+        if self.config is None:
+            return
+        if self.config.screen_aim != "uitars":
+            return
+        if not self.config.openrouter_api_key:
+            logger.warning("UI-TARS visual grounding requested but OpenRouter API key not configured")
+            return
+
+        try:
+            self._uitars_client = UITARSClient(
+                api_key=self.config.openrouter_api_key,
+                model=self.config.uitars_model,
+                base_url=self.config.uitars_url,
+                timeout=self.config.uitars_timeout_secs,
+            )
+            self._hands = shared_hands()
+            self._monitors = self._hands.monitors()
+            self._main_monitor = self._hands.active_monitor(self._monitors)
+            self._uitars_max_dim = self.config.uitars_max_dim
+            self._uitars_timeout = self.config.uitars_timeout_secs
+            logger.info(f"UI-TARS visual grounding initialized: model={self.config.uitars_model}, monitors={len(self._monitors)}")
+        except Exception as e:
+            logger.warning(f"Failed to initialize UI-TARS visual grounding: {e}")
+            self._uitars_client = None
+
     def _setup_voice_pause_guard(self) -> None:
         """Configure the voice pause guard to pause automation when voice is active."""
         if not hasattr(self.voice_player, 'is_speaking'):
@@ -169,6 +217,84 @@ class AutonomousComputerUse:
         if self._user_mouse_monitor is not None:
             self._user_mouse_monitor.stop()
             self._user_mouse_monitor = None
+
+    # Run 2: UI-TARS semantic targeting
+    async def _uitars_locate(self, description: str) -> tuple[int, int] | None:
+        """Use UI-TARS to locate an element by natural language description.
+
+        Returns virtual desktop pixel coordinates (x, y) or None if failed.
+        """
+        if self._uitars_client is None or self._hands is None:
+            return None
+
+        # Capture screenshot at UI-TARS preferred resolution
+        try:
+            shot: Shot = self._hands.capture(
+                max_dim=self._uitars_max_dim,
+                quality=self.config.screen_jpeg_quality if self.config else 85,
+                multiple=28,  # UI-TARS expects 28-multiple
+            )
+        except Exception as e:
+            logger.warning(f"Screenshot capture failed for UI-TARS: {e}")
+            return None
+
+        try:
+            # Get UI-TARS prediction
+            fx, fy = await asyncio.wait_for(
+                self._uitars_client.locate(description, shot),
+                timeout=self._uitars_timeout,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(f"UI-TARS locate timeout after {self._uitars_timeout}s for: {description}")
+            return None
+        except UITARSError as e:
+            logger.warning(f"UI-TARS error: {e}")
+            return None
+        except Exception as e:
+            logger.warning(f"UI-TARS locate failed: {e}")
+            return None
+
+        # Map fraction to virtual desktop pixel
+        if not self._monitors:
+            return None
+
+        # Determine target area: multi-monitor or main screen
+        target_area = _virtual_desktop()
+        if self.config and self.config.screen_screens == "main" and self._main_monitor:
+            target_area = self._main_monitor.area
+
+        x, y = to_virtual(fx, fy, target_area)
+
+        # TOOK_MOUSE safeguard: verify user hasn't moved mouse
+        if self._hands.user_moved():
+            logger.info("User moved mouse during UI-TARS action — yielding control")
+            self.abort_event.set()
+            return None
+
+        return (x, y)
+
+    def _uitars_click(self, description: str) -> dict[str, object]:
+        """Click an element described in natural language using UI-TARS."""
+        coords = asyncio.run(self._uitars_locate(description))
+        if coords is None:
+            return {"ok": False, "reason": f"Could not locate '{description}' via UI-TARS"}
+
+        x, y = coords
+        # Use virtual desktop area for correct mapping to screen fractions
+        desktop_area = _virtual_desktop()
+
+        # Move and click using Hands with virtual desktop area
+        self._hands.move(
+            (x - desktop_area[0]) / max(desktop_area[2], 1),
+            (y - desktop_area[1]) / max(desktop_area[3], 1),
+            area=desktop_area,
+        )
+        self._hands.click(
+            (x - desktop_area[0]) / max(desktop_area[2], 1),
+            (y - desktop_area[1]) / max(desktop_area[3], 1),
+            area=desktop_area,
+        )
+        return {"ok": True, "x": x, "y": y, "description": description}
 
     def _observe(self) -> tuple[str, str]:
         target = capture_foreground_target()
@@ -231,25 +357,27 @@ class AutonomousComputerUse:
                 )
                 obs_text, png_b64 = self._observe()
 
-                prompt = (
-                    f"Goal: {goal}\n\n"
-                    f"Current Step: {step}/{max_steps}\n"
-                    f"Previous actions:\n" + ("\n".join(history_notes[-6:]) or "(none yet)") + "\n\n"
-                    f"{obs_text}\n\n"
-                    "Respond with ONLY ONE JSON object for the next action:\n"
-                    '{"action":"uia_click","target":"...","reason":"..."} OR\n'
-                    '{"action":"uia_fill","field":"...","value":"...","reason":"..."} OR\n'
-                    '{"action":"cdp_click","target":"...","reason":"..."} OR\n'
-                    '{"action":"cdp_fill","field":"...","value":"...","reason":"..."} OR\n'
-                    '{"action":"cdp_scroll","direction":"down","amount":480,"reason":"..."} OR\n'
-                    '{"action":"move_cursor","direction":"center","pixels":240,"reason":"..."} OR\n'
-                    '{"action":"hotkey","keys":"ctrl+s","reason":"..."} OR\n'
-                    '{"action":"type_text","text":"...","reason":"..."} OR\n'
-                    '{"action":"launch","target":"notepad.exe","reason":"..."} OR\n'
-                    '{"action":"wait","seconds":1.0,"reason":"..."} OR\n'
-                    '{"action":"done","summary":"Short summary of completed goal"}\n'
-                    "NEVER attempt pay/buy/purchase/send/delete actions; stop and return done asking user to finish manually."
-                )
+                uitars_hint = '{"action":"uitars_click","target":"button labeled Submit","reason":"..."}' if self._uitars_client else ""
+                    prompt = (
+                        f"Goal: {goal}\n\n"
+                        f"Current Step: {step}/{max_steps}\n"
+                        f"Previous actions:\n" + ("\n".join(history_notes[-6:]) or "(none yet)") + "\n\n"
+                        f"{obs_text}\n\n"
+                        "Respond with ONLY ONE JSON object for the next action:\n"
+                        '{"action":"uia_click","target":"...","reason":"..."} OR\n'
+                        '{"action":"uia_fill","field":"...","value":"...","reason":"..."} OR\n'
+                        '{"action":"cdp_click","target":"...","reason":"..."} OR\n'
+                        '{"action":"cdp_fill","field":"...","value":"...","reason":"..."} OR\n'
+                        '{"action":"cdp_scroll","direction":"down","amount":480,"reason":"..."} OR\n'
+                        '{"action":"move_cursor","direction":"center","pixels":240,"reason":"..."} OR\n'
+                        '{"action":"hotkey","keys":"ctrl+s","reason":"..."} OR\n'
+                        '{"action":"type_text","text":"...","reason":"..."} OR\n'
+                        '{"action":"launch","target":"notepad.exe","reason":"..."} OR\n'
+                        '{"action":"wait","seconds":1.0,"reason":"..."} OR\n'
+                        f'{uitars_hint}\n' if uitars_hint else ""
+                        '{"action":"done","summary":"Short summary of completed goal"}\n'
+                        "NEVER attempt pay/buy/purchase/send/delete actions; stop and return done asking user to finish manually."
+                    )
 
                 raw_plan = ""
                 if png_b64 and self.llm.provider != "local" and self.llm._active_gemini_keys():
@@ -336,6 +464,23 @@ class AutonomousComputerUse:
                     amount = int(plan.get("amount") or 480)
                     r = browser_cdp.scroll_tab(direction=direction, amount=amount, port=self.cdp_port)
                     res_note = f"cdp_scroll('{direction}') -> {r.get('ok')}"
+                elif act == "uitars_click":
+                    if self._uitars_client is None:
+                        res_note = f"uitars_click unavailable — UI-TARS not configured"
+                    else:
+                        tgt = str(plan.get("target") or "")
+                        emit_visual_event(
+                            "acting",
+                            status="acting",
+                            doing=f"UI-TARS locating '{tgt}'",
+                            not_doing="Not clicking until located",
+                        )
+                        r = self._uitars_click(tgt)
+                        if not r.get("ok"):
+                            self._emit_step(0, 0, "")
+                            _finish_visuals(f"UI-TARS couldn't find '{tgt}'", r.get("reason", "Unknown error"), blocked=True)
+                            return {"ok": False, "blocked": True, "reply": str(r.get("reason"))}
+                        res_note = f"uitars_click('{tgt}') @({r.get('x')}, {r.get('y')}) -> {r.get('ok')}"
                 elif act == "move_cursor":
                     direction = str(plan.get("direction") or "")
                     pixels = int(plan.get("pixels") or 240)

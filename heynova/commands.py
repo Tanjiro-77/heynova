@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from heynova import apex_tools, beast_tools, browser_cdp, canvas_studio, coding_tools, deep_research, hyper_tools, mega_tools, pc_tools, pro_tools, super_tools, uia_tools, ultra_tools, updater, word_live
 from heynova.agent import NovaAgent
-from heynova.floor import FloorLimits
+from heynova.floor import FloorLimits, read_signals
 from heynova.llm import LocalLLM
 from heynova.rag_brain import get_semantic_brain
 from heynova.screen import capture_screen_png_b64, save_screenshot
@@ -306,6 +306,9 @@ class CommandRouter:
             self.voice.play_cue("not_heard")
             return CommandResult(False, "I didn't catch that.")
 
+        # ── Floor awareness: user started speaking ─────────────────────────────
+        self.agent._floor.user_speaking(True)
+
         m_word_live = _WRITE_IN_WORD_SUFFIX.search(raw)
         if m_word_live:
             core_raw = _WRITE_IN_WORD_SUFFIX.sub("", raw).strip(" ,.!?")
@@ -340,6 +343,13 @@ class CommandRouter:
         res = self._execute_inner(raw, low)
         if res.ok and res.reply:
             self._record_chat_turn(raw, res.reply)
+
+        # ── Floor awareness: user finished speaking → build moment note ───────
+        signals = read_signals(os.getpid())
+        self.agent._floor.user_speaking(False)
+        moment = self.agent._floor.heard(signals)
+        self.agent._floor_note = moment
+
         return res
 
     def _execute_inner(self, raw: str, low: str) -> CommandResult:

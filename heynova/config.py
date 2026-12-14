@@ -95,6 +95,7 @@ SECRET_STR_FIELDS: tuple[str, ...] = (
     "mistral_api_key",
     "perplexity_api_key",
     "gemini_api_key",
+    "openrouter_api_key",
     "pocket_remote_pin",
 )
 SECRET_LIST_FIELDS: tuple[str, ...] = ("gemini_fallback_keys",)
@@ -246,6 +247,21 @@ class HeyNovaConfig:
     gemini_api_key: str = ""
     gemini_fallback_keys: list[str] = field(default_factory=list)
     gemini_model: str = "gemini-3.5-flash-lite"
+    openrouter_api_key: str = ""
+    # Screen control / visual grounding (Run 2)
+    screen_aim: str = "off"  # "off" | "claude" | "uitars"
+    uitars_model: str = "bytedance/ui-tars-1.5-7b"
+    uitars_url: str = "https://openrouter.ai/api/v1"
+    uitars_timeout_secs: float = 20.0
+    # Multi-monitor / DPI (Run 3)
+    screen_max_dim: int = 1366
+    screen_aim_max_dim: int = 1920
+    screen_jpeg_quality: int = 85
+    screen_settle_ms: int = 600
+    screen_between_ms: int = 120
+    screen_hold_after_ms: int = 1000
+    screen_screens: str = "all"  # "all" | "main"
+    screen_max_wide_looks: int = 3
     streaming_replies: bool = True
     show_text_replies: bool = False
     live_visual_actions: bool = True

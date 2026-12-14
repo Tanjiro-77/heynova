@@ -56,6 +56,7 @@ from heynova.setup_wizard import SetupWizardDialog
 from heynova.storage import LocalStore
 from heynova.stt import LocalSTT
 from heynova.theme import apply_app_theme
+from heynova.floor import Floor, FloorLimits, open_reply, SpeakTagScrubber, settle_reply, Signals, read_signals
 from heynova.tray import _load_tray_icon, create_tray
 from heynova.updater import UpdateDialog, check_for_updates
 from heynova.uia_tools import HighlightRingOverlay
@@ -128,10 +129,16 @@ class AppController(QObject):
         self._auto_tick_running = False
         self._magic_target: TargetWindow | None = None
         set_visual_actions_enabled(self.cfg.live_visual_actions)
+        def _on_voice_speaking(active: bool) -> None:
+            self.speaking_signal.emit(active)
+            # Floor awareness: Nova started/stopped speaking
+            if hasattr(self, "router") and self.router and hasattr(self.router, "agent"):
+                self.router.agent._floor.nova_speaking(active)
+
         self.voice = VoicePlayer(
             enabled=self.cfg.voice_enabled,
             language=self.cfg.language,
-            on_speaking_changed=lambda active: self.speaking_signal.emit(active),
+            on_speaking_changed=_on_voice_speaking,
             on_speaking_level=lambda lvl: self.level_signal.emit(lvl),
         )
         self.stt = LocalSTT(model_name=self.cfg.stt_model, language=self.cfg.language)
@@ -204,8 +211,26 @@ class AppController(QObject):
             teach_cb=self.open_teach_me,
             jarvis_cb=self._toggle_jarvis_call,
         )
+        # Pass config to agent for UI-TARS visual grounding
+        if hasattr(self.router, "agent") and self.router.agent:
+            self.router.agent.cfg = self.cfg
         self.router.user_title = self.cfg.user_title
         self.router.language = self.cfg.language
+
+        # ── Floor awareness instance ─────────────────────────────────────────
+        self._floor = Floor(limits=FloorLimits(
+            nudge_after_secs=8.0,
+            nudge_again_secs=20.0,
+            max_nudges=2,
+        ))
+        self._floor.signals = Signals(
+            speak=lambda text: self.voice.speak_text(text) if text else None,
+            log=lambda msg: app_log.info(f"[floor] {msg}"),
+            moment_note=lambda text: self.store.save_moment_note(text) if text else None,
+        )
+        # Pass floor to agent for system prompt injection & tag parsing
+        if hasattr(self.router, "agent") and self.router.agent:
+            self.router.agent._floor = self._floor
 
         if self.cfg.pill_y is not None and self.cfg.pill_y <= 40:
             self.cfg.pill_x = None
@@ -366,6 +391,11 @@ class AppController(QObject):
         self._reminder_timer = QTimer(self)
         self._reminder_timer.timeout.connect(self._check_reminders)
         self._reminder_timer.start(2000)
+
+        # ── Floor awareness: periodic check for proactive nudging (every 2s) ─────
+        self._floor_timer = QTimer(self)
+        self._floor_timer.timeout.connect(self._check_floor_due)
+        self._floor_timer.start(2000)
 
         self._media_running = True
         threading.Thread(target=self._media_poll_loop, daemon=True).start()
@@ -591,6 +621,17 @@ class AppController(QObject):
             self.cfg.pill_x = x
             self.cfg.pill_y = y
         self.cfg.save()
+
+    def _check_floor_due(self) -> None:
+        """Periodic check for proactive floor nudging (every 2s)."""
+        if hasattr(self, "_floor") and self._floor:
+            busy = self._busy or self._speaking or (hasattr(self, "voice") and self.voice and self.voice._queue and not self.voice._queue.empty())
+            action = self._floor.due(busy=busy)
+            if action:
+                # Proactive nudge triggered — floor.signals.speak will handle TTS
+                app_log.info(f"[floor] proactive nudge: {action}")
+                # The floor's speak signal already queues TTS, just log it
+                pass
 
     def _check_reminders(self) -> None:
         for rem in self.store.pop_due_reminders():
@@ -1000,6 +1041,10 @@ class AppController(QObject):
                 self.reply_signal.emit(err or "Could not transcribe speech.")
                 return
 
+            # Floor awareness: user spoke, notify floor
+            if hasattr(self, "_floor") and self._floor:
+                self._floor.heard()
+
             t2 = time.perf_counter()
             if mode == "dictate":
                 self._handle_dictate(transcript, target)
@@ -1323,6 +1368,8 @@ class AppController(QObject):
 
     def shutdown(self) -> None:
         self._media_running = False
+        if hasattr(self, "_floor_timer"):
+            self._floor_timer.stop()
         unsubscribe_visual_events(self._visual_sub)
         self._visual_overlay.stop()
         self._visual_overlay.close()
