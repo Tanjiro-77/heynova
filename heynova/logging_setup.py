@@ -96,10 +96,17 @@ class RedactingFormatter(logging.Formatter):
 
 
 def default_log_dir() -> Path:
-    """Return `%LOCALAPPDATA%\\HeyNova\\logs` (creating it if absent)."""
+    """Return `%LOCALAPPDATA%\\HeyNova\\logs` (creating it if absent), falling back to tempdir if read-only."""
+    import tempfile
+
     log_dir = get_data_dir() / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    return log_dir
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        return log_dir
+    except OSError:
+        fallback = Path(tempfile.gettempdir()) / "HeyNova" / "logs"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
 
 
 def configure_logging(
@@ -111,10 +118,15 @@ def configure_logging(
 ) -> Path:
     """Configure rotating UTF-8 log files with SecretRedactionFilter."""
     global _CONFIGURED_LOG_DIR
+    import tempfile
 
     with _INIT_LOCK:
         target_dir = Path(log_dir) if log_dir is not None else default_log_dir()
-        target_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            target_dir = Path(tempfile.gettempdir()) / "HeyNova" / "logs"
+            target_dir.mkdir(parents=True, exist_ok=True)
 
         if _CONFIGURED_LOG_DIR is not None and not force:
             return _CONFIGURED_LOG_DIR

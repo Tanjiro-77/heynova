@@ -267,18 +267,18 @@ class FirstContactDialog(QDialog):
         bot.addStretch(1)
 
         self._already_btn = QPushButton("Already have a key? Configure Engine")
-        self._already_btn.setObjectName("HudPillBtn")
+        self._already_btn.setObjectName("HudActionBtn")
         self._already_btn.setStyleSheet("border: none; background: transparent; text-decoration: underline;")
         self._already_btn.clicked.connect(lambda: self._jump_to_stage(2))
         bot.addWidget(self._already_btn)
 
         self._theme_btn = QPushButton(f"🎨  Theme: {self._palette.label}")
-        self._theme_btn.setObjectName("HudPillBtn")
+        self._theme_btn.setObjectName("HudActionBtn")
         self._theme_btn.clicked.connect(self._cycle_theme)
         bot.addWidget(self._theme_btn)
 
         self._music_btn = QPushButton("🔊  Music on")
-        self._music_btn.setObjectName("HudPillBtn")
+        self._music_btn.setObjectName("HudActionBtn")
         self._music_btn.clicked.connect(self._toggle_music)
         bot.addWidget(self._music_btn)
         root_l.addLayout(bot)
@@ -637,7 +637,7 @@ class FirstContactDialog(QDialog):
 
         mid = QHBoxLayout()
         left_arr = QPushButton("‹")
-        left_arr.setObjectName("HudPillBtn")
+        left_arr.setObjectName("HudActionBtn")
         left_arr.setFixedSize(38, 38)
         left_arr.setFont(QFont("Segoe UI", 16))
         left_arr.clicked.connect(lambda: self._step_carousel(-1))
@@ -646,7 +646,7 @@ class FirstContactDialog(QDialog):
         self._hair_carousel.hair_changed.connect(lambda _h: self._update_carousel_caption())
 
         right_arr = QPushButton("›")
-        right_arr.setObjectName("HudPillBtn")
+        right_arr.setObjectName("HudActionBtn")
         right_arr.setFixedSize(38, 38)
         right_arr.setFont(QFont("Segoe UI", 16))
         right_arr.clicked.connect(lambda: self._step_carousel(1))

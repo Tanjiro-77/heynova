@@ -385,7 +385,7 @@ export const FirstContactFlow: React.FC<Props> = ({
                   <input className="ob-line" value={localModel} onChange={(e) => setLocalModel(e.target.value)} style={{ marginTop: 0, fontSize: 12 }} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 14, fontSize: 12 }}>
-                  <button className="hud-pill" onClick={() => void runTestConnection()}>TEST ENGINE</button>
+                  <button className="hud-btn" onClick={() => void runTestConnection()}>TEST ENGINE</button>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <input type="checkbox" checked={voiceOn} onChange={(e) => setVoiceOn(e.target.checked)} /> Voice
                   </label>

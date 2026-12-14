@@ -5,16 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
-
-from heynova.pill import FloatingPill
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 
 def _load_tray_icon(assets_dir: Path) -> QIcon:
-    for name in ("logo.ico", "logo.png"):
+    for name in ("logo.ico", "main_logo.png", "logo.png"):
         candidate = assets_dir / name
         if candidate.exists():
             return QIcon(str(candidate))
+    root_logo = assets_dir.parent / "main_logo.png"
+    if root_logo.exists():
+        return QIcon(str(root_logo))
 
     pixmap = QPixmap(64, 64)
     pixmap.fill(QColor(0, 0, 0, 0))
@@ -29,7 +30,7 @@ def _load_tray_icon(assets_dir: Path) -> QIcon:
 
 def create_tray(
     app: QApplication,
-    pill: FloatingPill,
+    parent_window: QWidget,
     assets_dir: Path,
     on_show=None,
     on_standby=None,
@@ -44,15 +45,15 @@ def create_tray(
     tray = QSystemTrayIcon(_load_tray_icon(assets_dir), app)
     tray.setToolTip("HeyNova (Listening for 'Hey Nova')")
 
-    menu = QMenu(pill)
+    menu = QMenu(parent_window)
     tray._context_menu = menu  # keep explicit Python ref for Qt tray lifetime
     if on_show is not None:
         show_action = QAction("Wake / Show HeyNova", menu)
         show_action.triggered.connect(lambda _=False, cb=on_show: cb())
         menu.addAction(show_action)
     else:
-        toggle_action = QAction("Show / Hide Pill", menu)
-        toggle_action.triggered.connect(lambda: pill.setVisible(not pill.isVisible()))
+        toggle_action = QAction("Show / Hide Cockpit", menu)
+        toggle_action.triggered.connect(lambda: parent_window.setVisible(not parent_window.isVisible()))
         menu.addAction(toggle_action)
 
     if on_standby is not None:

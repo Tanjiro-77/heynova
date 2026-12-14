@@ -126,7 +126,6 @@ class HeyNovaCockpitWindow(QMainWindow):
     open_tour_requested = Signal()
     open_feedback_requested = Signal()
     new_chat_requested = Signal()
-    toggle_pill_requested = Signal()
     overlay_demo_requested = Signal()
     theme_changed = Signal(str)
     thinking_toggled = Signal(bool)
@@ -206,27 +205,21 @@ class HeyNovaCockpitWindow(QMainWindow):
         lay.addSpacing(4)
 
         tour_btn = QPushButton("▶  First Contact")
-        tour_btn.setObjectName("HudPillBtn")
+        tour_btn.setObjectName("HudActionBtn")
         tour_btn.clicked.connect(self.open_tour_requested.emit)
         lay.addWidget(tour_btn)
 
         fb_btn = QPushButton("Feedback")
-        fb_btn.setObjectName("HudPillBtn")
+        fb_btn.setObjectName("HudActionBtn")
         fb_btn.clicked.connect(self.open_feedback_requested.emit)
         lay.addWidget(fb_btn)
-
-        pill_btn = QPushButton("Notch Pill")
-        pill_btn.setObjectName("HudPillBtn")
-        pill_btn.setToolTip("Show or hide the top-center floating Notch Pill")
-        pill_btn.clicked.connect(self.toggle_pill_requested.emit)
-        lay.addWidget(pill_btn)
 
         lay.addStretch(1)
 
         self._theme_btns: dict[str, QPushButton] = {}
         for tid in ("cyan", "emerald", "crimson"):
             b = QPushButton(COCKPIT_THEMES[tid].label)
-            b.setObjectName("HudPillBtn")
+            b.setObjectName("HudActionBtn")
             b.clicked.connect(lambda _c=False, t=tid: self.set_cockpit_theme(t))
             self._theme_btns[tid] = b
             lay.addWidget(b)
@@ -243,7 +236,7 @@ class HeyNovaCockpitWindow(QMainWindow):
             ("✕", "Hide to Tray", self.hide),
         ):
             wb = QPushButton(sym)
-            wb.setObjectName("HudPillBtn")
+            wb.setObjectName("HudActionBtn")
             wb.setFixedSize(28, 24)
             wb.setToolTip(tip)
             wb.clicked.connect(slot)
@@ -296,13 +289,13 @@ class HeyNovaCockpitWindow(QMainWindow):
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
         xray_b = QPushButton("📷")
-        xray_b.setObjectName("HudPillBtn")
+        xray_b.setObjectName("HudActionBtn")
         xray_b.setToolTip("X-Ray Vision Screen Scan")
         xray_b.clicked.connect(self.open_xray_requested.emit)
         btn_row.addWidget(xray_b)
 
         scr_b = QPushButton("🖥")
-        scr_b.setObjectName("HudPillBtn")
+        scr_b.setObjectName("HudActionBtn")
         scr_b.setToolTip("Teach Me Spotlight Coach")
         scr_b.clicked.connect(self.open_teach_requested.emit)
         btn_row.addWidget(scr_b)
@@ -332,10 +325,10 @@ class HeyNovaCockpitWindow(QMainWindow):
         sh.addWidget(self._stream_lbl)
         sh.addStretch(1)
         self._btn_2d = QPushButton("2D")
-        self._btn_2d.setObjectName("HudPillBtn")
+        self._btn_2d.setObjectName("HudActionBtn")
         self._btn_2d.clicked.connect(lambda: self._set_globe_3d(False))
         self._btn_3d = QPushButton("3D")
-        self._btn_3d.setObjectName("HudPillBtn")
+        self._btn_3d.setObjectName("HudActionBtn")
         self._btn_3d.clicked.connect(lambda: self._set_globe_3d(True))
         sh.addWidget(self._btn_2d)
         sh.addWidget(self._btn_3d)
@@ -383,7 +376,7 @@ class HeyNovaCockpitWindow(QMainWindow):
         hh.addWidget(self._hd_hdr)
         hh.addStretch(1)
         ref_b = QPushButton("↻")
-        ref_b.setObjectName("HudPillBtn")
+        ref_b.setObjectName("HudActionBtn")
         ref_b.setFixedSize(26, 22)
         ref_b.clicked.connect(self._refresh_live_data)
         hh.addWidget(ref_b)
@@ -458,7 +451,7 @@ class HeyNovaCockpitWindow(QMainWindow):
 
         orb_top = QHBoxLayout()
         self.thinking_btn = QPushButton("THINKING: OFF")
-        self.thinking_btn.setObjectName("HudPillBtn")
+        self.thinking_btn.setObjectName("HudActionBtn")
         self.thinking_btn.setCheckable(True)
         self.thinking_btn.setChecked(self._thinking)
         self.thinking_btn.clicked.connect(self._on_thinking_clicked)
@@ -510,7 +503,7 @@ class HeyNovaCockpitWindow(QMainWindow):
 
         th.addStretch(1)
         town_ref = QPushButton("↻")
-        town_ref.setObjectName("HudPillBtn")
+        town_ref.setObjectName("HudActionBtn")
         town_ref.setFixedSize(26, 22)
         town_ref.clicked.connect(self._refresh_live_data)
         th.addWidget(town_ref)
@@ -636,7 +629,7 @@ class HeyNovaCockpitWindow(QMainWindow):
             (">_", "Dashboard Hub", self.open_dashboard_requested),
         ):
             ib = QPushButton(sym)
-            ib.setObjectName("HudPillBtn")
+            ib.setObjectName("HudActionBtn")
             ib.setFixedSize(28, 24)
             ib.setToolTip(tip)
             ib.clicked.connect(sig.emit)
@@ -677,7 +670,7 @@ class HeyNovaCockpitWindow(QMainWindow):
         self._note_edit.setPlaceholderText("Quick save note to SQLite...")
         self._note_edit.returnPressed.connect(self._save_quick_note)
         add_note_b = QPushButton("Save")
-        add_note_b.setObjectName("HudPillBtn")
+        add_note_b.setObjectName("HudActionBtn")
         add_note_b.clicked.connect(self._save_quick_note)
         add_note_row.addWidget(self._note_edit, stretch=1)
         add_note_row.addWidget(add_note_b)
@@ -700,21 +693,21 @@ class HeyNovaCockpitWindow(QMainWindow):
         cl.addWidget(self.composer_input, stretch=1)
 
         mic_b = QPushButton("🎙")
-        mic_b.setObjectName("HudPillBtn")
+        mic_b.setObjectName("HudActionBtn")
         mic_b.setFixedSize(30, 28)
         mic_b.setToolTip("Speak command")
         mic_b.clicked.connect(self.voice_requested.emit)
         cl.addWidget(mic_b)
 
         att_b = QPushButton("📎")
-        att_b.setObjectName("HudPillBtn")
+        att_b.setObjectName("HudActionBtn")
         att_b.setFixedSize(30, 28)
         att_b.setToolTip("Open Canvas Studio")
         att_b.clicked.connect(self.open_canvas_requested.emit)
         cl.addWidget(att_b)
 
         send_b = QPushButton("↑")
-        send_b.setObjectName("HudPillBtn")
+        send_b.setObjectName("HudActionBtn")
         send_b.setFixedSize(30, 28)
         send_b.setToolTip("Send command")
         send_b.clicked.connect(self._submit_composer)
@@ -916,6 +909,9 @@ class HeyNovaCockpitWindow(QMainWindow):
     def _scroll_stream_to_bottom(self) -> None:
         sb = self.stream_scroll.verticalScrollBar()
         sb.setValue(sb.maximum())
+
+    def focus_command_input(self) -> None:
+        self.composer_input.setFocus()
 
     def _submit_composer(self) -> None:
         txt = self.composer_input.text().strip()

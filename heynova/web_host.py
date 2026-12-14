@@ -311,7 +311,6 @@ class StonicWebCockpitWindow(QMainWindow):
     open_tour_requested = Signal()
     open_feedback_requested = Signal()
     new_chat_requested = Signal()
-    toggle_pill_requested = Signal()
     overlay_demo_requested = Signal()
     theme_changed = Signal(str)
     thinking_toggled = Signal(bool)
@@ -361,7 +360,6 @@ class StonicWebCockpitWindow(QMainWindow):
             "open_first_contact": self.open_tour_requested,
             "open_feedback": self.open_feedback_requested,
             "new_chat": self.new_chat_requested,
-            "toggle_pill": self.toggle_pill_requested,
             "overlay_demo": self.overlay_demo_requested,
         }
         if action == "submit_command" and payload.get("text"):

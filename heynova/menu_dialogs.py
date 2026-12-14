@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from heynova.commands import APP_MAP, WEB_APPS, _launch_target
 from heynova.config import APP_VERSION, HeyNovaConfig, get_data_dir
-from heynova.setup_wizard import NovaMascotPill
+from heynova.setup_wizard import NovaLogoBadge
 from heynova.storage import LocalStore
 from heynova.theme import InlineToast, apply_dialog_theme, flash_button, make_card
 
@@ -68,7 +68,7 @@ class _BaseMenuDialog(QDialog):
 
         top = QHBoxLayout()
         top.setSpacing(12)
-        self._mascot = NovaMascotPill()
+        self._mascot = NovaLogoBadge(size=52)
         top.addWidget(self._mascot)
         hdr_col = QVBoxLayout()
         hdr_col.setSpacing(2)
@@ -463,13 +463,13 @@ class AppNamesDialog(_BaseMenuDialog):
 
 
 class GuideDialog(_BaseMenuDialog):
-    """Interactive guide for HeyNova shortcuts, notch controls, and welcome tour."""
+    """Interactive guide for HeyNova shortcuts, cockpit controls, and welcome tour."""
 
     def __init__(self, on_run_setup: Callable[[], None], parent=None) -> None:
         super().__init__(
             "HeyNova Guide",
             "HeyNova Quick Guide",
-            "Master voice commands, notch gestures, hotkeys, and Look customization in seconds.",
+            "Master voice commands, Cockpit controls, hotkeys, and local AI in seconds.",
             width=630,
             height=520,
             parent=parent,
@@ -481,7 +481,7 @@ class GuideDialog(_BaseMenuDialog):
             ("Ctrl + Alt + Space", "Ask / Voice Command"),
             ("Ctrl + Alt + D", "Voice Dictate cleanly into active app"),
             ("Ctrl + Alt + W", "AI Write / Rewrite selected text"),
-            ("Ctrl + Alt + K", "Open Spotlight Type Bar inside the Notch"),
+            ("Ctrl + Alt + K", "Focus HeyNova Cockpit Command Bar"),
             ("Ctrl + Alt + V", "Open Clipboard Studio & AI Magic Paste"),
         ):
             r = QHBoxLayout()
@@ -497,13 +497,12 @@ class GuideDialog(_BaseMenuDialog):
             hk_l.addLayout(r)
         self._root.addWidget(hk_card)
 
-        g_card, g_l = make_card("Notch Gestures & Customization")
+        g_card, g_l = make_card("Cockpit Controls & Capabilities")
         for line in (
-            "• Hover the top notch to expand Chameleon quick-action chips, live status & controls",
-            "• Drag any file, PDF, image, or URL onto the Notch to open the Drop Shelf",
-            "• Double-click the notch to open the Spotlight Type Bar; middle-click to Pin open",
-            "• Right-click the notch anytime to open the 16-tile Menu & Look customizer",
-            "• Drag downward to detach as a floating Island; drag to top edge to dock back",
+            "• Click START AI or say 'Hey Nova' to talk with live audio-reactive orb & voice",
+            "• Switch local Ollama models or themes (Cyan / Emerald / Crimson) from the top bar",
+            "• Use Memory, Skills, Soul, Visual Hub & Your World modules on the stage",
+            "• Press Esc anytime to safely stop autonomous screen control",
         ):
             lbl = QLabel(line)
             lbl.setWordWrap(True)
@@ -687,7 +686,7 @@ class ReportProblemDialog(_BaseMenuDialog):
             f"Gemini Keys Configured: {'yes' if bool(cfg.gemini_api_key.strip()) else 'no'} (backups={len(cfg.gemini_fallback_keys)})",
             f"Local Fallback: {cfg.local_auto_fallback} | Local URL: {cfg.llm_base_url}",
             f"STT Mode: {cfg.stt_mode} (auto-fallback={cfg.stt_auto_fallback}) | Language: {cfg.language} | Voice: {cfg.voice_enabled}",
-            f"Wake Word: {cfg.wake_word_enabled} | Shape: {cfg.notch_shape} | Theme: {cfg.ui_theme}",
+            f"Wake Word: {cfg.wake_word_enabled} | Cockpit Theme: {cfg.cockpit_theme} | UI Theme: {cfg.ui_theme}",
             f"DB Path: {store.db_path} (exists={store.db_path.exists()})",
         ]
         self.diag_text = "\n".join(diag_lines)

@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import type { GenderId, HairId, ThemeId } from '../types'
 
 interface Props {
-  mode: 'galaxy' | 'avatar' | 'core_orb'
+  mode: 'galaxy' | 'avatar' | 'core_orb' | 'hologram' | 'earth'
   theme: ThemeId
   gender?: GenderId
   hair?: HairId
@@ -42,7 +42,7 @@ export const HeroStageCanvas: React.FC<Props> = ({
   thinkingRef.current = thinking
   activeRef.current = active
 
-  const useWebGLPoints = mode === 'galaxy' || mode === 'core_orb' || (mode === 'avatar' && gender === 'male')
+  const useWebGLPoints = mode === 'galaxy' || mode === 'core_orb' || mode === 'hologram' || mode === 'earth' || (mode === 'avatar' && gender === 'male')
 
   useEffect(() => {
     if (!useWebGLPoints) return

@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 from heynova.canvas_studio import CanvasStudioDialog
 from heynova.deep_research import ResearchSessionControl, run_deep_research
 from heynova.rag_brain import get_semantic_brain
-from heynova.setup_wizard import NovaMascotPill
+from heynova.setup_wizard import NovaLogoBadge
 from heynova.storage import LocalStore
 from heynova.theme import InlineToast, apply_dialog_theme, flash_button, get_theme_tokens, make_card
 
@@ -85,7 +85,7 @@ class DashboardDialog(QDialog):
         # Header
         top = QHBoxLayout()
         top.setSpacing(12)
-        self._mascot = NovaMascotPill()
+        self._mascot = NovaLogoBadge(size=54)
         top.addWidget(self._mascot)
 
         h_col = QVBoxLayout()

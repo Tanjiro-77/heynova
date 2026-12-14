@@ -34,7 +34,7 @@ from heynova.llm import (
     parse_api_keys,
 )
 from heynova.mcp_client import McpClientManager
-from heynova.setup_wizard import IOSToggle, LiveMicMeter, LocalAIBrainHelper, NovaMascotPill
+from heynova.setup_wizard import IOSToggle, LiveMicMeter, LocalAIBrainHelper, NovaLogoBadge
 from heynova.startup import is_startup_enabled, set_startup_enabled
 from heynova.stt import LocalSTT
 from heynova.theme import (
@@ -83,7 +83,7 @@ class SettingsDialog(QDialog):
     _CATEGORIES = (
         ("Voice & Audio", "🎙"),
         ("AI Brain", "◈"),
-        ("Appearance & Notch", "◐"),
+        ("Appearance & Cockpit", "◐"),
         ("Connectors & Remote", "🔌"),
         ("Shortcuts & Tour", "⌘"),
     )
@@ -107,8 +107,6 @@ class SettingsDialog(QDialog):
         self._pocket_url = pocket_url
         self._initial_theme = cfg.ui_theme
         self._selected_theme = cfg.ui_theme or "system"
-        self._selected_shape = cfg.notch_shape or "notch"
-        self._reset_pos_pending = False
         self._mic_testing = False
 
         self.setWindowTitle("HeyNova Preferences")
@@ -133,17 +131,13 @@ class SettingsDialog(QDialog):
         # Top header
         top = QHBoxLayout()
         top.setSpacing(12)
-        self._mascot = NovaMascotPill(
-            notch_color=cfg.notch_color,
-            eye_color=cfg.eye_color,
-            shape=cfg.notch_shape,
-        )
+        self._mascot = NovaLogoBadge(size=54)
         top.addWidget(self._mascot)
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
         title = QLabel("HeyNova Preferences")
         title.setObjectName("HeaderTitle")
-        subtitle = QLabel("Customize your voice, AI brain, desktop theme, and Dynamic Notch.")
+        subtitle = QLabel("Customize your voice, AI brain, desktop theme, and Cockpit HUD.")
         subtitle.setObjectName("HeaderSub")
         title_col.addWidget(title)
         title_col.addWidget(subtitle)
@@ -494,7 +488,7 @@ class SettingsDialog(QDialog):
         self._ai_helper.test_done.connect(self._on_ai_test_done)
         self._ai_helper.check_specs_async(cfg.llm_base_url)
 
-    # ── Page 2: Appearance & Notch ─────────────────────────────────────────────
+    # ── Page 2: Appearance & Cockpit ──────────────────────────────────────────
 
     def _build_appearance_page(self) -> None:
         cfg = self.cfg
@@ -519,41 +513,17 @@ class SettingsDialog(QDialog):
         t_lay.addLayout(theme_row)
         col.addWidget(theme_card)
 
-        ui_card, ui_form = _make_form_card("Dynamic Notch Appearance", "Right-click the Notch anytime to customize colors, eyes & outfits.")
+        ui_card, ui_form = _make_form_card("Cockpit Behavior", "Customize desktop behavior, reply streaming, and visual guidance.")
 
-        shape_row = QHBoxLayout()
-        shape_row.setSpacing(8)
-        self._shape_btns: dict[str, QPushButton] = {}
-        for sid, slbl in (("notch", "Top Notch"), ("island", "Dynamic Island")):
-            sb = QPushButton(slbl)
-            sb.setCursor(Qt.CursorShape.PointingHandCursor)
-            sb.clicked.connect(lambda _=False, s=sid: self._select_shape(s))
-            self._shape_btns[sid] = sb
-            shape_row.addWidget(sb, stretch=1)
-        ui_form.addRow("Notch Shape:", shape_row)
-
-        op_row = QHBoxLayout()
-        self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
-        self.opacity_slider.setRange(30, 100)
-        self.opacity_slider.setValue(int(cfg.pill_opacity * 100))
-        self.op_val_lbl = QLabel(f"{self.opacity_slider.value()}%")
-        self.op_val_lbl.setMinimumWidth(40)
-        self.opacity_slider.valueChanged.connect(lambda v: self.op_val_lbl.setText(f"{v}%"))
-        op_row.addWidget(self.opacity_slider, stretch=1)
-        op_row.addWidget(self.op_val_lbl)
-        ui_form.addRow("Notch Opacity:", op_row)
-
-        self.idle_tuck_tog = IOSToggle(cfg.idle_tuck_line)
         self.fullscreen_hide_tog = IOSToggle(cfg.hide_in_fullscreen)
         self.streaming_tog = IOSToggle(cfg.streaming_replies)
         self.show_text_replies_tog = IOSToggle(getattr(cfg, "show_text_replies", False))
         self.visual_actions_tog = IOSToggle(cfg.live_visual_actions)
         self.auto_updates_tog = IOSToggle(getattr(cfg, "auto_check_updates", True))
         for label_txt, tog in (
-            ("Auto-tuck into slim top line:", self.idle_tuck_tog),
             ("Step aside in fullscreen apps:", self.fullscreen_hide_tog),
-            ("Show answer text card in Notch:", self.show_text_replies_tog),
-            ("Stream replies live in Notch:", self.streaming_tog),
+            ("Show answer text card in Cockpit:", self.show_text_replies_tog),
+            ("Stream replies live in Cockpit:", self.streaming_tog),
             ("Live Ghost Cursor & typing preview:", self.visual_actions_tog),
             ("Check for updates automatically:", self.auto_updates_tog),
         ):
@@ -561,11 +531,6 @@ class SettingsDialog(QDialog):
             r.addStretch()
             r.addWidget(tog)
             ui_form.addRow(label_txt, r)
-
-        reset_pos_btn = QPushButton("Reset Notch to Top Center")
-        reset_pos_btn.setObjectName("SoftBtn")
-        reset_pos_btn.clicked.connect(self._reset_pos)
-        ui_form.addRow("Position:", reset_pos_btn)
 
         col.addWidget(ui_card)
         col.addStretch(1)
@@ -724,7 +689,7 @@ class SettingsDialog(QDialog):
             (self.cfg.hotkeys.command, "Ask / Voice Command"),
             (self.cfg.hotkeys.dictate, "Dictate cleanly into active app"),
             (self.cfg.hotkeys.write, "AI Write or Rewrite selected text"),
-            (self.cfg.hotkeys.type_bar, "Open Spotlight Type Bar inside the Notch"),
+            (self.cfg.hotkeys.type_bar, "Focus HeyNova Cockpit Command Bar"),
             (self.cfg.hotkeys.magic_paste, "Open Clipboard Studio & Magic Paste"),
             ('"Hey Nova"', "Hands-free wake phrase (when enabled)"),
         ):
@@ -770,10 +735,6 @@ class SettingsDialog(QDialog):
             btn.setObjectName("PrimaryBtn" if mid == self._selected_theme else "SoftBtn")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
-        for sid, btn in self._shape_btns.items():
-            btn.setObjectName("PrimaryBtn" if sid == self._selected_shape else "SoftBtn")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
 
     def _select_theme(self, mode: str) -> None:
         self._selected_theme = mode
@@ -782,11 +743,6 @@ class SettingsDialog(QDialog):
         apply_dialog_theme(self, mode)
         self._refresh_choice_buttons()
         self.toast.show_message(f"Theme preview: {mode.title()}", kind="info")
-
-    def _select_shape(self, shape: str) -> None:
-        self._selected_shape = shape
-        self._mascot.set_look(shape=shape)
-        self._refresh_choice_buttons()
 
     def _toggle_mic_test(self) -> None:
         if self._mic_testing:
@@ -830,10 +786,8 @@ class SettingsDialog(QDialog):
                 if pos >= 0:
                     combo.setCurrentIndex(pos)
             self._selected_theme = self.cfg.ui_theme
-            self._selected_shape = self.cfg.notch_shape
             self._refresh_choice_buttons()
             self.voice_tog.setChecked(self.cfg.voice_enabled)
-            self.idle_tuck_tog.setChecked(self.cfg.idle_tuck_line)
             self.fullscreen_hide_tog.setChecked(self.cfg.hide_in_fullscreen)
             self.gemini_key_edit.setText(self.cfg.gemini_api_key)
             self.backup_keys_edit.setText(", ".join(self.cfg.gemini_fallback_keys))
@@ -844,10 +798,6 @@ class SettingsDialog(QDialog):
             self.stt_fallback_tog.setChecked(self.cfg.stt_auto_fallback)
             self.wake_tog.setChecked(self.cfg.wake_word_enabled)
             self.startup_tog.setChecked(is_startup_enabled())
-
-    def _reset_pos(self) -> None:
-        self._reset_pos_pending = True
-        self.toast.show_message("Position will reset on Save", kind="info")
 
     def _on_specs_ready(self, rec: dict) -> None:
         self.hw_info_lbl.setText(str(rec.get("headline") or ""))
@@ -970,11 +920,7 @@ class SettingsDialog(QDialog):
                 self.local_model_combo.setCurrentText("qwen2.5:1.5b")
 
     def _save(self) -> None:
-        if self._reset_pos_pending:
-            self.cfg.pill_x = None
-            self.cfg.pill_y = None
         self.cfg.ui_theme = self._selected_theme
-        self.cfg.notch_shape = self._selected_shape
         self.cfg.mic_device = self.mic_combo.currentData()
         self.cfg.dictation_mode = str(self.dict_combo.currentData())
         self.cfg.user_title = str(self.title_combo.currentData() or "")
@@ -982,8 +928,6 @@ class SettingsDialog(QDialog):
         self.cfg.voice_enabled = self.voice_tog.isChecked()
         self.cfg.wake_word_enabled = self.wake_tog.isChecked()
         self.cfg.auto_follow_up = self.followup_tog.isChecked()
-        self.cfg.pill_opacity = self.opacity_slider.value() / 100.0
-        self.cfg.idle_tuck_line = self.idle_tuck_tog.isChecked()
         self.cfg.hide_in_fullscreen = self.fullscreen_hide_tog.isChecked()
         self.cfg.streaming_replies = self.streaming_tog.isChecked()
         self.cfg.show_text_replies = self.show_text_replies_tog.isChecked()
@@ -1054,7 +998,7 @@ class SystemCheckDialog(QDialog):
 
         top = QHBoxLayout()
         top.setSpacing(12)
-        self._mascot = NovaMascotPill()
+        self._mascot = NovaLogoBadge(size=54)
         top.addWidget(self._mascot)
         h_col = QVBoxLayout()
         h_col.setSpacing(2)

@@ -51,7 +51,6 @@ from heynova.menu_dialogs import (
 )
 from heynova.music_player import InAppMusicPlayer
 from heynova.overlay import DesktopShell
-from heynova.pill import FloatingPill
 from heynova.pocket_remote import PocketRemoteServer
 from heynova.settings_ui import SettingsDialog, SystemCheckDialog
 from heynova.setup_wizard import SetupWizardDialog
@@ -239,52 +238,17 @@ class AppController(QObject):
         if hasattr(self.router, "agent") and self.router.agent:
             self.router.agent._floor = self._floor
 
-        if self.cfg.pill_y is not None and self.cfg.pill_y <= 40:
-            self.cfg.pill_x = None
-            self.cfg.pill_y = None
-            self.cfg.save()
-
-        pos = (
-            (self.cfg.pill_x, self.cfg.pill_y)
-            if self.cfg.pill_x is not None and self.cfg.pill_y is not None
-            else None
-        )
-        self.pill = FloatingPill(
-            opacity=self.cfg.pill_opacity,
-            pos=pos,
-            idle_tuck=self.cfg.idle_tuck_line,
-            show_text_replies=self.cfg.show_text_replies,
-            look={
-                "notch_shape": self.cfg.notch_shape,
-                "notch_color": self.cfg.notch_color,
-                "eye_color": self.cfg.eye_color,
-                "notch_outfit": self.cfg.notch_outfit,
-                "seasonal_looks": "on" if self.cfg.seasonal_looks else "off",
-                "song_bar_style": self.cfg.song_bar_style,
-                "in_bar_style": self.cfg.in_bar_style,
-                "behind_music": self.cfg.behind_music,
-            },
-        )
-        self.pill.set_language_badge(self.cfg.language)
         self.cockpit = create_cockpit_window(self.cfg, self.store)
 
         self.status_signal.connect(self._on_status_signal)
         self.status_signal.connect(self.cockpit.set_status)
-        self.level_signal.connect(self.pill.set_audio_level)
         self.level_signal.connect(self.cockpit.set_audio_level)
-        self.reply_signal.connect(self.pill.show_reply)
         self.reply_signal.connect(self.cockpit.show_reply)
         self.wake_signal.connect(self._on_wake_triggered)
-        self.media_signal.connect(self.pill.update_media)
         self.media_signal.connect(self.cockpit.update_media)
-        self.hud_signal.connect(self.pill.show_hud)
         self.teleprompter_signal.connect(self._handle_teleprompter)
         self.confirm_signal.connect(self._show_confirm_dialog)
         self.speaking_signal.connect(self._on_speaking_changed)
-        self.focus_signal.connect(
-            lambda mins, lbl: self.pill.start_focus_timer(mins, lbl) if mins > 0 else self.pill.stop_focus_timer()
-        )
-        self.stopwatch_signal.connect(lambda start: self.pill.start_stopwatch() if start else self.pill.stop_stopwatch())
         self._highlight_ring = HighlightRingOverlay()
         self._visual_overlay = VisualActionOverlay()
         self._shell: DesktopShell | None = (
@@ -317,19 +281,12 @@ class AppController(QObject):
         subscribe_visual_events(self._visual_sub)
         self.visual_event_signal.connect(self._on_visual_event)
         self.highlight_signal.connect(self._highlight_ring.show_target)
-        self.heart_eyes_signal.connect(self.pill.trigger_heart_eyes)
-        self.emote_signal.connect(self.pill.trigger_emotion)
         self.cu_step_signal.connect(self._on_cu_step)
-        self.meeting_signal.connect(self.pill.show_meeting_copilot)
-        self.context_signal.connect(self.pill.set_foreground_context)
         self.context_signal.connect(self.cockpit.set_foreground_context)
-        self.pocket_clip_signal.connect(lambda txt: (self.app.clipboard().setText(txt), self.pill.show_reply("Beamed from Phone to PC Clipboard!", duration_ms=4000)))
+        self.pocket_clip_signal.connect(lambda txt: (self.app.clipboard().setText(txt), self.cockpit.show_reply("Beamed from Phone to PC Clipboard!")))
         self.pocket_cmd_signal.connect(self._on_text_command)
-        self.stream_start_signal.connect(self.pill.stream_reply_start)
         self.stream_start_signal.connect(self.cockpit.stream_reply_start)
-        self.stream_chunk_signal.connect(self.pill.stream_reply_chunk)
         self.stream_chunk_signal.connect(self.cockpit.stream_reply_chunk)
-        self.stream_end_signal.connect(self.pill.stream_reply_finish)
         self.stream_end_signal.connect(lambda _ms: self.cockpit.stream_reply_finish())
 
         self.cockpit.command_submitted.connect(self._on_text_command)
@@ -350,7 +307,6 @@ class AppController(QObject):
         self.cockpit.open_tour_requested.connect(self.open_setup_tour)
         self.cockpit.open_feedback_requested.connect(self.open_report)
         self.cockpit.new_chat_requested.connect(self.start_new_chat)
-        self.cockpit.toggle_pill_requested.connect(self._toggle_floating_pill)
         self.cockpit.overlay_demo_requested.connect(self._preview_desktop_shell)
         self.cockpit.theme_changed.connect(self._on_cockpit_theme_changed)
         self.cockpit.thinking_toggled.connect(self._on_cockpit_thinking_toggled)
@@ -359,43 +315,13 @@ class AppController(QObject):
 
         self.app.clipboard().dataChanged.connect(self._on_clipboard_changed)
 
-        self.pill.mode_requested.connect(self.toggle_mode)
-        self.pill.text_command_submitted.connect(self._on_text_command)
-        self.pill.dashboard_requested.connect(self.open_dashboard)
-        self.pill.history_requested.connect(lambda: self.open_dashboard(initial_tab=4))
-        self.pill.new_chat_requested.connect(self.start_new_chat)
-        self.pill.capabilities_requested.connect(self.open_capabilities)
-        self.pill.sites_requested.connect(self.open_sites)
-        self.pill.apps_requested.connect(self.open_apps)
-        self.pill.guide_requested.connect(self.open_guide)
-        self.pill.privacy_requested.connect(self.open_privacy)
-        self.pill.report_requested.connect(self.open_report)
-        self.pill.settings_requested.connect(self.open_settings)
-        self.pill.system_check_requested.connect(self.open_system_check)
-        self.pill.exit_requested.connect(lambda: self.enter_standby(say_goodbye=True))
-        self.pill.teleprompter_requested.connect(lambda: self._handle_teleprompter(True))
-        self.pill.canvas_requested.connect(self.open_canvas)
-        self.pill.xray_requested.connect(lambda: self.open_xray_hud(""))
-        self.pill.jarvis_call_requested.connect(lambda: self._toggle_jarvis_call(None))
-        self.pill.teach_me_requested.connect(self._prompt_teach_me)
-        self.pill.clipboard_requested.connect(self._open_clipboard_studio)
-        self.pill.meeting_requested.connect(self._toggle_meeting_copilot)
-        self.pill.pocket_requested.connect(self._toggle_pocket_remote)
-        self.pill.drop_action_requested.connect(self._handle_drop_action)
-        self.pill.magic_paste_requested.connect(self._handle_magic_paste)
-        self.pill.abort_computer_use_requested.connect(self._abort_computer_use)
-        self.pill.focus_finished.connect(self._on_focus_finished)
-        self.pill.media_action_requested.connect(self._handle_media_action)
-        self.pill.position_changed.connect(self._save_position)
-        self.pill.look_changed.connect(self._on_look_changed)
-
         self.tray = create_tray(
             self.app,
-            self.pill,
+            self.cockpit,
             ASSETS_DIR,
             on_show=self.wake_from_standby,
             on_standby=lambda: self.enter_standby(say_goodbye=True),
-            on_type_command=self.pill.toggle_text_bar,
+            on_type_command=self._focus_cockpit_input,
             on_dashboard=self.open_dashboard,
             on_settings=self.open_settings,
             on_system_check=self.open_system_check,
@@ -449,10 +375,8 @@ class AppController(QObject):
 
         if self._quiet_launch and not self._first_launch:
             self._standby = True
-            self.pill.hide()
             self.cockpit.hide()
         else:
-            self.pill.show()
             if self.cfg.show_cockpit_on_launch:
                 self.cockpit.show()
         if self._shell is not None:
@@ -466,12 +390,19 @@ class AppController(QObject):
     def _show_first_launch_welcome(self) -> None:
         title = " Sir" if self.cfg.user_title == "sir" else (" Ma'am" if self.cfg.user_title == "maam" else "")
         wake_tip = 'say "Hey Nova"' if self.cfg.wake_word_enabled else "press Ctrl+Alt+Space"
-        self.pill.show_reply(
-            f"Welcome{title}! HeyNova is docked at the top — {wake_tip} or hover here anytime.",
-            duration_ms=7500,
+        self.cockpit.show_reply(
+            f"Welcome{title}! HeyNova is online — {wake_tip} or type below anytime.",
         )
         if self.cfg.voice_enabled:
-            self.voice.speak_text(f"Welcome{title}. HeyNova is ready at the top of your screen.")
+            self.voice.speak_text(f"Welcome{title}. HeyNova is online and ready.")
+
+    def _focus_cockpit_input(self) -> None:
+        self._standby = False
+        self.cockpit.showNormal()
+        self.cockpit.raise_()
+        self.cockpit.activateWindow()
+        if hasattr(self.cockpit, "focus_command_input"):
+            self.cockpit.focus_command_input()
 
     def _on_hotkey(self, action: str) -> None:
         self._standby = False
@@ -480,10 +411,8 @@ class AppController(QObject):
         if not self.cfg.wake_word_enabled:
             self._wake_listener.stop()
         self._hidden_for_fullscreen = False
-        self.pill.show()
-        self.pill.raise_()
         if action == "type_bar":
-            self.pill.toggle_text_bar()
+            self._focus_cockpit_input()
         elif action == "magic_paste":
             self._open_clipboard_studio()
         elif action == "xray_hud":
@@ -536,20 +465,16 @@ class AppController(QObject):
             self._wake_listener.pause(False)
 
     def _on_status_signal(self, mode: str, text: str, badge_state: str) -> None:
-        if badge_state == "idle" and (self._speaking or not self.voice._queue.empty()):
-            self.pill.set_status("idle", "HeyNova", "speaking")
-        else:
-            self.pill.set_status(mode, text, badge_state)
-            if badge_state == "idle":
-                QTimer.singleShot(250, self._maybe_resume_wake)
+        if badge_state == "idle" and not (self._speaking or not self.voice._queue.empty()):
+            QTimer.singleShot(250, self._maybe_resume_wake)
 
     def _on_speaking_changed(self, active: bool) -> None:
         self._speaking = bool(active)
         if active:
             self._wake_listener.pause(True)
-            self.pill.set_status("idle", "HeyNova", "speaking")
+            self.cockpit.set_status("idle", "HeyNova", "speaking")
         elif not self._busy and self.voice._queue.empty():
-            self.pill.set_status("idle", "HeyNova", "idle")
+            self.cockpit.set_status("idle", "HeyNova", "idle")
             QTimer.singleShot(260, self._maybe_resume_wake)
             if self.cfg.auto_follow_up and not self._standby:
                 QTimer.singleShot(300, self.followup_signal.emit)
@@ -562,7 +487,7 @@ class AppController(QObject):
 
     def _show_confirm_dialog(self, title: str, message: str, result_box: dict) -> None:
         ans = QMessageBox.question(
-            self.pill,
+            self.cockpit,
             title,
             message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -576,7 +501,7 @@ class AppController(QObject):
             text = self.app.clipboard().text().strip()
             if not text:
                 entered, ok = QInputDialog.getMultiLineText(
-                    self.pill,
+                    self.cockpit,
                     "Teleprompter Script",
                     "Paste or type the script you want on your private Teleprompter:",
                     "",
@@ -584,9 +509,7 @@ class AppController(QObject):
                 if not ok or not entered.strip():
                     return
                 text = entered.strip()
-            self.pill.start_teleprompter(text)
-        else:
-            self.pill.stop_teleprompter()
+            self.cockpit.show_reply(f"Teleprompter Script:\n{text}")
 
     def _handle_media_action(self, action: str) -> None:
         if self.music_player.is_active():
@@ -665,30 +588,18 @@ class AppController(QObject):
         ):
             self.stt.load()
 
-    def _save_position(self, x: int, y: int) -> None:
-        if x < 0 or y < 0:
-            self.cfg.pill_x = None
-            self.cfg.pill_y = None
-        else:
-            self.cfg.pill_x = x
-            self.cfg.pill_y = y
-        self.cfg.save()
-
     def _check_floor_due(self) -> None:
         """Periodic check for proactive floor nudging (every 2s)."""
         if hasattr(self, "_floor") and self._floor:
             busy = self._busy or self._speaking or (hasattr(self, "voice") and self.voice and self.voice._queue and not self.voice._queue.empty())
             action = self._floor.due(busy=busy)
             if action:
-                # Proactive nudge triggered — floor.hooks.speak will handle TTS
                 app_log().info(f"[floor] proactive nudge: {action}")
-                # The floor's speak hook already queues TTS, just log it
-                pass
 
     def _check_reminders(self) -> None:
         for rem in self.store.pop_due_reminders():
             self.voice.play_clip("timer_up")
-            self.pill.show_reply(f"Reminder: {rem.text}", duration_ms=10000)
+            self.cockpit.show_reply(f"Reminder: {rem.text}")
 
         # Native battery charger plug/unplug HUD notification (zero CPU overhead)
         bat = pc_tools.get_battery_status()
@@ -696,34 +607,16 @@ class AppController(QObject):
             plugged = bool(bat["ac_plugged"])
             pct = int(bat["percent"])
             if self._last_ac_plugged is not None and plugged != self._last_ac_plugged:
-                self.pill.show_hud(
-                    "power",
-                    f"{'Charging' if plugged else 'On battery'} • {pct}%",
-                    pct / 100.0,
-                )
+                self.cockpit.show_reply(f"{'Charging' if plugged else 'On battery'} • {pct}%")
             self._last_ac_plugged = plugged
-
-        # Auto step aside during fullscreen games/videos/slideshows (unless sleeping in standby)
-        if not self._standby:
-            if self.cfg.hide_in_fullscreen:
-                fs = pc_tools.is_fullscreen_app_active()
-                if fs and not self._hidden_for_fullscreen and not self._busy and not self.pill._any_card_open():
-                    self._hidden_for_fullscreen = True
-                    self.pill.hide()
-                elif not fs and self._hidden_for_fullscreen:
-                    self._hidden_for_fullscreen = False
-                    self.pill.show()
-            elif self._hidden_for_fullscreen:
-                self._hidden_for_fullscreen = False
-                self.pill.show()
 
         if self._wake_listener._paused.is_set():
             self._maybe_resume_wake()
 
         # Chameleon foreground context update
         try:
-            pill_hwnd = int(self.pill.winId())
-            fg = capture_foreground_target(exclude_hwnds={pill_hwnd})
+            cockpit_hwnd = int(self.cockpit.winId())
+            fg = capture_foreground_target(exclude_hwnds={cockpit_hwnd})
             title = (fg.title if fg else "").strip()
             low_t = title.lower()
             if any(k in low_t for k in ("visual studio code", "vscode", "cursor", "windsurf", "pycharm", "powershell", "terminal", "cmd")):
@@ -758,18 +651,21 @@ class AppController(QObject):
         self.pocket_cmd_signal.emit(cmd)
 
     def _open_clipboard_studio(self) -> None:
-        pill_hwnd = int(self.pill.winId())
-        self._magic_target = capture_foreground_target(exclude_hwnds={pill_hwnd})
+        cockpit_hwnd = int(self.cockpit.winId())
+        self._magic_target = capture_foreground_target(exclude_hwnds={cockpit_hwnd})
         entries = self.store.list_clipboard_history(5)
-        self.pill.show_clipboard_studio(entries)
+        if entries:
+            self._handle_magic_paste("polish", entries[0].text)
+        else:
+            self.cockpit.show_reply("Clipboard is empty.")
 
     def _handle_magic_paste(self, mode: str, text: str) -> None:
         if not text.strip():
-            self.pill.show_reply("Clipboard is empty.", duration_ms=3500)
+            self.cockpit.show_reply("Clipboard is empty.")
             return
         if self._magic_target is None:
-            pill_hwnd = int(self.pill.winId())
-            self._magic_target = capture_foreground_target(exclude_hwnds={pill_hwnd})
+            cockpit_hwnd = int(self.cockpit.winId())
+            self._magic_target = capture_foreground_target(exclude_hwnds={cockpit_hwnd})
 
         if mode == "raw":
             insert_text_safely(self._magic_target, text)
@@ -802,13 +698,13 @@ class AppController(QObject):
     def _handle_drop_action(self, action: str, item_val: str) -> None:
         p = Path(item_val)
         is_file = p.exists()
-        all_paths = list(self.pill._dropped_paths or ([item_val] if is_file else []))
+        all_paths = [item_val] if is_file else []
         if action == "open" and is_file:
             os.startfile(str(p))  # noqa: S606
             return
         if action == "save_note":
             self.store.add_note(item_val)
-            self.pill.show_reply("Saved dropped item to Notes!", duration_ms=4000)
+            self.cockpit.show_reply("Saved dropped item to Notes!")
             return
         if action == "canvas":
             txt = ""
@@ -825,7 +721,7 @@ class AppController(QObject):
                 initial_title=p.name if is_file else "Dropped Canvas",
                 initial_content=txt,
                 project_id=self.cfg.active_project_id,
-                parent=self.pill,
+                parent=self.cockpit,
             )
             dlg.exec()
             return
@@ -837,7 +733,7 @@ class AppController(QObject):
                 imgs = [str(f) for f in sorted(p.iterdir()) if f.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}]
             if imgs:
                 res_pdf = apex_tools.images_to_pdf(image_paths=imgs, open_after=True)
-                self.pill.show_reply(f"Created PDF from {len(imgs)} image(s): {res_pdf.get('path', '')}")
+                self.cockpit.show_reply(f"Created PDF from {len(imgs)} image(s): {res_pdf.get('path', '')}")
                 return
         if action == "organize_folder" and p.is_dir():
             self._on_text_command(f"organize folder '{item_val}'")
@@ -908,13 +804,13 @@ class AppController(QObject):
     def _toggle_pocket_remote(self) -> None:
         if self.pocket_remote.is_running:
             self._handle_pocket_cb("stop")
-            self.pill.show_reply("Pocket Remote stopped.", duration_ms=4000)
+            self.cockpit.show_reply("Pocket Remote stopped.")
         else:
             res = self._handle_pocket_cb("start")
             if res.get("ok"):
-                self.pill.show_reply(f"Pocket Remote: {res.get('url')}\nPIN: {res.get('pin')}", duration_ms=10000)
+                self.cockpit.show_reply(f"Pocket Remote: {res.get('url')}\nPIN: {res.get('pin')}")
             else:
-                self.pill.show_reply(str(res.get("error") or "Failed to start Pocket Remote."))
+                self.cockpit.show_reply(str(res.get("error") or "Failed to start Pocket Remote."))
 
     def _handle_pocket_action(self, action: str) -> None:
         from heynova.win_target import VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP
@@ -974,7 +870,6 @@ class AppController(QObject):
         self.cfg.language = code
         self.stt.language = code
         self.voice.language = code
-        self.pill.set_language_badge(code)
         self.cfg.save()
 
     def wake_from_standby(self) -> None:
@@ -982,15 +877,9 @@ class AppController(QObject):
         if not self.cfg.wake_word_enabled:
             self._wake_listener.stop()
         self._hidden_for_fullscreen = False
-        self.pill._startup_peek = True
-        self.pill._startup_peek_timer.start(2800)
-        self.pill._sync_notch_layout(animate=True)
-        self.pill.showNormal()
-        self.pill.raise_()
-        self.pill._ensure_topmost()
-        if self.cfg.show_cockpit_on_launch:
-            self.cockpit.showNormal()
-            self.cockpit.raise_()
+        self.cockpit.showNormal()
+        self.cockpit.raise_()
+        self.cockpit.activateWindow()
 
     def enter_standby(self, say_goodbye: bool = True) -> None:
         self._standby = True
@@ -1000,10 +889,6 @@ class AppController(QObject):
             self._recorder.stop()
         mega_tools.stop_ambient_sound()
         self.music_player.stop()
-        self.pill._close_menu_panel()
-        self.pill.hide_reply()
-        self.pill.text_bar_card.setVisible(False)
-        self.pill.hide()
         self.cockpit.hide()
         if say_goodbye:
             self.voice.stop_speaking()
@@ -1046,10 +931,9 @@ class AppController(QObject):
             return
 
         self._standby = False
-        pill_hwnd = int(self.pill.winId())
-        target = capture_foreground_target(exclude_hwnds={pill_hwnd})
+        cockpit_hwnd = int(self.cockpit.winId())
+        target = capture_foreground_target(exclude_hwnds={cockpit_hwnd})
         self._hidden_for_fullscreen = False
-        self.pill.show()
         self._busy = True
         self._wake_listener.pause(True)
         self.voice.stop_speaking()
@@ -1148,7 +1032,7 @@ class AppController(QObject):
 
     def _on_focus_finished(self, label: str) -> None:
         self.voice.play_clip("timer_up")
-        self.pill.show_reply(f"{label} timer finished!", duration_ms=10000)
+        self.cockpit.show_reply(f"{label} timer finished!")
 
     def _handle_dictate(self, transcript: str, target: TargetWindow | None) -> None:
         self.status_signal.emit("dictate", "Formatting...", "thinking")
@@ -1196,22 +1080,10 @@ class AppController(QObject):
             self.voice.play_cue("cannot")
             self.reply_signal.emit(msg)
 
-    def _on_look_changed(self, look: dict[str, str]) -> None:
-        self.cfg.notch_shape = look.get("notch_shape", self.cfg.notch_shape)
-        self.cfg.notch_color = look.get("notch_color", self.cfg.notch_color)
-        self.cfg.eye_color = look.get("eye_color", self.cfg.eye_color)
-        self.cfg.notch_outfit = look.get("notch_outfit", self.cfg.notch_outfit)
-        if "seasonal_looks" in look:
-            self.cfg.seasonal_looks = look["seasonal_looks"] != "off"
-        self.cfg.song_bar_style = look.get("song_bar_style", self.cfg.song_bar_style)
-        self.cfg.in_bar_style = look.get("in_bar_style", self.cfg.in_bar_style)
-        self.cfg.behind_music = look.get("behind_music", self.cfg.behind_music)
-        self.cfg.save()
-
     def open_dashboard(self, initial_tab: int = 0) -> None:
         dlg = DashboardDialog(
             self.store,
-            parent=self.pill,
+            parent=self.cockpit,
             initial_tab=initial_tab,
             cfg=self.cfg,
             llm=self.llm,
@@ -1223,7 +1095,7 @@ class AppController(QObject):
             self.store,
             llm=self.llm,
             project_id=self.cfg.active_project_id,
-            parent=self.pill,
+            parent=self.cockpit,
         )
         dlg.exec()
 
@@ -1238,7 +1110,7 @@ class AppController(QObject):
 
     def _prompt_teach_me(self) -> None:
         goal, ok = QInputDialog.getText(
-            self.pill,
+            self.cockpit,
             "Teach Me Spotlight Coach",
             "What do you want Nova to guide you through on screen?\n(e.g. 'Export as PDF', 'Create a pivot table', 'Open Developer Settings')",
         )
@@ -1266,55 +1138,42 @@ class AppController(QObject):
 
     def start_new_chat(self) -> None:
         self.router.clear_chat_context()
-        self.pill.hide_reply()
-        if not self.pill.text_bar_card.isVisible():
-            self.pill.toggle_text_bar()
-        else:
-            self.pill.activateWindow()
-            self.pill.text_input.setFocus()
+        self._focus_cockpit_input()
 
     def open_capabilities(self) -> None:
-        dlg = WhatNovaCanDoDialog(self._on_text_command, parent=self.pill)
+        dlg = WhatNovaCanDoDialog(self._on_text_command, parent=self.cockpit)
         dlg.exec()
 
     def open_sites(self) -> None:
-        dlg = YourSitesDialog(self.store, parent=self.pill)
+        dlg = YourSitesDialog(self.store, parent=self.cockpit)
         dlg.exec()
 
     def open_apps(self) -> None:
-        dlg = AppNamesDialog(self.store, parent=self.pill)
+        dlg = AppNamesDialog(self.store, parent=self.cockpit)
         dlg.exec()
 
     def open_guide(self) -> None:
-        dlg = GuideDialog(self.open_setup_tour, parent=self.pill)
+        dlg = GuideDialog(self.open_setup_tour, parent=self.cockpit)
         dlg.exec()
 
     def open_setup_tour(self) -> None:
-        wiz = create_first_contact_dialog(self.cfg, parent=self.pill)
+        wiz = create_first_contact_dialog(self.cfg, parent=self.cockpit)
         if wiz.exec() == wiz.DialogCode.Accepted:
             self._apply_settings()
 
     def open_privacy(self) -> None:
-        dlg = PrivacyDialog(self.store, on_cleared=self.router.clear_chat_context, parent=self.pill)
+        dlg = PrivacyDialog(self.store, on_cleared=self.router.clear_chat_context, parent=self.cockpit)
         dlg.exec()
 
     def open_report(self) -> None:
-        dlg = ReportProblemDialog(self.cfg, self.store, on_system_check=self.open_system_check, parent=self.pill)
+        dlg = ReportProblemDialog(self.cfg, self.store, on_system_check=self.open_system_check, parent=self.cockpit)
         dlg.exec()
 
     def _on_cu_step(self, step: int, total: int, label: str) -> None:
         self._shell_step = int(step or 0)
         self._shell_max_steps = int(total or 0)
         self._shell_task = str(label or "")
-        self.pill.set_computer_use_step(step, total, label)
         self.cockpit.append_tool_step(step, total, label)
-
-    def _toggle_floating_pill(self) -> None:
-        if self.pill.isVisible():
-            self.pill.hide()
-        else:
-            self.pill.show()
-            self.pill.raise_()
 
     def _on_cockpit_theme_changed(self, theme_id: str) -> None:
         self.cfg.cockpit_theme = theme_id
@@ -1444,7 +1303,7 @@ class AppController(QObject):
             pocket_cb=self._handle_pocket_cb,
             pocket_running=self.pocket_remote.is_running,
             pocket_url=self.pocket_remote.url if self.pocket_remote.is_running else "",
-            parent=self.pill,
+            parent=self.cockpit,
         )
         dlg.exec()
 
@@ -1457,24 +1316,6 @@ class AppController(QObject):
         self.voice.avatar_gender = self.cfg.avatar_gender
         self.voice.avatar_persona = self.cfg.avatar_persona
         self.stt.language = self.cfg.language
-        self.pill.set_language_badge(self.cfg.language)
-        self.pill.set_pill_opacity(self.cfg.pill_opacity)
-        self.pill.set_show_text_replies(self.cfg.show_text_replies)
-        self.pill.set_idle_tuck(self.cfg.idle_tuck_line)
-        self.pill.apply_look(
-            {
-                "notch_shape": self.cfg.notch_shape,
-                "notch_color": self.cfg.notch_color,
-                "eye_color": self.cfg.eye_color,
-                "notch_outfit": self.cfg.notch_outfit,
-                "seasonal_looks": "on" if self.cfg.seasonal_looks else "off",
-                "song_bar_style": self.cfg.song_bar_style,
-                "in_bar_style": self.cfg.in_bar_style,
-                "behind_music": self.cfg.behind_music,
-            }
-        )
-        if self.cfg.pill_x is None or self.cfg.pill_y is None:
-            self.pill.center_top()
         self.llm.base_url = self.cfg.llm_base_url.rstrip("/")
         self.llm.model = self.cfg.llm_model
         self.llm.provider = self.cfg.ai_provider
@@ -1527,7 +1368,7 @@ class AppController(QObject):
             self.cockpit.sync_from_config()
 
     def open_system_check(self) -> None:
-        dlg = SystemCheckDialog(self.voice, self.stt, self.llm, self.hotkeys, parent=self.pill)
+        dlg = SystemCheckDialog(self.voice, self.stt, self.llm, self.hotkeys, parent=self.cockpit)
         dlg.exec()
 
     def open_update_check(self, silent: bool = False) -> None:
@@ -1543,12 +1384,12 @@ class AppController(QObject):
     def _on_update_result(self, res, show_when_latest: bool) -> None:
         if not res.ok:
             if show_when_latest:
-                QMessageBox.warning(self.pill, "Update Check Failed", f"Could not check GitHub Releases:\n{res.error}")
+                QMessageBox.warning(self.cockpit, "Update Check Failed", f"Could not check GitHub Releases:\n{res.error}")
             return
         if res.has_update:
-            UpdateDialog(res, parent=self.pill).exec()
+            UpdateDialog(res, parent=self.cockpit).exec()
         elif show_when_latest:
-            QMessageBox.information(self.pill, "HeyNova is Up to Date", f"You are running the latest version (v{res.current_version}).")
+            QMessageBox.information(self.cockpit, "HeyNova is Up to Date", f"You are running the latest version (v{res.current_version}).")
 
     def shutdown(self) -> None:
         self._media_running = False

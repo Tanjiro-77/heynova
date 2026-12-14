@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from heynova.audio import list_input_devices
-from heynova.config import APP_VERSION, DOCS_DIR, SUPPORTED_LANGUAGES, HeyNovaConfig
+from heynova.config import APP_VERSION, ASSETS_DIR, DOCS_DIR, SUPPORTED_LANGUAGES, HeyNovaConfig
 from heynova.llm import (
     LocalLLM,
     detect_local_ai_summary,
@@ -48,19 +48,6 @@ from heynova.llm import (
 )
 from heynova.startup import is_startup_enabled, register_start_menu_shortcut, set_startup_enabled
 from heynova.theme import apply_app_theme, apply_rounded_window, get_theme_tokens, is_dark_theme
-
-_NOTCH_COLORS = (
-    "#000000",
-    "#1C1F26",
-    "#111C2D",
-    "#1D162B",
-    "#0E221A",
-    "#291320",
-    "#181533",
-    "#241814",
-    "#23121E",
-)
-_EYE_COLORS = ("#FFFFFF", "#7DD3FC", "#86EFAC", "#FDE68A", "#F9A8D4")
 
 
 class LocalAIBrainHelper(QObject):
@@ -312,147 +299,43 @@ class AnimatedDotsBar(QWidget):
             x += w + gap
 
 
-class NovaMascotPill(QWidget):
-    """Floating obsidian Nova pill mascot with cursor-tracking eyes, expressive mouth & look theming."""
+class NovaLogoBadge(QWidget):
+    """Official HeyNova main_logo.png emblem badge for dialog headers."""
 
-    def __init__(
-        self,
-        happy: bool = False,
-        sleepy: bool = False,
-        notch_color: str = "#090A0F",
-        eye_color: str = "#FFFFFF",
-        shape: str = "island",
-    ) -> None:
-        super().__init__()
-        self.setFixedSize(164, 72)
-        self.happy = happy
-        self.sleepy = sleepy
-        self.speaking_demo = False
-        self.notch_color = notch_color
-        self.eye_color = eye_color
-        self.shape = shape
-        self._phase = 0.0
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start(16)
-
-    def set_look(self, *, notch_color: str | None = None, eye_color: str | None = None, shape: str | None = None) -> None:
-        if notch_color is not None:
-            self.notch_color = notch_color
-        if eye_color is not None:
-            self.eye_color = eye_color
-        if shape is not None:
-            self.shape = shape
-        self.update()
+    def __init__(self, size: int = 56, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._size = max(32, int(size))
+        self.setFixedSize(self._size + 8, self._size + 8)
+        self._pixmap: QPixmap | None = None
+        for cand in (ASSETS_DIR / "main_logo.png", ASSETS_DIR.parent / "main_logo.png", ASSETS_DIR / "logo.png"):
+            if cand.exists():
+                px = QPixmap(str(cand))
+                if not px.isNull():
+                    self._pixmap = px
+                    break
 
     def stop_anim(self) -> None:
-        self._timer.stop()
-
-    def _tick(self) -> None:
-        self._phase = (self._phase + 0.055) % (math.tau * 8)
-        self.update()
+        return None
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         cx = self.width() / 2.0
-        cy = self.height() / 2.0 + math.sin(self._phase * 1.25) * 2.4
-        pill_rect = QRectF(cx - 48, cy - 23, 96, 46)
-        radius = 16.0 if self.shape == "notch" else 23.0
-
-        p.setPen(Qt.PenStyle.NoPen)
-        eye_q = QColor(self.eye_color or "#FFFFFF")
-        if self.happy or self.speaking_demo:
-            glow_col = QColor(eye_q.red(), eye_q.green(), eye_q.blue(), 46)
-        else:
-            glow_col = QColor(15, 23, 42, 30)
-        p.setBrush(glow_col)
-        p.drawRoundedRect(pill_rect.adjusted(-3, 4, 3, 8), radius + 2, radius + 2)
-
-        body_col = QColor(self.notch_color if self.notch_color != "#000000" else "#090A0F")
-        p.setBrush(body_col)
-        rim_col = (
-            QColor(56, 189, 248, 130)
-            if self.speaking_demo
-            else QColor(255, 255, 255, 42)
-        )
-        p.setPen(QPen(rim_col, 1.15))
-        if self.shape == "notch":
-            # Subtle mini top-bezel strip + true MacBook concave-ear notch silhouette
-            bezel_h = 8.0
-            bezel_top = pill_rect.top() - 2.0
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(body_col)
-            p.drawRoundedRect(QRectF(cx - 64, bezel_top, 128, bezel_h), 4.0, 4.0)
-            p.setPen(QPen(rim_col, 1.15))
-            npath = QPainterPath()
-            left, right = pill_rect.left(), pill_rect.right()
-            top, bot = bezel_top + bezel_h - 1.0, pill_rect.bottom()
-            ear = 9.0
-            npath.moveTo(left - ear, top)
-            npath.quadTo(left, top, left, top + ear)
-            npath.lineTo(left, bot - radius)
-            npath.quadTo(left, bot, left + radius, bot)
-            npath.lineTo(right - radius, bot)
-            npath.quadTo(right, bot, right, bot - radius)
-            npath.lineTo(right, top + ear)
-            npath.quadTo(right, top, right + ear, top)
-            p.drawPath(npath)
-        else:
-            p.drawRoundedRect(pill_rect, radius, radius)
-        p.setPen(Qt.PenStyle.NoPen)
-
-        gpos = QCursor.pos()
-        wcenter = self.mapToGlobal(QPoint(int(cx), int(cy)))
-        cur_lx = max(-3.2, min(3.2, (gpos.x() - wcenter.x()) / 90.0))
-        cur_ly = max(-2.2, min(2.2, (gpos.y() - wcenter.y()) / 70.0))
-        look_x = cur_lx * 0.7 + math.sin(self._phase * 0.55) * 1.1
-        look_y = cur_ly * 0.65
-
-        blink = math.sin(self._phase * 0.85) > 0.96
-        p.setBrush(eye_q)
-        if self.sleepy:
-            p.drawRoundedRect(QRectF(cx - 17, cy - 1.5, 10, 2.8), 1.4, 1.4)
-            p.drawRoundedRect(QRectF(cx + 7, cy - 1.5, 10, 2.8), 1.4, 1.4)
-        elif self.speaking_demo:
-            eye_y = cy - 6.0 + look_y * 0.6
-            p.drawRoundedRect(QRectF(cx - 14.5 + look_x, eye_y - 5.2, 7.2, 10.4), 3.6, 3.6)
-            p.drawRoundedRect(QRectF(cx + 7.3 + look_x, eye_y - 5.2, 7.2, 10.4), 3.6, 3.6)
-            open_amt = 0.25 + 0.75 * abs(math.sin(self._phase * 3.1))
-            mw, mh = 11.0 + open_amt * 5.0, 3.0 + open_amt * 7.5
-            p.drawRoundedRect(QRectF(cx - mw / 2.0, cy + 4.2, mw, mh), mw * 0.35, mh * 0.45)
-        else:
-            eh = 2.4 if blink else 11.6
-            ew = 9.0 if blink else 7.4
-            ey = cy - eh / 2.0 + look_y - (2.0 if self.happy else 0.0)
-            p.drawRoundedRect(QRectF(cx - 14.5 + look_x, ey, ew, eh), 3.7, 3.7)
-            p.drawRoundedRect(QRectF(cx + 7.2 + look_x, ey, ew, eh), 3.7, 3.7)
-
-        if self.happy and not self.speaking_demo:
-            smile = QPainterPath()
-            smile.moveTo(cx - 6.5, cy + 6.5)
-            smile.quadTo(cx, cy + 12.0, cx + 6.5, cy + 6.5)
-            p.setPen(QPen(eye_q, 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(smile)
-            p.setPen(Qt.PenStyle.NoPen)
-            for idx, (ox, oy, spd, col) in enumerate(
-                ((-57, -15, 2.2, "#FACC15"), (58, -16, 1.7, "#38BDF8"), (-61, 13, 2.5, "#34D399"), (60, 12, 2.0, "#A78BFA"))
-            ):
-                s = 5.4 * (0.55 + 0.45 * math.sin(self._phase * spd + idx))
-                sx, sy = cx + ox, cy + oy
-                p.setBrush(QColor(col))
-                star = QPainterPath()
-                star.moveTo(sx, sy - s)
-                star.lineTo(sx + s * 0.3, sy - s * 0.3)
-                star.lineTo(sx + s, sy)
-                star.lineTo(sx + s * 0.3, sy + s * 0.3)
-                star.lineTo(sx, sy + s)
-                star.lineTo(sx - s * 0.3, sy + s * 0.3)
-                star.lineTo(sx - s, sy)
-                star.lineTo(sx - s * 0.3, sy - s * 0.3)
-                star.closeSubpath()
-                p.drawPath(star)
+        cy = self.height() / 2.0
+        r = self._size / 2.0
+        p.setPen(QPen(QColor(0, 229, 255, 110), 1.4))
+        p.setBrush(QColor(8, 16, 25, 220))
+        p.drawEllipse(QPointF(cx, cy), r, r)
+        if self._pixmap is not None:
+            pad = 4.0
+            clip = QPainterPath()
+            clip.addEllipse(QRectF(cx - r + pad, cy - r + pad, (r - pad) * 2, (r - pad) * 2))
+            p.setClipPath(clip)
+            p.drawPixmap(
+                QRectF(cx - r + pad, cy - r + pad, (r - pad) * 2, (r - pad) * 2).toRect(),
+                self._pixmap,
+            )
 
 
 class AnimatedHeroCanvas(QWidget):
@@ -1478,12 +1361,10 @@ class SetupWizardDialog(QDialog):
     """
 
     _TOUR_SLIDES = [
-        ("meet", "Meet Nova", "Meet HeyNova", "Your ambient AI desktop companion — lives cleanly at the top of your screen."),
-        ("peek", "Smart Peek", "Always close, never in the way", "When idle, it tucks into a razor-thin line — glide your cursor up and it peeks out."),
-        ("drag", "Float Pill", "Take HeyNova anywhere", "Detach the notch onto your desktop with Ask, Dictate, and Write one tap away."),
-        ("voice", "Voice", 'Just say "Hey Nova"', "Speak naturally — HeyNova hears you with live waves and replies aloud."),
+        ("meet", "Meet Nova", "Meet HeyNova", "Your ambient AI desktop companion — built around a living Stonic-grade Cockpit."),
+        ("voice", "Voice", 'Just say "Hey Nova"', "Speak naturally — HeyNova hears you with live waves and expressive local voice."),
         ("office", "Office & Code", "PowerPoint, Excel, Word & Code", "Generate 16:9 slide decks, live-formula workbooks, reports, and tested code."),
-        ("features", "Live Music", "Music, with synced lyrics", "See album art, follow live lyrics, and control playback right inside the notch."),
+        ("features", "Live Music", "Music, with synced lyrics", "See album art, follow live lyrics, and control playback right inside the Cockpit."),
         ("dictate", "Dictate", "Dictate cleanly anywhere", "Hold Ctrl+Alt+D or click Dictate — HeyNova types polished text in any app."),
     ]
 
@@ -1493,11 +1374,8 @@ class SetupWizardDialog(QDialog):
         super().__init__(parent)
         self.cfg = cfg
         self._drag_offset = None
-        self._mascots: list[NovaMascotPill] = []
+        self._mascots: list[NovaLogoBadge] = []
         self._detected_local_url: str = cfg.llm_base_url or "http://127.0.0.1:11434/v1"
-        self._selected_notch_color: str = cfg.notch_color or "#000000"
-        self._selected_eye_color: str = cfg.eye_color or "#FFFFFF"
-        self._selected_notch_shape: str = cfg.notch_shape or "notch"
         self._selected_theme: str = cfg.ui_theme or "system"
         self._tour_idx = 0
         self._tour_auto_paused = False
@@ -1716,74 +1594,33 @@ class SetupWizardDialog(QDialog):
         l.addWidget(h)
         l.addWidget(s)
 
-        # Live interactive Notch Look preview strip
+        # Live brand emblem & voice test strip
         preview_card = QFrame()
         preview_card.setObjectName("PreviewPanel")
         pv_l = QHBoxLayout(preview_card)
         pv_l.setContentsMargins(18, 8, 18, 8)
         pv_l.setSpacing(16)
 
-        self._preview_mascot = NovaMascotPill(
-            notch_color=self._selected_notch_color,
-            eye_color=self._selected_eye_color,
-            shape=self._selected_notch_shape,
-        )
+        self._preview_mascot = NovaLogoBadge(size=58)
         self._preview_voice = None
         self._mascots.append(self._preview_mascot)
         pv_l.addWidget(self._preview_mascot)
 
         pv_right = QVBoxLayout()
         pv_right.setSpacing(6)
-        pv_title = QLabel("<b>Live Notch Appearance</b>")
+        pv_title = QLabel("<b>HeyNova Identity & Voice Preview</b>")
         pv_title.setStyleSheet("font-size: 12.5px;")
         pv_right.addWidget(pv_title)
 
         shape_row = QHBoxLayout()
         shape_row.setSpacing(8)
-        shape_lbl = QLabel("Shape")
-        shape_lbl.setObjectName("Sub")
-        shape_lbl.setStyleSheet("font-size: 11.5px; font-weight: 600;")
-        self.shape_seg = _SegmentedPill((("Notch", "notch"), ("Dynamic Island", "island")), self._selected_notch_shape)
-        self.shape_seg.changed.connect(self._on_look_updated)
-        shape_row.addWidget(shape_lbl)
-        shape_row.addWidget(self.shape_seg)
-        shape_row.addStretch()
-
         hear_btn = QPushButton("🔊  Test Voice")
         hear_btn.setObjectName("SoftBtn")
         hear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         hear_btn.clicked.connect(self._test_voice_preview)
         shape_row.addWidget(hear_btn)
+        shape_row.addStretch()
         pv_right.addLayout(shape_row)
-
-        swatches_row = QHBoxLayout()
-        swatches_row.setSpacing(4)
-        c_lbl = QLabel("Body")
-        c_lbl.setObjectName("Sub")
-        c_lbl.setStyleSheet("font-size: 11px; font-weight: 600;")
-        swatches_row.addWidget(c_lbl)
-        self._notch_swatches: list[_ColorDotButton] = []
-        for hx in _NOTCH_COLORS:
-            sw = _ColorDotButton(hx)
-            sw.set_selected(hx.lower() == self._selected_notch_color.lower())
-            sw.clicked.connect(lambda _=False, c=hx: self._set_notch_color(c))
-            self._notch_swatches.append(sw)
-            swatches_row.addWidget(sw)
-
-        swatches_row.addSpacing(10)
-        e_lbl = QLabel("Eyes")
-        e_lbl.setObjectName("Sub")
-        e_lbl.setStyleSheet("font-size: 11px; font-weight: 600;")
-        swatches_row.addWidget(e_lbl)
-        self._eye_swatches: list[_ColorDotButton] = []
-        for hx in _EYE_COLORS:
-            sw = _ColorDotButton(hx)
-            sw.set_selected(hx.lower() == self._selected_eye_color.lower())
-            sw.clicked.connect(lambda _=False, c=hx: self._set_eye_color(c))
-            self._eye_swatches.append(sw)
-            swatches_row.addWidget(sw)
-        swatches_row.addStretch()
-        pv_right.addLayout(swatches_row)
 
         pv_l.addLayout(pv_right, stretch=1)
         l.addWidget(preview_card)
@@ -1849,11 +1686,9 @@ class SetupWizardDialog(QDialog):
         cp_l.addWidget(QLabel("<b>Desktop & Voice Behavior</b>"))
 
         self.voice_toggle = IOSToggle(self.cfg.voice_enabled)
-        self.tuck_toggle = IOSToggle(self.cfg.idle_tuck_line)
         self.fullscreen_toggle = IOSToggle(self.cfg.hide_in_fullscreen)
         for lbl_txt, sub_txt, tog in (
             ("Spoken Voice Replies", "Read answers aloud with expressive tones", self.voice_toggle),
-            ("Auto-Tuck When Idle", "Collapse into a subtle top line until needed", self.tuck_toggle),
             ("Hide in Fullscreen Apps", "Stay out of the way during games & videos", self.fullscreen_toggle),
         ):
             row = QHBoxLayout()
@@ -1881,7 +1716,7 @@ class SetupWizardDialog(QDialog):
         app = QApplication.instance()
         apply_app_theme(app if isinstance(app, QApplication) else None, mode)
         self.setStyleSheet(self._build_wizard_css(mode))
-        for seg in (self.shape_seg, self.title_seg, self.theme_seg):
+        for seg in (self.title_seg, self.theme_seg):
             seg.refresh_theme()
         for card in self._mode_cards.values():
             card.set_selected(card.mode_id == self._selected_ai_mode)
@@ -1892,29 +1727,6 @@ class SetupWizardDialog(QDialog):
         if hasattr(self, "_stage4_hk_labels"):
             self._refresh_stage4_theme_styles()
 
-    def _on_look_updated(self, shape: str) -> None:
-        self._selected_notch_shape = shape
-        self._sync_mascot_looks()
-
-    def _set_notch_color(self, hex_col: str) -> None:
-        self._selected_notch_color = hex_col
-        for sw in self._notch_swatches:
-            sw.set_selected(sw.hex_color.lower() == hex_col.lower())
-        self._sync_mascot_looks()
-
-    def _set_eye_color(self, hex_col: str) -> None:
-        self._selected_eye_color = hex_col
-        for sw in self._eye_swatches:
-            sw.set_selected(sw.hex_color.lower() == hex_col.lower())
-        self._sync_mascot_looks()
-
-    def _sync_mascot_looks(self) -> None:
-        for m in self._mascots:
-            m.set_look(
-                notch_color=self._selected_notch_color,
-                eye_color=self._selected_eye_color,
-                shape=self._selected_notch_shape,
-            )
 
     # ── Stage 2: Privacy & Live Mic Studio ─────────────────────────────────────
 
@@ -1924,12 +1736,7 @@ class SetupWizardDialog(QDialog):
         l.setContentsMargins(42, 8, 42, 4)
         l.setSpacing(10)
 
-        m2 = NovaMascotPill(
-            sleepy=True,
-            notch_color=self._selected_notch_color,
-            eye_color=self._selected_eye_color,
-            shape=self._selected_notch_shape,
-        )
+        m2 = NovaLogoBadge(size=60)
         self._mascots.append(m2)
         l.addWidget(m2, alignment=Qt.AlignmentFlag.AlignHCenter)
 
@@ -2241,19 +2048,14 @@ class SetupWizardDialog(QDialog):
         l.setContentsMargins(42, 8, 42, 4)
         l.setSpacing(8)
 
-        m4 = NovaMascotPill(
-            happy=True,
-            notch_color=self._selected_notch_color,
-            eye_color=self._selected_eye_color,
-            shape=self._selected_notch_shape,
-        )
+        m4 = NovaLogoBadge(size=60)
         self._mascots.append(m4)
         l.addWidget(m4, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         self.done_title_lbl = QLabel("You're all set")
         self.done_title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.done_title_lbl.setStyleSheet("font-size: 26px; font-weight: 800;")
-        self.done_sub_lbl = QLabel("HeyNova docks cleanly at the top of your screen. Click any prompt below to try it:")
+        self.done_sub_lbl = QLabel("HeyNova Cockpit is ready. Click any prompt below to try it:")
         self.done_sub_lbl.setObjectName("Sub")
         self.done_sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         l.addWidget(self.done_title_lbl)
@@ -2678,13 +2480,9 @@ class SetupWizardDialog(QDialog):
         self._stop_all_anims()
         self.cfg.ui_theme = self._selected_theme
         self.cfg.user_title = self.title_seg.value
-        self.cfg.notch_shape = self._selected_notch_shape
-        self.cfg.notch_color = self._selected_notch_color
-        self.cfg.eye_color = self._selected_eye_color
 
         self.cfg.voice_enabled = self.voice_toggle.isChecked()
         self.cfg.language = str(self.lang_combo.currentData() or "auto")
-        self.cfg.idle_tuck_line = self.tuck_toggle.isChecked()
         self.cfg.hide_in_fullscreen = self.fullscreen_toggle.isChecked()
         self.cfg.accepted_eula = self.agree_toggle.isChecked()
         was_completed = self.cfg.setup_completed

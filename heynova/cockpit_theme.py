@@ -182,7 +182,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
     background: none;
     height: 0px;
 }}
-QPushButton#HudPillBtn {{
+QPushButton#HudActionBtn {{
     background-color: rgba({r}, {g}, {b}, 14);
     color: {pal.text_dim};
     border: 1px solid rgba({r}, {g}, {b}, 55);
@@ -191,7 +191,7 @@ QPushButton#HudPillBtn {{
     font-size: 11px;
     font-weight: 600;
 }}
-QPushButton#HudPillBtn:hover {{
+QPushButton#HudActionBtn:hover {{
     background-color: rgba({r}, {g}, {b}, 34);
     color: {pal.text};
     border-color: rgba({r}, {g}, {b}, 145);
@@ -1044,10 +1044,10 @@ class AgentTownWidget(QWidget):
                 p.drawRect(QRectF(sx + 4, sy + 6 + row_i * 9, 5, 3))
                 p.drawRect(QRectF(sx + 13, sy + 6 + row_i * 9, 4, 3))
 
-        # Floating top agent pills bar (Alice | Bob | Carol | Dave)
-        pill_x = max(16.0, w * 0.5 - 165.0)
+        # Floating top agent chips bar (Alice | Bob | Carol | Dave)
+        bar_x = max(16.0, w * 0.5 - 165.0)
         for idx, ag in enumerate(self._agents[1:]):
-            bx = pill_x + idx * 84.0
+            bx = bar_x + idx * 84.0
             by = 5.0
             p.setPen(QPen(QColor(r, g, b, 68), 1.0))
             p.setBrush(QColor(11, 20, 31, 235))

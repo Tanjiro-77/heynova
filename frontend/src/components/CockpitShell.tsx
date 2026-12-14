@@ -81,14 +81,11 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
           {config.assistant_name && config.assistant_name !== 'Nova' ? `HeyNova · ${config.assistant_name}` : 'HeyNova'}
         </strong>
 
-        <button className="hud-pill" onClick={() => { sfx.playClick(); onOpenFirstContact() }}>
+        <button className="hud-btn" onClick={() => { sfx.playClick(); onOpenFirstContact() }}>
           <Play size={11} /> First Contact
         </button>
-        <button className="hud-pill" onClick={() => void novaBridge.invoke('open_feedback')}>
+        <button className="hud-btn" onClick={() => void novaBridge.invoke('open_feedback')}>
           Feedback
-        </button>
-        <button className="hud-pill" onClick={() => void novaBridge.invoke('toggle_pill')}>
-          Notch Pill
         </button>
 
         <div style={{ flex: 1 }} />
@@ -96,7 +93,7 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
         {(['cyan', 'emerald', 'crimson'] as ThemeId[]).map((tid) => (
           <button
             key={tid}
-            className={`hud-pill ${theme === tid ? 'is-active' : ''}`}
+            className={`hud-btn ${theme === tid ? 'is-active' : ''}`}
             style={{ textTransform: 'capitalize' }}
             onClick={() => { sfx.playClick(); void novaBridge.invoke('set_theme', { theme: tid }) }}
           >
@@ -160,8 +157,8 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
                 <span style={{ fontSize: 10, color: 'var(--j-dim)', marginTop: 4 }}>{telemetry.media.artist}</span>
               )}
               <div style={{ position: 'absolute', right: 8, bottom: 7, display: 'flex', gap: 6 }}>
-                <button className="hud-pill" style={{ padding: '3px 6px' }} onClick={() => void novaBridge.invoke('open_xray')}><Camera size={12} /></button>
-                <button className="hud-pill" style={{ padding: '3px 6px' }} onClick={() => void novaBridge.invoke('run_show_me_demo', { theme })}><Monitor size={12} /></button>
+                <button className="hud-btn" style={{ padding: '3px 6px' }} onClick={() => void novaBridge.invoke('open_xray')}><Camera size={12} /></button>
+                <button className="hud-btn" style={{ padding: '3px 6px' }} onClick={() => void novaBridge.invoke('run_show_me_demo', { theme })}><Monitor size={12} /></button>
               </div>
             </div>
             </div>
@@ -177,11 +174,11 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 8px', borderBottom: '1px solid rgb(var(--j-accent-rgb) / 0.1)' }}>
                 <span style={{ fontFamily: 'var(--ob-mono)', fontSize: 9, color: 'var(--j-green)' }}>● SATELLITE STREAM</span>
                 <div style={{ flex: 1 }} />
-                <button className="hud-pill" style={{ padding: '2px 6px', fontSize: 9 }} onClick={() => setHideMap((v) => !v)}>
+                <button className="hud-btn" style={{ padding: '2px 6px', fontSize: 9 }} onClick={() => setHideMap((v) => !v)}>
                   {hideMap ? 'Show' : 'Hide Map'}
                 </button>
-                <button className={`hud-pill ${!mode3d ? 'is-active' : ''}`} style={{ padding: '2px 6px', fontSize: 9 }} onClick={() => setMode3d(false)}>2D</button>
-                <button className={`hud-pill ${mode3d ? 'is-active' : ''}`} style={{ padding: '2px 6px', fontSize: 9 }} onClick={() => setMode3d(true)}>3D</button>
+                <button className={`hud-btn ${!mode3d ? 'is-active' : ''}`} style={{ padding: '2px 6px', fontSize: 9 }} onClick={() => setMode3d(false)}>2D</button>
+                <button className={`hud-btn ${mode3d ? 'is-active' : ''}`} style={{ padding: '2px 6px', fontSize: 9 }} onClick={() => setMode3d(true)}>3D</button>
               </div>
 
               <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
@@ -192,9 +189,9 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
                       BETA
                     </span>
                     <div style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      <button className="hud-pill" style={{ padding: '1px 6px' }} onClick={() => setGlobeZoom((z) => Math.min(1.6, z + 0.15))}>+</button>
-                      <button className="hud-pill" style={{ padding: '1px 6px' }} onClick={() => setGlobeZoom((z) => Math.max(0.7, z - 0.15))}>-</button>
-                      <button className="hud-pill" style={{ padding: '1px 6px' }} onClick={() => setGlobeZoom(1.0)}>⌂</button>
+                      <button className="hud-btn" style={{ padding: '1px 6px' }} onClick={() => setGlobeZoom((z) => Math.min(1.6, z + 0.15))}>+</button>
+                      <button className="hud-btn" style={{ padding: '1px 6px' }} onClick={() => setGlobeZoom((z) => Math.max(0.7, z - 0.15))}>-</button>
+                      <button className="hud-btn" style={{ padding: '1px 6px' }} onClick={() => setGlobeZoom(1.0)}>⌂</button>
                     </div>
                   </>
                 ) : (
@@ -246,7 +243,7 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
             <div className="hud-inner" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontFamily: 'var(--ob-mono)', fontSize: 10.5, letterSpacing: '0.1em', color: 'var(--j-accent)' }}>
               <span>● TODAY HEADLINES</span>
-              <button className="hud-pill" style={{ padding: '2px 6px' }} onClick={() => void novaBridge.invoke('refresh_state')}>
+              <button className="hud-btn" style={{ padding: '2px 6px' }} onClick={() => void novaBridge.invoke('refresh_state')}>
                 <RefreshCw size={10} />
               </button>
             </div>
@@ -336,7 +333,7 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
             <div className="hud-clip" style={{ flex: 1, position: 'relative' }}>
               <div className="hud-inner" style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
               <button
-                className={`hud-pill ${telemetry.thinking ? 'is-active' : ''}`}
+                className={`hud-btn ${telemetry.thinking ? 'is-active' : ''}`}
                 style={{ alignSelf: 'flex-start', fontSize: 10, fontFamily: 'var(--ob-mono)' }}
                 onClick={() => void novaBridge.invoke('toggle_thinking', { enabled: !telemetry.thinking })}
               >
@@ -407,7 +404,7 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
                 </button>
               ))}
               <div style={{ flex: 1 }} />
-              <button className="hud-pill" style={{ padding: '2px 6px' }} onClick={() => void novaBridge.invoke('refresh_state')}>
+              <button className="hud-btn" style={{ padding: '2px 6px' }} onClick={() => void novaBridge.invoke('refresh_state')}>
                 <RefreshCw size={10} />
               </button>
             </div>
@@ -454,7 +451,7 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
                   ].map((g) => (
                     <button
                       key={g.label}
-                      className="hud-pill"
+                      className="hud-btn"
                       style={{ justifyContent: 'center', fontFamily: 'var(--ob-mono)', fontSize: 10 }}
                       onClick={() => void novaBridge.invoke(g.action)}
                     >
@@ -525,9 +522,9 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
               </button>
             ))}
             <div style={{ flex: 1 }} />
-            <button className="hud-pill" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('new_chat')}><Plus size={12} /></button>
-            <button className="hud-pill" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('open_memory')}><History size={12} /></button>
-            <button className="hud-pill" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('open_dashboard')}><Terminal size={12} /></button>
+            <button className="hud-btn" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('new_chat')}><Plus size={12} /></button>
+            <button className="hud-btn" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('open_memory')}><History size={12} /></button>
+            <button className="hud-btn" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('open_dashboard')}><Terminal size={12} /></button>
           </div>
 
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 4 }}>
@@ -595,9 +592,9 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
               placeholder={`Type instruction or / command for ${config.assistant_name || 'Nova'}...`}
               style={{ flex: 1, border: 0, outline: 0, background: 'transparent', color: 'var(--j-ink)', fontSize: 12.5 }}
             />
-            <button className="hud-pill" style={{ padding: '4px 7px' }} onClick={() => void novaBridge.invoke('toggle_voice')}><Mic size={12} /></button>
-            <button className="hud-pill" style={{ padding: '4px 7px' }} onClick={() => void novaBridge.invoke('open_canvas')}><Paperclip size={12} /></button>
-            <button className="hud-pill is-active" style={{ padding: '4px 7px' }} onClick={() => void submitCommand()}><Send size={12} /></button>
+            <button className="hud-btn" style={{ padding: '4px 7px' }} onClick={() => void novaBridge.invoke('toggle_voice')}><Mic size={12} /></button>
+            <button className="hud-btn" style={{ padding: '4px 7px' }} onClick={() => void novaBridge.invoke('open_canvas')}><Paperclip size={12} /></button>
+            <button className="hud-btn is-active" style={{ padding: '4px 7px' }} onClick={() => void submitCommand()}><Send size={12} /></button>
           </div>
           </div>
         </aside>

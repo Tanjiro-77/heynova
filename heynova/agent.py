@@ -357,7 +357,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "start_focus_timer",
-        "description": "Start a live Pomodoro/focus countdown timer on the HeyNova pill.",
+        "description": "Start a live Pomodoro/focus countdown timer in the HeyNova Cockpit.",
         "parameters": {
             "type": "OBJECT",
             "properties": {

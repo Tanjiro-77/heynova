@@ -212,22 +212,10 @@ class HeyNovaConfig:
     high_pass_filter: bool = True
     silence_ms: int = 1000
     mic_device: int | None = None
-    pill_opacity: float = 0.94
-    pill_x: int | None = None
-    pill_y: int | None = None
-    idle_tuck_line: bool = True
     hide_in_fullscreen: bool = True
     ui_theme: str = "system"  # "system" | "light" | "dark"
     cockpit_theme: str = "cyan"  # "cyan" | "emerald" | "crimson"
     show_cockpit_on_launch: bool = True
-    notch_shape: str = "notch"  # "notch" | "island"
-    notch_color: str = "#000000"
-    eye_color: str = "#FFFFFF"
-    notch_outfit: str = "none"  # "none" | "headphones" | "shades" | "glasses" | "bow"
-    seasonal_looks: bool = True
-    song_bar_style: str = "wave"  # "wave" | "line" | "pixels" | "bars" | "spark" | "hearts"
-    in_bar_style: str = "bars"  # "bars" | "dots" | "off"
-    behind_music: str = "album"  # "album" | "plain"
     app_dictation_styles: dict[str, str] = field(default_factory=dict)
     llm_base_url: str = "http://127.0.0.1:11434/v1"
     llm_model: str = "qwen2.5:7b"
