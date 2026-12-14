@@ -24,7 +24,11 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from PIL import Image, ImageGrab
-from loguru import logger
+try:
+    from loguru import logger
+except ImportError:
+    import logging as _logging
+    logger = _logging.getLogger("heynova.screen")
 
 from heynova.config import HeyNovaConfig
 

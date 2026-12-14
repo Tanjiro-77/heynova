@@ -1212,8 +1212,9 @@ class LiveMicMeter(QWidget):
 
     level_detected = Signal(bool)
 
-    def __init__(self) -> None:
+    def __init__(self, dark_hud: bool = False) -> None:
         super().__init__()
+        self._dark_hud = bool(dark_hud)
         self.setFixedHeight(42)
         self._bars = [0.06] * 22
         self._target_level = 0.0
@@ -1292,8 +1293,12 @@ class LiveMicMeter(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         tk = get_theme_tokens()
         w, h = float(self.width()), float(self.height())
-        p.setPen(QPen(QColor(tk["border"]), 1.0))
-        p.setBrush(QColor(tk["card_soft"]))
+        if self._dark_hud:
+            p.setPen(QPen(QColor("#18384a"), 1.0))
+            p.setBrush(QColor(8, 17, 25, 220))
+        else:
+            p.setPen(QPen(QColor(tk["border"]), 1.0))
+            p.setBrush(QColor(tk["card_soft"]))
         p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 11, 11)
 
         n = len(self._bars)
@@ -1310,9 +1315,9 @@ class LiveMicMeter(QWidget):
             if val > 0.55:
                 col = QColor("#10B981")
             elif val > 0.22:
-                col = QColor("#0EA5E9")
+                col = QColor("#00E5FF" if self._dark_hud else "#0EA5E9")
             else:
-                col = QColor(tk["border_strong"])
+                col = QColor("#1c4054" if self._dark_hud else tk["border_strong"])
             p.setBrush(col)
             p.drawRoundedRect(QRectF(bx, cy - bh / 2.0, bar_w, bh), bar_w / 2.0, bar_w / 2.0)
 
@@ -2727,3 +2732,14 @@ class SetupWizardDialog(QDialog):
 
     def mouseReleaseEvent(self, event) -> None:
         self._drag_offset = None
+
+
+class SetupWizardDialog:  # type: ignore[no-redef]
+    """Entry-point proxy returning the Stonic-matched FirstContactDialog."""
+
+    DialogCode = QDialog.DialogCode
+
+    def __new__(cls, cfg: HeyNovaConfig, parent=None):
+        from heynova.first_contact_ui import FirstContactDialog
+
+        return FirstContactDialog(cfg, parent=parent)

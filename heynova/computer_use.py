@@ -15,7 +15,14 @@ from typing import Callable, Optional
 from heynova import browser_cdp, pc_tools, uia_tools
 from heynova.config import HeyNovaConfig
 from loguru import logger
-from heynova.esc_guard import UserTookMouse, get_cursor_pos, is_esc_guard_active, stop_user_took_mouse, start_esc_guard
+from heynova.esc_guard import (
+    UserTookMouse,
+    get_cursor_pos,
+    is_esc_guard_active,
+    start_esc_guard,
+    start_user_took_mouse,
+    stop_user_took_mouse,
+)
 from heynova.live_visuals import clear_visual_state, emit_visual_event, is_visual_actions_enabled, type_text_live
 from heynova.llm import LocalLLM
 from heynova.screen import (Hands, Shot, capture_screen_png_b64, fit_size, number_monitors, Monitor,
@@ -358,26 +365,26 @@ class AutonomousComputerUse:
                 obs_text, png_b64 = self._observe()
 
                 uitars_hint = '{"action":"uitars_click","target":"button labeled Submit","reason":"..."}' if self._uitars_client else ""
-                    prompt = (
-                        f"Goal: {goal}\n\n"
-                        f"Current Step: {step}/{max_steps}\n"
-                        f"Previous actions:\n" + ("\n".join(history_notes[-6:]) or "(none yet)") + "\n\n"
-                        f"{obs_text}\n\n"
-                        "Respond with ONLY ONE JSON object for the next action:\n"
-                        '{"action":"uia_click","target":"...","reason":"..."} OR\n'
-                        '{"action":"uia_fill","field":"...","value":"...","reason":"..."} OR\n'
-                        '{"action":"cdp_click","target":"...","reason":"..."} OR\n'
-                        '{"action":"cdp_fill","field":"...","value":"...","reason":"..."} OR\n'
-                        '{"action":"cdp_scroll","direction":"down","amount":480,"reason":"..."} OR\n'
-                        '{"action":"move_cursor","direction":"center","pixels":240,"reason":"..."} OR\n'
-                        '{"action":"hotkey","keys":"ctrl+s","reason":"..."} OR\n'
-                        '{"action":"type_text","text":"...","reason":"..."} OR\n'
-                        '{"action":"launch","target":"notepad.exe","reason":"..."} OR\n'
-                        '{"action":"wait","seconds":1.0,"reason":"..."} OR\n'
-                        f'{uitars_hint}\n' if uitars_hint else ""
-                        '{"action":"done","summary":"Short summary of completed goal"}\n'
-                        "NEVER attempt pay/buy/purchase/send/delete actions; stop and return done asking user to finish manually."
-                    )
+                prompt = (
+                    f"Goal: {goal}\n\n"
+                    f"Current Step: {step}/{max_steps}\n"
+                    f"Previous actions:\n" + ("\n".join(history_notes[-6:]) or "(none yet)") + "\n\n"
+                    f"{obs_text}\n\n"
+                    "Respond with ONLY ONE JSON object for the next action:\n"
+                    '{"action":"uia_click","target":"...","reason":"..."} OR\n'
+                    '{"action":"uia_fill","field":"...","value":"...","reason":"..."} OR\n'
+                    '{"action":"cdp_click","target":"...","reason":"..."} OR\n'
+                    '{"action":"cdp_fill","field":"...","value":"...","reason":"..."} OR\n'
+                    '{"action":"cdp_scroll","direction":"down","amount":480,"reason":"..."} OR\n'
+                    '{"action":"move_cursor","direction":"center","pixels":240,"reason":"..."} OR\n'
+                    '{"action":"hotkey","keys":"ctrl+s","reason":"..."} OR\n'
+                    '{"action":"type_text","text":"...","reason":"..."} OR\n'
+                    '{"action":"launch","target":"notepad.exe","reason":"..."} OR\n'
+                    '{"action":"wait","seconds":1.0,"reason":"..."} OR\n'
+                    f'{uitars_hint}\n' if uitars_hint else ""
+                    '{"action":"done","summary":"Short summary of completed goal"}\n'
+                    "NEVER attempt pay/buy/purchase/send/delete actions; stop and return done asking user to finish manually."
+                )
 
                 raw_plan = ""
                 if png_b64 and self.llm.provider != "local" and self.llm._active_gemini_keys():

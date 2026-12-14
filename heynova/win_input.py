@@ -147,10 +147,10 @@ def get_virtual_screen_bounds() -> Tuple[int, int, int, int]:
     if not _ensure_user32():
         return 0, 0, 1920, 1080
 
-    left = _user32.GetSystemMetric(SM_XVIRTUALSCREEN)
-    top = _user32.GetSystemMetric(SM_YVIRTUALSCREEN)
-    width = _user32.GetSystemMetric(SM_CXVIRTUALSCREEN)
-    height = _user32.GetSystemMetric(SM_CYVIRTUALSCREEN)
+    left = _user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+    top = _user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+    width = _user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
+    height = _user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
 
     return int(left), int(top), int(width), int(height)
 

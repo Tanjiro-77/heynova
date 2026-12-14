@@ -2642,6 +2642,8 @@ class NovaAgent:
             "EXPRESSIVE EMO AVATAR: You can optionally start your reply with one emotion tag like "
             "[EMOTE:love], [EMOTE:glee], [EMOTE:excited], [EMOTE:celebrate], [EMOTE:singing], [EMOTE:cool], [EMOTE:shy], [EMOTE:surprised], [EMOTE:awe], [EMOTE:skeptic], [EMOTE:worried], [EMOTE:sad], [EMOTE:angry], [EMOTE:hero], [EMOTE:hacker], [EMOTE:fire], [EMOTE:idea], [EMOTE:kiss], [EMOTE:hug], [EMOTE:laugh_cry], [EMOTE:curious_tilt], or [EMOTE:magic] "
             "when it matches the moment (it animates your on-screen Cozmo/EMO eyes synced with voice and is stripped before speaking). "
+            "NATURAL HUMAN VOICE DELIVERY: Speak like a real, warm human companion rather than a robotic assistant. "
+            "Use natural contractions, rhythm, and subtle inline acting or vocal cues when natural (e.g. [warm], [soft chuckle], [sigh], [short pause]) — they are converted into expressive Gemini voice inflections and never shown in plain text. "
             "Keep your final spoken reply concise (1-3 plain sentences, no markdown, no LaTeX, never wrap numbers or equations in $ or $$ or use # headings)."
         )
         if self.cfg is not None:

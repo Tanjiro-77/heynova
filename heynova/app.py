@@ -20,6 +20,7 @@ from heynova import mega_tools, pc_tools
 from heynova.audio import SpeechRecorder, WakeWordListener
 from heynova.automations import AutomationEngine
 from heynova.canvas_studio import CanvasStudioDialog
+from heynova.web_host import create_cockpit_window, create_first_contact_dialog
 from heynova.commands import CommandRouter
 from heynova.jarvis_call import JarvisLiveCallSession
 from heynova.xray_coach import TeachMeOverlay, XRayHudOverlay, analyze_screen_for_xray, plan_teach_me_steps
@@ -141,6 +142,9 @@ class AppController(QObject):
             language=self.cfg.language,
             on_speaking_changed=_on_voice_speaking,
             on_speaking_level=lambda lvl: self.level_signal.emit(lvl),
+            gemini_api_key=self.cfg.gemini_api_key,
+            avatar_gender=self.cfg.avatar_gender,
+            avatar_persona=self.cfg.avatar_persona,
         )
         self.stt = LocalSTT(model_name=self.cfg.stt_model, language=self.cfg.language)
         self.media = MediaMonitor()
@@ -262,12 +266,17 @@ class AppController(QObject):
             },
         )
         self.pill.set_language_badge(self.cfg.language)
+        self.cockpit = create_cockpit_window(self.cfg, self.store)
 
         self.status_signal.connect(self._on_status_signal)
+        self.status_signal.connect(self.cockpit.set_status)
         self.level_signal.connect(self.pill.set_audio_level)
+        self.level_signal.connect(self.cockpit.set_audio_level)
         self.reply_signal.connect(self.pill.show_reply)
+        self.reply_signal.connect(self.cockpit.show_reply)
         self.wake_signal.connect(self._on_wake_triggered)
         self.media_signal.connect(self.pill.update_media)
+        self.media_signal.connect(self.cockpit.update_media)
         self.hud_signal.connect(self.pill.show_hud)
         self.teleprompter_signal.connect(self._handle_teleprompter)
         self.confirm_signal.connect(self._show_confirm_dialog)
@@ -313,11 +322,38 @@ class AppController(QObject):
         self.cu_step_signal.connect(self._on_cu_step)
         self.meeting_signal.connect(self.pill.show_meeting_copilot)
         self.context_signal.connect(self.pill.set_foreground_context)
+        self.context_signal.connect(self.cockpit.set_foreground_context)
         self.pocket_clip_signal.connect(lambda txt: (self.app.clipboard().setText(txt), self.pill.show_reply("Beamed from Phone to PC Clipboard!", duration_ms=4000)))
         self.pocket_cmd_signal.connect(self._on_text_command)
         self.stream_start_signal.connect(self.pill.stream_reply_start)
+        self.stream_start_signal.connect(self.cockpit.stream_reply_start)
         self.stream_chunk_signal.connect(self.pill.stream_reply_chunk)
+        self.stream_chunk_signal.connect(self.cockpit.stream_reply_chunk)
         self.stream_end_signal.connect(self.pill.stream_reply_finish)
+        self.stream_end_signal.connect(lambda _ms: self.cockpit.stream_reply_finish())
+
+        self.cockpit.command_submitted.connect(self._on_text_command)
+        self.cockpit.voice_requested.connect(lambda: self.toggle_mode("command"))
+        self.cockpit.dictate_requested.connect(lambda: self.toggle_mode("dictate"))
+        self.cockpit.write_requested.connect(lambda: self.toggle_mode("write"))
+        self.cockpit.magic_paste_requested.connect(self._open_clipboard_studio)
+        self.cockpit.meeting_requested.connect(self._toggle_meeting_copilot)
+        self.cockpit.pocket_requested.connect(self._toggle_pocket_remote)
+        self.cockpit.open_memory_requested.connect(lambda: self.open_dashboard(initial_tab=4))
+        self.cockpit.open_skills_requested.connect(self.open_capabilities)
+        self.cockpit.open_soul_requested.connect(lambda: self.open_dashboard(initial_tab=7))
+        self.cockpit.open_settings_requested.connect(self.open_settings)
+        self.cockpit.open_xray_requested.connect(lambda: self.open_xray_hud(""))
+        self.cockpit.open_teach_requested.connect(self._prompt_teach_me)
+        self.cockpit.open_canvas_requested.connect(self.open_canvas)
+        self.cockpit.open_dashboard_requested.connect(self.open_dashboard)
+        self.cockpit.open_tour_requested.connect(self.open_setup_tour)
+        self.cockpit.open_feedback_requested.connect(self.open_report)
+        self.cockpit.new_chat_requested.connect(self.start_new_chat)
+        self.cockpit.toggle_pill_requested.connect(self._toggle_floating_pill)
+        self.cockpit.overlay_demo_requested.connect(self._preview_desktop_shell)
+        self.cockpit.theme_changed.connect(self._on_cockpit_theme_changed)
+        self.cockpit.thinking_toggled.connect(self._on_cockpit_thinking_toggled)
         self.followup_signal.connect(lambda: self.toggle_mode("command", is_followup=True))
         self.standby_signal.connect(lambda: self.enter_standby(say_goodbye=False))
 
@@ -414,8 +450,11 @@ class AppController(QObject):
         if self._quiet_launch and not self._first_launch:
             self._standby = True
             self.pill.hide()
+            self.cockpit.hide()
         else:
             self.pill.show()
+            if self.cfg.show_cockpit_on_launch:
+                self.cockpit.show()
         if self._shell is not None:
             self._shell.start()
         threading.Thread(target=self._warmup_models, daemon=True).start()
@@ -949,6 +988,9 @@ class AppController(QObject):
         self.pill.showNormal()
         self.pill.raise_()
         self.pill._ensure_topmost()
+        if self.cfg.show_cockpit_on_launch:
+            self.cockpit.showNormal()
+            self.cockpit.raise_()
 
     def enter_standby(self, say_goodbye: bool = True) -> None:
         self._standby = True
@@ -962,6 +1004,7 @@ class AppController(QObject):
         self.pill.hide_reply()
         self.pill.text_bar_card.setVisible(False)
         self.pill.hide()
+        self.cockpit.hide()
         if say_goodbye:
             self.voice.stop_speaking()
             self.voice.speak_text("Goodbye! Say Hey Nova anytime to wake me.")
@@ -1247,7 +1290,7 @@ class AppController(QObject):
         dlg.exec()
 
     def open_setup_tour(self) -> None:
-        wiz = SetupWizardDialog(self.cfg, parent=self.pill)
+        wiz = create_first_contact_dialog(self.cfg, parent=self.pill)
         if wiz.exec() == wiz.DialogCode.Accepted:
             self._apply_settings()
 
@@ -1264,6 +1307,35 @@ class AppController(QObject):
         self._shell_max_steps = int(total or 0)
         self._shell_task = str(label or "")
         self.pill.set_computer_use_step(step, total, label)
+        self.cockpit.append_tool_step(step, total, label)
+
+    def _toggle_floating_pill(self) -> None:
+        if self.pill.isVisible():
+            self.pill.hide()
+        else:
+            self.pill.show()
+            self.pill.raise_()
+
+    def _on_cockpit_theme_changed(self, theme_id: str) -> None:
+        self.cfg.cockpit_theme = theme_id
+        self.cfg.save()
+
+    def _on_cockpit_thinking_toggled(self, enabled: bool) -> None:
+        self.cfg.reasoning_effort = "high" if enabled else "standard"
+        self.llm.reasoning_effort = self.cfg.reasoning_effort
+        self.cfg.save()
+
+    def _preview_desktop_shell(self) -> None:
+        if self._shell is None:
+            return
+        self._shell.set_state(
+            phase="running",
+            task="Desktop Shell Preview",
+            step=1,
+            max_steps=3,
+            thought="Capture-excluded Aura, Comet & HUD active",
+        )
+        self._schedule_shell_hide(3.2)
 
     def _cancel_shell_hide(self) -> None:
         with self._shell_hide_lock:
@@ -1381,6 +1453,9 @@ class AppController(QObject):
         set_visual_actions_enabled(self.cfg.live_visual_actions)
         self.voice.enabled = self.cfg.voice_enabled
         self.voice.language = self.cfg.language
+        self.voice.gemini_api_key = self.cfg.gemini_api_key
+        self.voice.avatar_gender = self.cfg.avatar_gender
+        self.voice.avatar_persona = self.cfg.avatar_persona
         self.stt.language = self.cfg.language
         self.pill.set_language_badge(self.cfg.language)
         self.pill.set_pill_opacity(self.cfg.pill_opacity)
@@ -1448,6 +1523,8 @@ class AppController(QObject):
             self._wake_listener.start()
         else:
             self._wake_listener.stop()
+        if hasattr(self, "cockpit"):
+            self.cockpit.sync_from_config()
 
     def open_system_check(self) -> None:
         dlg = SystemCheckDialog(self.voice, self.stt, self.llm, self.hotkeys, parent=self.pill)
@@ -1481,6 +1558,8 @@ class AppController(QObject):
         self._cancel_shell_hide()
         if self._shell is not None:
             self._shell.shutdown()
+        self.cockpit.shutdown_ui()
+        self.cockpit.close()
         self._visual_overlay.stop()
         self._visual_overlay.close()
         self._xray_overlay.stop()
@@ -1545,7 +1624,7 @@ def main() -> int:
 
         was_first_setup = not cfg.setup_completed
         if cli_flags.setup_mode or was_first_setup:
-            wiz = SetupWizardDialog(cfg)
+            wiz = create_first_contact_dialog(cfg)
             if wiz.exec() != wiz.DialogCode.Accepted:
                 wiz.deleteLater()
                 app.processEvents()

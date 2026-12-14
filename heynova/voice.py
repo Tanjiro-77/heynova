@@ -267,11 +267,17 @@ class VoicePlayer:
         language: str = "auto",
         on_speaking_changed=None,
         on_speaking_level=None,
+        gemini_api_key: str = "",
+        avatar_gender: str = "female",
+        avatar_persona: str = "nova",
     ) -> None:
         self.voice_dir = voice_dir
         self.models_dir = models_dir
         self.enabled = enabled
         self.language = language
+        self.gemini_api_key = gemini_api_key
+        self.avatar_gender = avatar_gender
+        self.avatar_persona = avatar_persona
         self.on_speaking_changed = on_speaking_changed
         self.on_speaking_level = on_speaking_level
         self._stop_ev = threading.Event()
@@ -703,7 +709,57 @@ class VoicePlayer:
             pass
         return False
 
+    def _speak_gemini_expressive(self, text: str, on_audio_start=None) -> bool:
+        """Tier 0 God-level human voice via Gemini Expressive TTS (Aoede/Charon + acting cues)."""
+        key = (self.gemini_api_key or "").strip()
+        if not key:
+            return False
+        try:
+            from heynova.voice_engine.gemini_tts import (
+                split_directions,
+                split_into_speech_chunks,
+                synthesize_gemini_expressive,
+            )
+
+            _, _, full_visible = split_directions(text)
+            chunks = split_into_speech_chunks(text, max_chars=240)
+            if not chunks:
+                return False
+
+            played_any = False
+            for idx, ch in enumerate(chunks):
+                if not self.enabled or self._stop_ev.is_set():
+                    return played_any
+                res = synthesize_gemini_expressive(
+                    ch,
+                    key,
+                    gender=self.avatar_gender,
+                    persona=self.avatar_persona,
+                )
+                if not res.ok or not res.wav_bytes:
+                    return False if not played_any else True
+                cb = on_audio_start if idx == 0 else None
+                spoken = full_visible if idx == 0 else ""
+                self._play_wav_with_levels(res.wav_bytes, on_audio_start=cb, spoken_text=spoken)
+                played_any = True
+            return played_any
+        except Exception as exc:
+            voice_log().warning("[HeyNova] Gemini Expressive TTS fallback: %s", exc)
+            return False
+
     def _speak_piper(self, text: str, on_audio_start=None) -> None:
+        if self._speak_gemini_expressive(text, on_audio_start=on_audio_start):
+            return
+
+        # Strip Stonic acting bracket cues before handing to Edge/Piper offline engines
+        try:
+            from heynova.voice_engine.gemini_tts import split_directions
+
+            _, _, plain_text = split_directions(text)
+            text = plain_text or text
+        except Exception:
+            pass
+
         lang = detect_speech_language(text, self.language)
         if not lang.lower().startswith("en"):
             if self._speak_multilingual(text, lang, on_audio_start=on_audio_start):

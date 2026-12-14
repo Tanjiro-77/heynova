@@ -191,6 +191,11 @@ def _unprotect_mcp_servers(servers: object, *, log: logging.Logger) -> tuple[dic
 @dataclass
 class HeyNovaConfig:
     assistant_name: str = APP_NAME
+    operator_name: str = ""
+    avatar_gender: str = "female"  # "female" | "male"
+    avatar_hair: str = "bob"       # "straight" | "bob" | "wavy"
+    avatar_persona: str = "nova"
+    assistant_age: str = "24"
     setup_completed: bool = False
     accepted_eula: bool = False
     user_title: str = ""  # "" | "sir" | "maam"
@@ -213,6 +218,8 @@ class HeyNovaConfig:
     idle_tuck_line: bool = True
     hide_in_fullscreen: bool = True
     ui_theme: str = "system"  # "system" | "light" | "dark"
+    cockpit_theme: str = "cyan"  # "cyan" | "emerald" | "crimson"
+    show_cockpit_on_launch: bool = True
     notch_shape: str = "notch"  # "notch" | "island"
     notch_color: str = "#000000"
     eye_color: str = "#FFFFFF"
