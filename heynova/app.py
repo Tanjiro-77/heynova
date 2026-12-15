@@ -326,6 +326,10 @@ class AppController(QObject):
             self.cockpit.model_switched.connect(self._on_cockpit_model_switched)
         if hasattr(self.cockpit, "cloud_fallback_toggled"):
             self.cockpit.cloud_fallback_toggled.connect(self._on_cockpit_cloud_fallback_toggled)
+        if hasattr(self.cockpit, "settings_updated"):
+            self.cockpit.settings_updated.connect(self._apply_settings)
+        if hasattr(self.cockpit, "voice_test_requested"):
+            self.cockpit.voice_test_requested.connect(lambda txt: self.voice.speak_text(txt))
         self.followup_signal.connect(lambda: self.toggle_mode("command", is_followup=True))
         self.standby_signal.connect(lambda: self.enter_standby(say_goodbye=False))
 
@@ -1097,6 +1101,10 @@ class AppController(QObject):
             self.reply_signal.emit(msg)
 
     def open_dashboard(self, initial_tab: int = 0) -> None:
+        if hasattr(self.cockpit, "open_panel"):
+            tab_map = {4: "memory", 7: "soul", 0: "world"}
+            self.cockpit.open_panel(tab_map.get(int(initial_tab), "world"))
+            return
         dlg = DashboardDialog(
             self.store,
             parent=self.cockpit,
@@ -1157,6 +1165,9 @@ class AppController(QObject):
         self._focus_cockpit_input()
 
     def open_capabilities(self) -> None:
+        if hasattr(self.cockpit, "open_panel"):
+            self.cockpit.open_panel("skills")
+            return
         dlg = WhatNovaCanDoDialog(self._on_text_command, parent=self.cockpit)
         dlg.exec()
 
@@ -1335,6 +1346,9 @@ class AppController(QObject):
         clear_visual_state("Stopped by Esc", "Not clicking or typing anymore", status="blocked")
 
     def open_settings(self) -> None:
+        if hasattr(self.cockpit, "open_panel"):
+            self.cockpit.open_panel("settings")
+            return
         dlg = SettingsDialog(
             self.cfg,
             on_saved=self._apply_settings,

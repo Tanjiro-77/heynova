@@ -666,12 +666,12 @@ def select_tools_for_query(
         name = str(tool.get("name") or "")
         desc = str(tool.get("description") or "")
         hay = f"{name.replace('_', ' ')} {desc}".lower()
-        score = 5 if name in core_names else 0
+        score = 2 if name in core_names else 0
         for tok in q_tokens:
             if tok in name.lower():
-                score += 8
+                score += 12
             elif tok in hay:
-                score += 3
+                score += 4
         scored.append((score, -idx, tool))
 
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)

@@ -61,7 +61,7 @@ function buildEarthTexture(theme: ThemeId): THREE.CanvasTexture {
   ctx.fillRect(0, 0, w, h)
 
   // Subtle graticule grid
-  ctx.strokeStyle = theme === 'emerald' ? 'rgba(34, 229, 139, 0.10)' : theme === 'crimson' ? 'rgba(255, 59, 78, 0.10)' : 'rgba(0, 229, 255, 0.10)'
+  ctx.strokeStyle = theme === 'emerald' ? 'rgba(0, 255, 65, 0.12)' : theme === 'crimson' ? 'rgba(255, 46, 46, 0.12)' : theme === 'cyberpunk' ? 'rgba(255, 43, 214, 0.12)' : 'rgba(0, 229, 255, 0.10)'
   ctx.lineWidth = 1
   for (let lon = -150; lon <= 150; lon += 30) {
     const [x] = toXY(lon, 0)
@@ -79,8 +79,8 @@ function buildEarthTexture(theme: ThemeId): THREE.CanvasTexture {
   }
 
   // Shaded landmass fills + illuminated coastline contours
-  ctx.fillStyle = theme === 'emerald' ? '#0b3828' : theme === 'crimson' ? '#2c1118' : '#0b3552'
-  ctx.strokeStyle = theme === 'emerald' ? '#22e58b' : theme === 'crimson' ? '#ff5468' : '#1fa8e0'
+  ctx.fillStyle = theme === 'emerald' ? '#0b3828' : theme === 'crimson' ? '#2c1118' : theme === 'cyberpunk' ? '#240f36' : '#0b3552'
+  ctx.strokeStyle = theme === 'emerald' ? '#00ff41' : theme === 'crimson' ? '#ff2e2e' : theme === 'cyberpunk' ? '#ff2bd6' : '#1fa8e0'
   ctx.lineWidth = 1.6
   for (const poly of CONTINENTS) {
     ctx.beginPath()
@@ -146,7 +146,7 @@ export const SatGlobeCanvas: React.FC<Props> = ({ theme, mode3d, zoom }) => {
     el.innerHTML = ''
     el.appendChild(renderer.domElement)
 
-    const accent = theme === 'emerald' ? 0x22e58b : theme === 'crimson' ? 0xff3b4e : 0x00e5ff
+    const accent = theme === 'emerald' ? 0x00ff41 : theme === 'crimson' ? 0xff2e2e : theme === 'cyberpunk' ? 0xff2bd6 : 0x00e5ff
     const root = new THREE.Group()
     scene.add(root)
 

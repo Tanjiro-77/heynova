@@ -17,6 +17,7 @@ DEFAULT_NUM_CTX = 8192
 
 _TAGS_CACHE_LOCK = threading.Lock()
 _TAGS_CACHE: dict[str, Any] = {"ts": 0.0, "root": "", "payload": None}
+_CPU_SAFE_MODE = False
 
 
 def normalize_ollama_root(base_url: str | None = None) -> str:
@@ -261,27 +262,34 @@ def ollama_chat_stream(
     stop_event: threading.Event | None = None,
     on_delta: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Stream a chat completion from native Ollama `/api/chat` with context & GPU fallback."""
+    """Stream a chat completion from native Ollama `/api/chat` with context & CPU-safe fallback."""
+    global _CPU_SAFE_MODE
     root = normalize_ollama_root(base_url)
     url = f"{root}/api/chat"
-    ctx_candidates = [int(num_ctx or DEFAULT_NUM_CTX)]
-    for fallback_ctx in (4096, 2048):
-        if fallback_ctx < ctx_candidates[-1]:
-            ctx_candidates.append(fallback_ctx)
+    req_ctx = int(num_ctx or DEFAULT_NUM_CTX)
+    attempts: list[tuple[int, int | None]] = []
+    if num_gpu is not None:
+        attempts.append((req_ctx, int(num_gpu)))
+    elif _CPU_SAFE_MODE:
+        attempts.append((req_ctx, 0))
+        if req_ctx > 4096:
+            attempts.append((4096, 0))
+    else:
+        attempts.append((req_ctx, None))
+        attempts.append((min(req_ctx, 4096), 0))
+        attempts.append((2048, 0))
 
     last_err = ""
     ollama_msgs = _convert_messages_for_ollama(messages)
 
-    for attempt_idx, ctx_val in enumerate(ctx_candidates):
+    for ctx_val, gpu_val in attempts:
         options: dict[str, Any] = {
             "num_ctx": int(ctx_val),
             "temperature": float(temperature),
             "num_predict": int(max_tokens),
         }
-        if num_gpu is not None:
-            options["num_gpu"] = int(num_gpu)
-        elif attempt_idx > 0:
-            options["num_gpu"] = 0
+        if gpu_val is not None:
+            options["num_gpu"] = int(gpu_val)
 
         body: dict[str, Any] = {
             "model": model,
@@ -333,6 +341,8 @@ def ollama_chat_stream(
                         eval_count = int(chunk.get("eval_count") or 0)
                         break
 
+            if gpu_val == 0:
+                _CPU_SAFE_MODE = True
             return {
                 "ok": True,
                 "model": model,
@@ -350,12 +360,14 @@ def ollama_chat_stream(
             except Exception:
                 pass
             last_err = f"HTTP {exc.code}: {err_body or exc.reason}"
-            if exc.code in (400, 404, 500) and ("memory" in last_err.lower() or "vram" in last_err.lower() or "runner" in last_err.lower()):
+            low_err = last_err.lower()
+            if exc.code >= 500 or any(k in low_err for k in ("0xe06d7363", "terminated", "llama-server", "memory", "vram", "runner", "cuda", "vulkan")):
                 continue
             break
         except Exception as exc:
             last_err = str(exc)
-            if "memory" in last_err.lower() or "cuda" in last_err.lower() or "vram" in last_err.lower():
+            low_err = last_err.lower()
+            if any(k in low_err for k in ("0xe06d7363", "terminated", "memory", "cuda", "vram", "runner")):
                 continue
             break
 

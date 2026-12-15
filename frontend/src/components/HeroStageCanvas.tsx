@@ -16,9 +16,10 @@ interface Props {
 }
 
 const THEME_HEX: Record<ThemeId, { accent: number; hot: number; deep: number }> = {
-  cyan: { accent: 0x38bdf8, hot: 0xe8fbff, deep: 0x0a58ca },
-  emerald: { accent: 0x22e58b, hot: 0xd6ffec, deep: 0x059669 },
-  crimson: { accent: 0xff3b4e, hot: 0xffd6da, deep: 0x991b1b },
+  cyan: { accent: 0x00e5ff, hot: 0xe8fbff, deep: 0x0a58ca },
+  emerald: { accent: 0x00ff41, hot: 0xd6ffe2, deep: 0x059669 },
+  cyberpunk: { accent: 0xff2bd6, hot: 0x00f0ff, deep: 0x5b189a },
+  crimson: { accent: 0xff2e2e, hot: 0xffd6da, deep: 0x991b1b },
 }
 
 export const HeroStageCanvas: React.FC<Props> = ({
@@ -221,8 +222,18 @@ export const HeroStageCanvas: React.FC<Props> = ({
     }
   }, [useWebGLPoints, mode, gender, theme])
 
-  const femaleVideoSrc = `./avatars/nova_female_${hair}.webm`
-  const femalePosterSrc = `./avatars/nova_female_${hair}.png`
+  const femaleVideoSrc =
+    hair === 'straight'
+      ? './videos/light-female-1.mp4'
+      : hair === 'wavy'
+        ? './videos/light-female-silk-1.mp4'
+        : './videos/light-female-bob-1.mp4'
+  const femalePosterSrc =
+    hair === 'straight'
+      ? './avatar/female-light.jpg'
+      : hair === 'wavy'
+        ? './avatar/female-light-silk.jpg'
+        : './avatar/female-light-bob.jpg'
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
@@ -277,9 +288,11 @@ export const HeroStageCanvas: React.FC<Props> = ({
               filter:
                 theme === 'emerald'
                   ? 'hue-rotate(-40deg) saturate(1.15)'
-                  : theme === 'crimson'
-                    ? 'hue-rotate(140deg) saturate(1.25)'
-                    : 'none',
+                  : theme === 'cyberpunk'
+                    ? 'hue-rotate(115deg) saturate(1.35)'
+                    : theme === 'crimson'
+                      ? 'hue-rotate(155deg) saturate(1.28)'
+                      : 'none',
             }}
           />
         </div>

@@ -9,6 +9,10 @@ declare global {
       transport: unknown,
       callback: (channel: { objects: Record<string, Record<string, unknown>> }) => void
     ) => void
+    heynovaDesktop?: {
+      isElectron?: boolean
+      windowControl?: (action: string) => Promise<{ ok: boolean }>
+    }
   }
 }
 
@@ -25,9 +29,13 @@ const DEFAULT_SNAPSHOT: BridgeSnapshot = {
     assistant_age: '24',
     user_title: '',
     language: 'auto',
-    ai_provider: 'auto',
+    ai_provider: 'local',
     gemini_model: 'gemini-3.5-flash-lite',
-    llm_model: 'qwen2.5:7b',
+    llm_model: 'llama3.2:3b',
+    num_ctx: 8192,
+    cloud_fallback_enabled: false,
+    ollama_online: true,
+    ollama_models: [{ name: 'llama3.2:3b' }],
     gemini_api_key_set: false,
     voice_enabled: true,
     wake_word_enabled: true,
@@ -37,6 +45,9 @@ const DEFAULT_SNAPSHOT: BridgeSnapshot = {
     status: 'idle',
     status_label: 'READY',
     audio_level: 0.0,
+    voice_emotion: 'neutral',
+    voice_backend: 'local-piper-stonic',
+    requested_panel: null,
     thinking: false,
     tasks_count: 2,
     memories_count: 1,
@@ -179,6 +190,12 @@ class NovaBridgeClient {
   }
 
   public async invoke(action: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    if (
+      (action === 'window_minimize' || action === 'window_maximize' || action === 'window_close') &&
+      window.heynovaDesktop?.windowControl
+    ) {
+      return window.heynovaDesktop.windowControl(action)
+    }
     // Optimistic local state updates so UI reacts instantly even in standalone dev mode
     if (action === 'set_theme' && typeof payload.theme === 'string') {
       this.snap.config = { ...this.snap.config, cockpit_theme: payload.theme as ThemeId }

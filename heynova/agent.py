@@ -1724,7 +1724,7 @@ class NovaAgent:
             messages.append({"role": role, "content": turn.get("content", "")})
         messages.append({"role": "user", "content": user_text})
 
-        tools = self._openai_tools(query_text=user_text, max_tools=18)
+        tools = self._openai_tools(query_text=user_text, max_tools=6)
         for step in range(max_steps):
             msg = self.llm.openai_generate_raw(
                 system_prompt=sys_prompt,

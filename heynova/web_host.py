@@ -158,6 +158,7 @@ class WebUIBridge(QObject):
         self._audio_level = 0.0
         self._voice_emotion = "neutral"
         self._voice_backend = "local-piper-stonic"
+        self._requested_panel: str | None = None
         self._ollama_info: dict[str, Any] = {"online": False, "models": [], "model_names": []}
         self._ollama_last_probe = 0.0
         self._media = {"active": False, "title": "", "artist": "", "lyric": "", "progress": 0.0}
@@ -247,6 +248,7 @@ class WebUIBridge(QObject):
                     "audio_level": self._audio_level,
                     "voice_emotion": self._voice_emotion,
                     "voice_backend": self._voice_backend,
+                    "requested_panel": self._requested_panel,
                     "thinking": self._thinking,
                     "tasks_count": tasks_cnt,
                     "memories_count": mem_cnt,
@@ -295,6 +297,69 @@ class WebUIBridge(QObject):
             self.push_state()
         elif action == "refresh_state":
             self._refresh_ollama_info(force=False)
+            self.push_state()
+        elif action == "clear_requested_panel":
+            self._requested_panel = None
+        elif action in {"memory_list", "memory_read", "memory_save", "memory_consolidate"}:
+            from heynova.tool_registry import handle_soul_memory
+
+            act = {"memory_list": "list", "memory_read": "read", "memory_save": "write", "memory_consolidate": "consolidate"}[action]
+            res = handle_soul_memory({"action": act, **payload})
+            self.actionTriggered.emit(action, payload)
+            return res
+        elif action in {"skills_list", "skills_read", "skills_save", "skills_delete"}:
+            from heynova.tool_registry import handle_manage_skills
+
+            act = action.removeprefix("skills_")
+            res = handle_manage_skills({"action": act, **payload})
+            self.actionTriggered.emit(action, payload)
+            return res
+        elif action == "discover_tools":
+            from heynova.agent import TOOL_DECLARATIONS
+            from heynova.tool_registry import discover_tools
+
+            return discover_tools(TOOL_DECLARATIONS, str(payload.get("query") or ""), int(payload.get("limit") or 20))
+        elif action == "routines_action":
+            from heynova.tool_registry import handle_routine
+
+            return handle_routine(payload)
+        elif action == "world_brief":
+            from heynova.agent import TOOL_DECLARATIONS
+            from heynova.tool_registry import dispatch_merged_tool
+
+            return dispatch_merged_tool("world_briefing", payload, all_declarations=TOOL_DECLARATIONS) or {"ok": False}
+        elif action == "test_connection":
+            from heynova.ollama_service import query_ollama_tags
+
+            tags = query_ollama_tags(self.cfg.llm_base_url, timeout=2.0, use_cache=False)
+            if tags.get("online"):
+                models = ", ".join(tags.get("model_names") or []) or "none"
+                return {"ok": True, "online": True, "message": f"Ollama online ({models})"}
+            return {"ok": False, "online": False, "message": f"Ollama offline or unreachable: {tags.get('error', '')}"}
+        elif action == "save_settings":
+            for key in (
+                "operator_name",
+                "assistant_name",
+                "avatar_persona",
+                "avatar_gender",
+                "avatar_hair",
+                "language",
+                "llm_model",
+                "ai_provider",
+                "gemini_api_key",
+            ):
+                if key in payload and payload[key] is not None:
+                    setattr(self.cfg, key, str(payload[key]).strip())
+            if "num_ctx" in payload:
+                self.cfg.num_ctx = max(2048, int(payload["num_ctx"]))
+            if "voice_enabled" in payload:
+                self.cfg.voice_enabled = bool(payload["voice_enabled"])
+            if "wake_word_enabled" in payload:
+                self.cfg.wake_word_enabled = bool(payload["wake_word_enabled"])
+            try:
+                self.cfg.save()
+            except Exception:
+                pass
             self.push_state()
         self.actionTriggered.emit(action, payload)
         return {"ok": True}
@@ -360,6 +425,8 @@ class StonicWebCockpitWindow(QMainWindow):
     thinking_toggled = Signal(bool)
     model_switched = Signal(str)
     cloud_fallback_toggled = Signal(bool)
+    settings_updated = Signal()
+    voice_test_requested = Signal(str)
 
     def __init__(self, cfg: HeyNovaConfig, store: LocalStore, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -425,6 +492,10 @@ class StonicWebCockpitWindow(QMainWindow):
             self.cloud_fallback_toggled.emit(bool(getattr(self.cfg, "cloud_fallback_enabled", False)))
         elif action == "toggle_thinking":
             self.thinking_toggled.emit(bool(payload.get("enabled", False)))
+        elif action == "save_settings":
+            self.settings_updated.emit()
+        elif action == "test_expressive_voice" and payload.get("text"):
+            self.voice_test_requested.emit(str(payload["text"]))
         elif action == "window_minimize":
             self.showMinimized()
         elif action == "window_maximize":
@@ -460,6 +531,13 @@ class StonicWebCockpitWindow(QMainWindow):
         self.bridge._voice_emotion = str(emotion or "neutral").strip().lower()
         self.bridge._voice_backend = backend
         self.bridge.push_state()
+
+    def open_panel(self, panel_id: str) -> None:
+        self.bridge._requested_panel = panel_id
+        self.bridge.push_state()
+        self.showNormal()
+        self.activateWindow()
+        self.raise_()
 
     def append_user_message(self, text: str) -> None:
         if text.strip():
@@ -672,3 +750,141 @@ def create_first_contact_dialog(cfg: HeyNovaConfig, parent: QWidget | None = Non
         return StonicWebFirstContactDialog(cfg, parent=parent)
     from heynova.setup_wizard import SetupWizardDialog
     return SetupWizardDialog(cfg, parent=parent)
+
+
+def run_headless_api_server(port: int = 18790, token: str = "") -> None:
+    """Run HeyNova's authenticated HTTP backend + Local Ollama Agent + Piper Voice for Electron UI."""
+    cfg = HeyNovaConfig.load()
+    store = LocalStore()
+    initial_view = "cockpit" if cfg.setup_completed else "first_contact"
+    bridge = WebUIBridge(cfg, store=store, view_mode=initial_view)
+
+    from heynova.agent import NovaAgent
+    from heynova.llm import LocalLLM
+    from heynova.voice import VoicePlayer
+
+    llm = LocalLLM(
+        base_url=cfg.llm_base_url,
+        model=cfg.llm_model,
+        provider=cfg.ai_provider,
+        gemini_api_key=cfg.gemini_api_key,
+        num_ctx=getattr(cfg, "num_ctx", 8192),
+        cloud_fallback_enabled=getattr(cfg, "cloud_fallback_enabled", False),
+    )
+    voice = VoicePlayer(
+        enabled=cfg.voice_enabled,
+        language=cfg.language,
+        gemini_api_key=cfg.gemini_api_key,
+        cloud_tts_fallback=getattr(cfg, "cloud_fallback_enabled", False),
+        emotion_enabled=getattr(cfg, "voice_emotion_enabled", True),
+        avatar_gender=cfg.avatar_gender,
+        avatar_persona=cfg.avatar_persona,
+        on_speaking_level=lambda lvl: setattr(bridge, "_audio_level", float(lvl)),
+        on_emotion_changed=lambda emo: setattr(bridge, "_voice_emotion", str(emo)),
+    )
+    agent = NovaAgent(llm=llm, store=store, cfg=cfg)
+    history: list[dict[str, str]] = []
+
+    server = LoopbackStaticServer(bridge)
+    if token:
+        server.token = token
+    if port and server.port != port:
+        try:
+            server._httpd.shutdown()
+            from http.server import ThreadingHTTPServer
+
+            server._httpd = ThreadingHTTPServer(("127.0.0.1", int(port)), _make_handler(bridge, FRONTEND_DIST_DIR, server.token))
+            server.port = int(server._httpd.server_address[1])
+            threading.Thread(target=server._httpd.serve_forever, daemon=True).start()
+        except Exception:
+            pass
+
+    def _on_action(act: str, payload: dict[str, Any]) -> None:
+        if act == "switch_model" and payload.get("model"):
+            llm.model = str(payload["model"]).strip()
+            llm.provider = "local"
+        elif act == "toggle_cloud_fallback":
+            llm.cloud_fallback_enabled = bool(getattr(cfg, "cloud_fallback_enabled", False))
+            voice.cloud_tts_fallback = llm.cloud_fallback_enabled
+        elif act == "save_settings":
+            llm.model = cfg.llm_model
+            llm.num_ctx = getattr(cfg, "num_ctx", 8192)
+            voice.enabled = cfg.voice_enabled
+            voice.avatar_gender = cfg.avatar_gender
+            voice.avatar_persona = cfg.avatar_persona
+        elif act in {"speak", "test_expressive_voice"} and payload.get("text"):
+            voice.speak_text(str(payload["text"]))
+        elif act == "finish_first_contact":
+            cfg.operator_name = str(payload.get("operator_name") or cfg.operator_name)
+            cfg.assistant_name = str(payload.get("assistant_name") or "Nova")
+            cfg.avatar_gender = str(payload.get("avatar_gender") or "female")
+            cfg.avatar_hair = str(payload.get("avatar_hair") or "bob")
+            cfg.avatar_persona = str(payload.get("avatar_persona") or "nova")
+            cfg.ai_provider = str(payload.get("ai_provider") or "local")
+            cfg.llm_model = str(payload.get("llm_model") or "llama3.2:3b")
+            cfg.cockpit_theme = str(payload.get("cockpit_theme") or "cyan")
+            cfg.setup_completed = True
+            cfg.accepted_eula = True
+            cfg.save()
+            bridge.view_mode = "cockpit"
+            bridge.push_state()
+        elif act == "open_first_contact":
+            bridge.view_mode = "first_contact"
+            bridge.push_state()
+        elif act == "submit_command" and payload.get("text"):
+            user_txt = str(payload["text"]).strip()
+            bridge._stream.append(
+                {"id": f"u-{time.time_ns()}", "role": "OPERATOR", "body": user_txt, "timestamp": dt.datetime.now().strftime("%H:%M")}
+            )
+            bridge._status = "thinking"
+            bridge._status_label = "THINKING"
+            bridge.push_state()
+
+            def _worker() -> None:
+                from heynova.voice_engine.local_expressive_tts import ReplyChunkAggregator
+
+                agg = ReplyChunkAggregator(first_min_chars=80, next_min_chars=200)
+                streamed = 0
+
+                def _on_delta(tok: str) -> None:
+                    nonlocal streamed
+                    for s in agg.feed(tok):
+                        if voice.speak_text(s):
+                            streamed += 1
+
+                reply = agent.run(user_txt, history=history[-12:], language=cfg.language, on_delta=_on_delta) or "Done."
+                history.append({"role": "user", "content": user_txt})
+                history.append({"role": "assistant", "content": reply})
+                if streamed == 0:
+                    voice.speak_text(reply)
+                else:
+                    rem = agg.flush()
+                    if rem:
+                        voice.speak_text(rem)
+                bridge._stream.append(
+                    {"id": f"r-{time.time_ns()}", "role": "HEYNOVA", "body": reply, "timestamp": dt.datetime.now().strftime("%H:%M")}
+                )
+                bridge._status = "idle"
+                bridge._status_label = "READY"
+                bridge.push_state()
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+    bridge.actionTriggered.connect(_on_action)
+    print(json.dumps({"event": "ready", "port": server.port, "token": server.token, "url": server.build_url(initial_view)}), flush=True)
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="HeyNova Stonic Web/Electron Backend Host")
+    parser.add_argument("--api-only", action="store_true")
+    parser.add_argument("--port", type=int, default=18790)
+    parser.add_argument("--token", type=str, default="")
+    args = parser.parse_args()
+    run_headless_api_server(port=args.port, token=args.token)

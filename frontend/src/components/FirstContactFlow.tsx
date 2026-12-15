@@ -79,7 +79,9 @@ export const FirstContactFlow: React.FC<Props> = ({
   const [voiceOn, setVoiceOn] = useState(config.voice_enabled)
   const [wakeOn, setWakeOn] = useState(config.wake_word_enabled)
   const [startupOn, setStartupOn] = useState(config.startup_enabled)
-  const [engineMsg, setEngineMsg] = useState('Local hardware & Gemini key ready')
+  const [engineMsg, setEngineMsg] = useState(
+    config.ollama_online ? `Local Ollama online · ${config.llm_model || 'llama3.2:3b'}` : 'Local Ollama & Optional Cloud Engine Ready',
+  )
 
   const [gender, setGender] = useState<GenderId>(config.avatar_gender || 'female')
   const [persona, setPersona] = useState(config.avatar_persona || 'nova')
@@ -128,7 +130,7 @@ export const FirstContactFlow: React.FC<Props> = ({
 
   const cycleTheme = () => {
     sfx.playClick()
-    const order: ThemeId[] = ['cyan', 'emerald', 'crimson']
+    const order: ThemeId[] = ['cyan', 'emerald', 'cyberpunk', 'crimson']
     const next = order[(order.indexOf(theme) + 1) % order.length]
     void novaBridge.invoke('set_theme', { theme: next })
   }
@@ -386,33 +388,52 @@ export const FirstContactFlow: React.FC<Props> = ({
 
             {step === 2 && (
               <>
-                <h1 className="ob-say">Brain & Microphone.</h1>
+                <h1 className="ob-say">Local Brain & Voice Engine.</h1>
                 <p className="ob-sub">{engineMsg}</p>
                 <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-                  {(['auto', 'gemini', 'openai', 'local'] as const).map((m) => (
+                  {(['local', 'auto', 'gemini', 'openai'] as const).map((m) => (
                     <button
                       key={m}
                       className={`ob-choice ${aiProvider === m ? 'is-on' : ''}`}
                       style={{ padding: '7px 10px', justifyContent: 'center', fontFamily: 'var(--ob-mono)', fontSize: 11, textTransform: 'uppercase' }}
                       onClick={() => { sfx.playClick(); setAiProvider(m) }}
                     >
-                      {m}
+                      {m === 'local' ? 'LOCAL OLLAMA' : m}
                     </button>
                   ))}
                 </div>
-                <input
-                  className="ob-line"
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="Gemini API Key(s) (DPAPI-encrypted) — optional for Local"
-                />
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
-                  <input className="ob-line" value={geminiModel} onChange={(e) => setGeminiModel(e.target.value)} style={{ marginTop: 0, fontSize: 12 }} />
-                  <input className="ob-line" value={localModel} onChange={(e) => setLocalModel(e.target.value)} style={{ marginTop: 0, fontSize: 12 }} />
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 12 }}>
+                  <div>
+                    <div style={{ fontFamily: 'var(--ob-mono)', fontSize: 9.5, color: 'var(--j-dim)', marginBottom: 4 }}>INSTALLED OLLAMA MODEL</div>
+                    <select
+                      className="ob-line"
+                      value={localModel}
+                      onChange={(e) => setLocalModel(e.target.value)}
+                      style={{ marginTop: 0, fontSize: 12, background: '#040a0f', padding: '6px 4px' }}
+                    >
+                      {Array.from(
+                        new Set([localModel || 'llama3.2:3b', ...(config.ollama_models || []).map((m) => m.name)]),
+                      ).map((mName) => (
+                        <option key={mName} value={mName} style={{ background: '#061018' }}>
+                          {mName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div style={{ fontFamily: 'var(--ob-mono)', fontSize: 9.5, color: 'var(--j-dim)', marginBottom: 4 }}>OPTIONAL CLOUD FALLBACK</div>
+                    <input
+                      className="ob-line"
+                      type="password"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder="Gemini key (optional)"
+                      style={{ marginTop: 0, fontSize: 12 }}
+                    />
+                  </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 14, fontSize: 12 }}>
-                  <button className="hud-btn" onClick={() => void runTestConnection()}>TEST ENGINE</button>
+                  <button className="hud-btn" onClick={() => void runTestConnection()}>TEST OLLAMA & VOICE</button>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <input type="checkbox" checked={voiceOn} onChange={(e) => setVoiceOn(e.target.checked)} /> Voice
                   </label>

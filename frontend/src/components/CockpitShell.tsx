@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Brain,
   BookOpen,
@@ -29,6 +29,7 @@ import { sfx } from '../audio/sfx'
 import { HeroStageCanvas } from './HeroStageCanvas'
 import { SatGlobeCanvas } from './SatGlobeCanvas'
 import { AgentTownCanvas } from './AgentTownCanvas'
+import { StonicPanels, type ActivePanelId } from './StonicPanels'
 
 interface Props {
   snapshot: BridgeSnapshot
@@ -53,7 +54,25 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
   const [hideMap, setHideMap] = useState(false)
   const [globeZoom, setGlobeZoom] = useState(1.0)
   const [composer, setComposer] = useState('')
+  const [activePanel, setActivePanel] = useState<ActivePanelId>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const req = telemetry.requested_panel
+    if (req === 'memory' || req === 'skills' || req === 'soul' || req === 'world' || req === 'settings') {
+      setActivePanel(req)
+      void novaBridge.invoke('clear_requested_panel')
+    }
+  }, [telemetry.requested_panel])
+
+  const openRailModule = (modId: string) => {
+    sfx.playClick()
+    if (modId === 'memory' || modId === 'skills' || modId === 'soul' || modId === 'world') {
+      setActivePanel(modId)
+    } else if (modId === 'setting') {
+      setActivePanel('settings')
+    }
+  }
 
   const submitCommand = async () => {
     const text = composer.trim()
@@ -158,23 +177,29 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
           Cloud {config.cloud_fallback_enabled ? 'ON' : 'OFF'}
         </button>
 
+        <button className="hud-btn" onClick={() => { sfx.playClick(); setActivePanel('world') }}>
+          <Globe size={11} /> Your World
+        </button>
         <button className="hud-btn" onClick={() => { sfx.playClick(); onOpenFirstContact() }}>
           <Play size={11} /> First Contact
-        </button>
-        <button className="hud-btn" onClick={() => void novaBridge.invoke('open_feedback')}>
-          Feedback
         </button>
 
         <div style={{ flex: 1 }} />
 
-        {(['cyan', 'emerald', 'crimson'] as ThemeId[]).map((tid) => (
+        {(
+          [
+            { id: 'cyan', label: 'Cyan' },
+            { id: 'emerald', label: 'Matrix' },
+            { id: 'cyberpunk', label: 'Cyber' },
+            { id: 'crimson', label: 'Red' },
+          ] as { id: ThemeId; label: string }[]
+        ).map((t) => (
           <button
-            key={tid}
-            className={`hud-btn ${theme === tid ? 'is-active' : ''}`}
-            style={{ textTransform: 'capitalize' }}
-            onClick={() => { sfx.playClick(); void novaBridge.invoke('set_theme', { theme: tid }) }}
+            key={t.id}
+            className={`hud-btn ${theme === t.id ? 'is-active' : ''}`}
+            onClick={() => { sfx.playClick(); void novaBridge.invoke('set_theme', { theme: t.id }) }}
           >
-            {tid}
+            {t.label}
           </button>
         ))}
 
@@ -349,7 +374,7 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
                     className="hud-clip-rail"
                     onMouseEnter={() => setHoverRail(idx)}
                     onMouseLeave={() => setHoverRail(null)}
-                    onClick={() => { sfx.playClick(); void novaBridge.invoke(mod.action) }}
+                    onClick={() => openRailModule(mod.id)}
                     style={{
                       height: 46,
                       border: `1px solid ${hoverRail === idx ? mod.dot : `${mod.dot}55`}`,
@@ -562,13 +587,17 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
                     { label: 'MAGIC PASTE', action: 'magic_paste' },
                     { label: 'MEETING COPILOT', action: 'toggle_meeting' },
                     { label: 'POCKET REMOTE', action: 'toggle_pocket' },
-                    { label: 'FULL HUB', action: 'open_dashboard' },
+                    { label: 'FULL HUB', action: 'world' },
                   ].map((g) => (
                     <button
                       key={g.label}
                       className="hud-btn"
                       style={{ justifyContent: 'center', fontFamily: 'var(--ob-mono)', fontSize: 10 }}
-                      onClick={() => void novaBridge.invoke(g.action)}
+                      onClick={() => {
+                        sfx.playClick()
+                        if (g.action === 'world') setActivePanel('world')
+                        else void novaBridge.invoke(g.action)
+                      }}
                     >
                       {g.label}
                     </button>
@@ -646,8 +675,8 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
             ))}
             <div style={{ flex: 1 }} />
             <button className="hud-btn" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('new_chat')}><Plus size={12} /></button>
-            <button className="hud-btn" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('open_memory')}><History size={12} /></button>
-            <button className="hud-btn" style={{ padding: '3px 7px' }} onClick={() => void novaBridge.invoke('open_dashboard')}><Terminal size={12} /></button>
+            <button className="hud-btn" style={{ padding: '3px 7px' }} onClick={() => { sfx.playClick(); setActivePanel('memory') }}><History size={12} /></button>
+            <button className="hud-btn" style={{ padding: '3px 7px' }} onClick={() => { sfx.playClick(); setActivePanel('world') }}><Terminal size={12} /></button>
           </div>
 
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 4 }}>
@@ -722,6 +751,13 @@ export const CockpitShell: React.FC<Props> = ({ snapshot, onOpenFirstContact }) 
           </div>
         </aside>
       </div>
+
+      <StonicPanels
+        activePanel={activePanel}
+        onClose={() => setActivePanel(null)}
+        snapshot={snapshot}
+        onOpenFirstContact={onOpenFirstContact}
+      />
     </div>
   )
 }

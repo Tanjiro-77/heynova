@@ -32,9 +32,11 @@ export const HairstyleCarousel: React.FC<Props> = ({ theme, initialHair, onBack,
   const hueFilter =
     theme === 'emerald'
       ? 'hue-rotate(-40deg) saturate(1.15)'
-      : theme === 'crimson'
-        ? 'hue-rotate(140deg) saturate(1.25)'
-        : 'none'
+      : theme === 'cyberpunk'
+        ? 'hue-rotate(115deg) saturate(1.35)'
+        : theme === 'crimson'
+          ? 'hue-rotate(155deg) saturate(1.28)'
+          : 'none'
 
   const renderPedestal = (style: (typeof STYLES)[number], isCenter: boolean, onClick?: () => void) => (
     <div
@@ -72,8 +74,20 @@ export const HairstyleCarousel: React.FC<Props> = ({ theme, initialHair, onBack,
         }}
       >
         <video
-          src={`./avatars/nova_female_${style.id}.webm`}
-          poster={`./avatars/nova_female_${style.id}.png`}
+          src={
+            style.id === 'straight'
+              ? './videos/light-female-1.mp4'
+              : style.id === 'wavy'
+                ? './videos/light-female-silk-1.mp4'
+                : './videos/light-female-bob-1.mp4'
+          }
+          poster={
+            style.id === 'straight'
+              ? './avatar/female-light.jpg'
+              : style.id === 'wavy'
+                ? './avatar/female-light-silk.jpg'
+                : './avatar/female-light-bob.jpg'
+          }
           autoPlay
           loop
           muted

@@ -1,4 +1,4 @@
-export type ThemeId = 'cyan' | 'emerald' | 'crimson'
+export type ThemeId = 'cyan' | 'emerald' | 'cyberpunk' | 'crimson'
 export type GenderId = 'female' | 'male'
 export type HairId = 'straight' | 'bob' | 'wavy'
 export type ViewMode = 'first_contact' | 'cockpit'
@@ -60,6 +60,7 @@ export interface RuntimeTelemetry {
   audio_level: number
   voice_emotion?: string
   voice_backend?: string
+  requested_panel?: string | null
   thinking: boolean
   tasks_count: number
   memories_count: number

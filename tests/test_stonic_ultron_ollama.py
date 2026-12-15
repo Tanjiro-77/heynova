@@ -215,6 +215,30 @@ def test_web_bridge_exposes_ollama_and_emotion_state(tmp_path, monkeypatch) -> N
     assert snap2["config"]["llm_model"] == "llama3.2:3b"
     assert snap2["config"]["cloud_fallback_enabled"] is True
 
+    # Stonic React UI backend panel API checks
+    assert bridge.dispatch_action("memory_list", {})["ok"] is True
+    assert bridge.dispatch_action("memory_save", {"file": "USER.md", "content": "Test Stonic UI"})["ok"] is True
+    assert bridge.dispatch_action("skills_save", {"name": "stonic-ui-test", "content": "# Test"})["ok"] is True
+    assert any(s["name"] == "stonic-ui-test" for s in bridge.dispatch_action("skills_list", {})["skills"])
+    tools_res = bridge.dispatch_action("discover_tools", {"query": "memory", "limit": 10})
+    assert tools_res["ok"] is True and tools_res["total_tools"] >= 170
+    rt_res = bridge.dispatch_action("routines_action", {"action": "add", "name": "Standup", "schedule": "daily 09:30"})
+    assert rt_res["ok"] is True
+    assert bridge.dispatch_action("save_settings", {"num_ctx": 16384, "operator_name": "Arnav"})["ok"] is True
+    assert cfg.num_ctx == 16384
+
+
+def test_stonic_dist_and_electron_shell_present() -> None:
+    fe = APP_DIR / "frontend"
+    assert (fe / "dist" / "index.html").is_file()
+    assert (fe / "dist" / "videos" / "light-female-1.mp4").is_file()
+    assert (fe / "dist" / "audio" / "04_ui_click.wav").is_file()
+    assert (fe / "dist" / "fonts" / "barlow-condensed-latin-400-normal.woff2").is_file()
+    assert (fe / "electron" / "main.cjs").is_file()
+    assert (fe / "electron" / "preload.cjs").is_file()
+    assert (fe / "node_modules" / "electron" / "dist" / "electron.exe").is_file()
+    assert (APP_DIR / "run_heynova_electron.bat").is_file()
+
 
 def test_agent_local_ollama_loop_dispatches_merged_tool(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
